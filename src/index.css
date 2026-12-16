@@ -1,0 +1,118 @@
+:root {
+  --bg: #f4efe6;
+  --text: #2b2420;
+  --muted: #7a6d63;
+  --button: #ffffff;
+  --button-border: #d8cfc3;
+  --accent: #b5532f;
+  --accent-text: #ffffff;
+
+  /* Board */
+  --frame: #6b4428;
+  --frame-dark: #4f3019;
+  --felt: #2f5d46;
+  --point-a: #e8d9b5;
+  --point-b: #b5532f;
+  --checker-white: #f7f1e3;
+  --checker-white-edge: #9c8c70;
+  --checker-black: #2a2523;
+  --checker-black-edge: #0d0b0a;
+  --die-black-edge: #8a7f74;
+  --cube: #fbf8f1;
+  --cube-edge: #9c8c70;
+  --highlight: #ffd23f;
+  --point-number: #e8d9b5;
+  --cube-text: #2b2420;
+
+  font: 16px/1.45 system-ui, 'Segoe UI', Roboto, sans-serif;
+  color-scheme: light;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Themes: index.html and src/ui/theme.ts set data-theme on <html>. Classic is the :root default above. */
+
+/* Dark: warm browns and creams instead of blue-greys, so it is easy on the eyes at night. */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #1a1714;
+  --text: #ebe2d4;
+  --muted: #9a9083;
+  --button: #26221e;
+  --button-border: #3b3530;
+  --accent: #d2683f;
+  --frame: #4a2f1c;
+  --frame-dark: #331f11;
+  --felt: #234a37;
+  --point-a: #d6c6a2;
+  --point-b: #a84b2a;
+  --checker-white: #e9e0cc;
+  --checker-white-edge: #8f8068;
+  --cube: #e9e0cc;
+  --cube-edge: #8f8068;
+  --highlight: #f5c542;
+  --point-number: #d6c6a2;
+}
+
+/* Night shift: almost no blue light at all, everything in amber and brown. */
+:root[data-theme='night'] {
+  color-scheme: dark;
+  --bg: #120d08;
+  --text: #e6c69a;
+  --muted: #9a7d5a;
+  --button: #20170f;
+  --button-border: #37281a;
+  --accent: #c0612a;
+  --accent-text: #1a1007;
+  --frame: #3a2412;
+  --frame-dark: #26170a;
+  --felt: #2f3517;
+  --point-a: #c4a272;
+  --point-b: #8f4320;
+  --checker-white: #e3c896;
+  --checker-white-edge: #86693f;
+  --checker-black: #1f150c;
+  --checker-black-edge: #000000;
+  --die-black-edge: #7a6248;
+  --cube: #e3c896;
+  --cube-edge: #86693f;
+  --highlight: #ffa63d;
+  --point-number: #c4a272;
+  --cube-text: #26190d;
+}
+
+/* Ocean: a cool dark theme with blue felt. */
+:root[data-theme='ocean'] {
+  color-scheme: dark;
+  --bg: #0f1720;
+  --text: #e2e8ef;
+  --muted: #8a97a6;
+  --button: #1a2633;
+  --button-border: #2c3b4b;
+  --accent: #3f8fd2;
+  --frame: #22313f;
+  --frame-dark: #17222d;
+  --felt: #1d4a5a;
+  --point-a: #d6e2ea;
+  --point-b: #3f8fd2;
+  --checker-white: #f1f4f7;
+  --checker-white-edge: #8796a6;
+  --checker-black: #1b2530;
+  --checker-black-edge: #070b10;
+  --die-black-edge: #6f7d8c;
+  --cube: #f1f4f7;
+  --cube-edge: #8796a6;
+  --point-number: #d6e2ea;
+  --cube-text: #1b2530;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+}

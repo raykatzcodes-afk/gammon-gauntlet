@@ -1,0 +1,118 @@
+// HTTP side of the MES: the browser posts run events and reads the dashboard;
+// in production the same server also serves the built game from dist/.
+
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { readFile, stat } from 'node:fs/promises';
+import { extname, join, normalize, sep } from 'node:path';
+import { parseEvent } from '../src/telemetry/events.ts';
+import type { Store } from './mes/store.ts';
+import type { Host } from './host.ts';
+
+const MAX_BODY = 64 * 1024;
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json',
+};
+
+function send(res: ServerResponse, status: number, body: unknown) {
+  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(body));
+}
+
+function readBody(req: IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => {
+      size += c.length;
+      if (size > MAX_BODY) {
+        reject(new Error('too large'));
+        req.destroy();
+      } else chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+export interface ApiOptions {
+  port: number;
+  store: Store;
+  host?: Host;
+  /** Folder with the built front end; omitted in development (Vite serves it). */
+  staticDir?: string;
+  log?: (s: string) => void;
+}
+
+export function startApi({ port, store, host, staticDir, log = console.log }: ApiOptions): Promise<Server> {
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://local');
+    try {
+      if (url.pathname === '/api/health') return send(res, 200, { ok: true });
+
+      if (url.pathname === '/api/events' && req.method === 'POST') {
+        let raw: unknown;
+        try {
+          raw = JSON.parse(await readBody(req));
+        } catch {
+          return send(res, 400, { error: 'bad_json' });
+        }
+        const list = Array.isArray(raw) ? raw : [raw];
+        if (list.length > 50) return send(res, 400, { error: 'too_many' });
+        const events = list.map(parseEvent);
+        if (events.some((e) => e === null)) return send(res, 400, { error: 'bad_event' });
+        // Browsers can only report web runs; tool runs arrive over HSMS.
+        for (const e of events) await store.record(e!.type === 'RUN_STARTED' ? { ...e!, source: 'web', toolId: undefined } : e!);
+        return send(res, 200, { accepted: events.length });
+      }
+
+      if (url.pathname === '/api/dashboard' && req.method === 'GET') {
+        return send(res, 200, await store.dashboard());
+      }
+
+      // Remote command to a tool (S2F41), e.g. POST /api/tools/TOOL-01/START?runs=5
+      const cmd = /^\/api\/tools\/(TOOL-\d{2,5})\/(START|STOP)$/.exec(url.pathname);
+      if (cmd && req.method === 'POST') {
+        if (!host) return send(res, 503, { error: 'no_host' });
+        const runs = Math.min(100, Math.max(1, Number(url.searchParams.get('runs') ?? 1) || 1));
+        const hcack = await host.command(cmd[1], cmd[2] as 'START' | 'STOP', cmd[2] === 'START' ? { RUNS: runs } : {});
+        return send(res, 200, { hcack });
+      }
+
+      if (url.pathname.startsWith('/api/')) return send(res, 404, { error: 'not_found' });
+      if (staticDir && (req.method === 'GET' || req.method === 'HEAD')) return serveStatic(staticDir, url.pathname, res);
+      send(res, 404, { error: 'not_found' });
+    } catch (e) {
+      log(`${req.method} ${url.pathname}: ${(e as Error).message}`);
+      if (!res.headersSent) send(res, 500, { error: 'server_error' });
+    }
+  });
+  return new Promise((resolve) => server.listen(port, () => resolve(server)));
+}
+
+async function serveStatic(root: string, path: string, res: ServerResponse) {
+  const base = normalize(root);
+  let file = normalize(join(base, decodeURIComponent(path)));
+  if (file !== base && !file.startsWith(base + sep)) return send(res, 403, { error: 'forbidden' });
+  try {
+    if ((await stat(file)).isDirectory()) file = join(file, 'index.html');
+  } catch {
+    file = join(base, 'index.html'); // single-page app
+  }
+  try {
+    const body = await readFile(file);
+    const immutable = file.includes(`${sep}assets${sep}`);
+    res.writeHead(200, {
+      'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
+      'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+    });
+    res.end(body);
+  } catch {
+    send(res, 404, { error: 'not_found' });
+  }
+}

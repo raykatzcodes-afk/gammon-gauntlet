@@ -1,0 +1,47 @@
+# The whole "fab": MariaDB, the MES server and a few tools.
+#   docker compose up --build
+#   docker compose up --scale tool=5     (more tools)
+# Game + dashboard: http://localhost:8080   (dashboard: http://localhost:8080/#fab)
+
+services:
+  db:
+    image: mariadb:11
+    environment:
+      MARIADB_DATABASE: mes
+      MARIADB_USER: mes
+      MARIADB_PASSWORD: mes-dev-password
+      MARIADB_ROOT_PASSWORD: root-dev-password
+    volumes:
+      - dbdata:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mes:
+    build: .
+    environment:
+      DATABASE_URL: mysql://mes:mes-dev-password@db:3306/mes
+    ports:
+      - "8080:8080"
+      - "5000:5000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  tool:
+    build: .
+    command: ["node", "tools/autoplayer.ts"]
+    environment:
+      HOST: mes
+      HSMS_PORT: "5000"
+      RUNS: "3"
+      PACE_MS: "400"
+    deploy:
+      replicas: 2
+    depends_on:
+      - mes
+
+volumes:
+  dbdata:

@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_DATABASE: mes
+          MARIADB_USER: mes
+          MARIADB_PASSWORD: ci
+          MARIADB_ROOT_PASSWORD: ci-root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Unit + MariaDB integration tests
+        run: npm test
+        env:
+          TEST_DATABASE_URL: mysql://mes:ci@127.0.0.1:3306/mes
+      - run: npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t gammon-gauntlet:ci .
+      - name: Smoke test the whole stack
+        run: |
+          docker compose up -d --build
+          for i in $(seq 1 30); do curl -fs localhost:8080/api/health && break; sleep 2; done
+          sleep 20
+          curl -fs localhost:8080/api/dashboard | tee dashboard.json
+          node -e "const d=require('./dashboard.json'); if (d.equipment.length < 1 || d.kpis.matches < 1) { console.error('no tool data reached the MES'); process.exit(1) }"
+      - if: always()
+        run: docker compose logs --no-color | tail -100
