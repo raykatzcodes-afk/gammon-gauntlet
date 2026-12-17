@@ -24,13 +24,13 @@ SELECT
   SUM(good + reworked)                                        AS sets_shipped,
   ROUND(100 * SUM(good) / NULLIF(SUM(sets), 0), 1)            AS first_pass_yield_pct,
   ROUND(100 * SUM(good + reworked) / NULLIF(SUM(sets), 0), 1) AS line_yield_pct,
-  ROUND(100 * SUM(escaped) / NULLIF(SUM(sets), 0), 1)         AS escape_pct
+  ROUND(100 * SUM(escapes) / NULLIF(SUM(sets), 0), 1)         AS escape_pct
 FROM lots;
 
 CREATE OR REPLACE VIEW v_lot_failure AS
 SELECT
   run_id, lot_no, completed_at,
-  ROUND(100 * (scrapped + escaped) / sets, 1)                 AS failure_pct
+  ROUND(100 * (scrapped + escapes) / sets, 1)                 AS failure_pct
 FROM lots;
 
 CREATE OR REPLACE VIEW v_kaizen_effect AS
@@ -44,7 +44,7 @@ WHERE r.status <> 'RUNNING'
 GROUP BY k.kaizen;
 
 CREATE OR REPLACE VIEW v_high_scores AS
-SELECT run_id, source, tool_id, upgrade_levels, lots, shipped, capital, started_at, ended_at
+SELECT run_id, source, tool_id, status, upgrade_levels, lots, shipped, capital, started_at, ended_at
 FROM runs
 WHERE status <> 'RUNNING';
 
@@ -53,6 +53,6 @@ SELECT
   DATE(completed_at)                                          AS day,
   SUM(good + reworked)                                        AS shipped,
   SUM(scrapped)                                               AS scrapped,
-  SUM(escaped)                                                AS returns
+  SUM(escapes)                                                AS returns
 FROM lots
 GROUP BY DATE(completed_at);

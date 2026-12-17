@@ -29,7 +29,7 @@ CREATE TABLE lots (
   good         SMALLINT UNSIGNED NOT NULL,
   reworked     SMALLINT UNSIGNED NOT NULL,
   scrapped     SMALLINT UNSIGNED NOT NULL,
-  escaped      SMALLINT UNSIGNED NOT NULL,
+  escapes      SMALLINT UNSIGNED NOT NULL,  -- not "escaped": that is a reserved word in MariaDB
   capital      INT               NOT NULL,
   cycle_ms     INT UNSIGNED      NOT NULL,
   completed_at DATETIME(3)       NOT NULL,
