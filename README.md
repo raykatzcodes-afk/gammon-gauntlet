@@ -121,3 +121,7 @@ the MES over HSMS and their lots must show up in the dashboard.
 `002_reporting_views.sql` creates `v_station_yield`, `v_defect_pareto`, `v_line_yield`, `v_lot_failure`,
 `v_kaizen_effect`, `v_high_scores` and `v_daily_output`. Point Power BI (MySQL/MariaDB connector) or any BI
 tool at the database and import them. The in-app dashboard reads the same numbers through `/api/dashboard`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
