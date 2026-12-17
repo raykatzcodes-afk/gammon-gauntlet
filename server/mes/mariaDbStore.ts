@@ -2,7 +2,7 @@
 // after a timeout: INSERT IGNORE on natural keys, upserts for equipment, and a
 // lot's defects and run totals are only added when the lot itself is new.
 
-import mysql, { type Pool, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
+import mysql, { type Pool, type PoolOptions, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
 import type { RunEvent } from '../../src/telemetry/events.ts';
 import { migrate } from '../db/migrate.ts';
 import {
@@ -36,6 +36,21 @@ function runRow(r: RowDataPacket): RunRow {
   };
 }
 
+/**
+ * Pool settings for DATABASE_URL. Options in the URL's query string (e.g.
+ * `?ssl={"rejectUnauthorized":false}`, which MySQL 8's caching_sha2_password
+ * needs on a fresh server) must reach mysql2 untouched.
+ */
+export function poolOptions(url: string): PoolOptions {
+  return {
+    uri: url,
+    connectionLimit: 8,
+    multipleStatements: true, // for migration files
+    timezone: 'Z',
+    dateStrings: false,
+  };
+}
+
 const RUN_COLUMNS = 'run_id, source, tool_id, status, upgrade_levels, lots, shipped, capital, started_at';
 
 export class MariaDbStore implements Store {
@@ -46,13 +61,7 @@ export class MariaDbStore implements Store {
   }
 
   static async connect(url: string): Promise<MariaDbStore> {
-    const pool = mysql.createPool({
-      uri: url,
-      connectionLimit: 8,
-      multipleStatements: true, // for migration files
-      timezone: 'Z',
-      dateStrings: false,
-    });
+    const pool = mysql.createPool(poolOptions(url));
     await migrate(pool);
     return new MariaDbStore(pool);
   }

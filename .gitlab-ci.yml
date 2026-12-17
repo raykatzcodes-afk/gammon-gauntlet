@@ -244,7 +244,7 @@ unit:
   extends: [.npm, .junit]
   parallel:
     matrix:
-      - AREA: [factory-sim, upgrade-shop, golden-replay, secs2-codec, hsms-framing, gem-reports, telemetry-validation, mes-memory-store, http-api, line-ids, hsms-host]
+      - AREA: [factory-sim, upgrade-shop, golden-replay, secs2-codec, hsms-framing, gem-reports, telemetry-validation, mes-memory-store, http-api, line-ids, hsms-host, db-connection]
   variables:
     TZ: UTC
   script:
@@ -261,6 +261,7 @@ unit:
         http-api)             TESTS=server/api.test.ts;           FILTER='MES HTTP API' ;;
         line-ids)             TESTS=tools/device.test.ts;         FILTER='line device ids' ;;
         hsms-host)            TESTS=server/host.test.ts;          FILTER='HSMS host links' ;;
+        db-connection)        TESTS=server/mes/connection.test.ts; FILTER='database connection options' ;;
         *) echo "unknown AREA $AREA"; exit 1 ;;
       esac
     - npx vitest run "$TESTS" -t "$FILTER" --reporter=default --reporter=junit --outputFile.junit="reports/junit-$AREA.xml"
