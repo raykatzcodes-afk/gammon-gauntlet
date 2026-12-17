@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Private interview prep (kept local)
+docs/INTERVIEW.md
+docs/study-guide.html
