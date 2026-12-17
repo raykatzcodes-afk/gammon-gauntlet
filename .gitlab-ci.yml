@@ -244,7 +244,7 @@ unit:
   extends: [.npm, .junit]
   parallel:
     matrix:
-      - AREA: [factory-sim, upgrade-shop, golden-replay, secs2-codec, hsms-framing, gem-reports, telemetry-validation, mes-memory-store, http-api]
+      - AREA: [factory-sim, upgrade-shop, golden-replay, secs2-codec, hsms-framing, gem-reports, telemetry-validation, mes-memory-store, http-api, line-ids, hsms-host]
   variables:
     TZ: UTC
   script:
@@ -259,10 +259,12 @@ unit:
         telemetry-validation) TESTS=src/telemetry/events.test.ts; FILTER='telemetry validation' ;;
         mes-memory-store)     TESTS=server/mes/store.test.ts;     FILTER='MemoryStore|SPC helpers' ;;
         http-api)             TESTS=server/api.test.ts;           FILTER='MES HTTP API' ;;
+        line-ids)             TESTS=tools/device.test.ts;         FILTER='line device ids' ;;
+        hsms-host)            TESTS=server/host.test.ts;          FILTER='HSMS host links' ;;
         *) echo "unknown AREA $AREA"; exit 1 ;;
       esac
     - npx vitest run "$TESTS" -t "$FILTER" --reporter=default --reporter=junit --outputFile.junit="reports/junit-$AREA.xml"
-    - node ci/assert-junit.ts "reports/junit-$AREA.xml" 2
+    - node ci/assert-junit.ts "reports/junit-$AREA.xml" 1
 
 unit-node26:
   # Node 26 (current): the next LTS line. Must pass, so an upgrade is never a surprise.

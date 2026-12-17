@@ -26,14 +26,12 @@ import { FactoryRun } from '../src/factory/sim.ts';
 import { makeRng, randomSeed } from '../src/factory/rng.ts';
 import { buyCheapest } from '../src/factory/progress.ts';
 import type { Levels } from '../src/factory/content.ts';
+import { randomDeviceId } from './device.ts';
 import type { RunEvent } from '../src/telemetry/events.ts';
 
 const host = process.env.HOST ?? 'localhost';
 const port = Number(process.env.HSMS_PORT ?? 5000);
-// Random by default so `docker compose up --scale line=N` gives each line its own id. Drawn
-// from the whole HSMS session id range (0xFFFF is for control messages): with only 1-99,
-// two of five lines shared an id about 10% of the time and merged into one tool in the MES.
-const device = Number(process.env.DEVICE_ID ?? 1 + Math.floor(Math.random() * 0xfffe));
+const device = Number(process.env.DEVICE_ID ?? randomDeviceId());
 const pace = Number(process.env.PACE_MS ?? 600);
 let queued = Number(process.env.RUNS ?? 5);
 
