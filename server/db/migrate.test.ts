@@ -13,20 +13,12 @@ import { join } from 'node:path';
 import mysql, { type Pool, type RowDataPacket } from 'mysql2/promise';
 import { migrate } from './migrate.ts';
 import { MariaDbStore } from '../mes/mariaDbStore.ts';
+import { REPORTING_VIEWS } from './reportingViews.ts';
 
 const url = process.env.TEST_MIGRATE_DATABASE_URL;
 const DIR = join(import.meta.dirname, 'migrations');
 
-/** What Power BI & co. import. Renaming or dropping a column breaks their reports. */
-const VIEWS: Record<string, string[]> = {
-  v_station_yield: ['station', 'sets', 'defects', 'yield_pct'],
-  v_defect_pareto: ['code', 'station', 'defects'],
-  v_line_yield: ['lots', 'sets_started', 'sets_shipped', 'first_pass_yield_pct', 'line_yield_pct', 'escape_pct'],
-  v_lot_failure: ['run_id', 'lot_no', 'completed_at', 'failure_pct'],
-  v_kaizen_effect: ['kaizen', 'runs', 'avg_lots'],
-  v_high_scores: ['run_id', 'source', 'tool_id', 'status', 'upgrade_levels', 'lots', 'shipped', 'capital', 'started_at', 'ended_at'],
-  v_daily_output: ['day', 'shipped', 'scrapped', 'returns'],
-};
+const VIEWS = REPORTING_VIEWS;
 const TABLES = ['alarms', 'equipment', 'lot_defects', 'lots', 'run_kaizens', 'runs', 'schema_migrations'];
 
 async function objects(pool: Pool, type: 'BASE TABLE' | 'VIEW'): Promise<string[]> {

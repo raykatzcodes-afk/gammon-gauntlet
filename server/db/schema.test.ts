@@ -1,12 +1,17 @@
 // Static checks on the SQL migrations, no database needed:
 //   - no MariaDB/MySQL reserved word is used as an unquoted identifier (a lots
 //     column named `escaped` once broke the schema on MariaDB)
+//   - the v_* views expose exactly the columns of the reporting contract, and
+//     every column the MES store reads from them (v_high_scores once lacked
+//     `status`, which the dashboard's high scores read)
 
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { REPORTING_VIEWS } from './reportingViews.ts';
 
 const DIR = join(import.meta.dirname, 'migrations');
+const STORE = readFileSync(join(import.meta.dirname, '..', 'mes', 'mariaDbStore.ts'), 'utf8');
 const migrations = readdirSync(DIR)
   .filter((f) => f.endsWith('.sql'))
   .sort()
@@ -87,6 +92,47 @@ function definedIdentifiers(sql: string): string[] {
   return names;
 }
 
+/** Output columns of each CREATE VIEW: alias, or the column name of a plain reference. */
+function viewColumns(sql: string): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const m of code(sql).matchAll(/CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+(\w+)\s+AS\s+SELECT\s+([\s\S]*?)\bFROM\b/gi)) {
+    out[m[1]] = splitTopLevel(m[2]).map((t) => {
+      return (/\bAS\s+(\w+)$/i.exec(t)?.[1] ?? /(\w+)$/.exec(t)![1]).toLowerCase();
+    });
+  }
+  return out;
+}
+
+/** Columns mariaDbStore.ts reads from each v_* view. */
+function columnsTheStoreReads(): Map<string, Set<string>> {
+  const reads = new Map<string, Set<string>>();
+  const add = (view: string, cols: string[]) => {
+    const s = reads.get(view) ?? new Set<string>();
+    for (const c of cols) s.add(c);
+    reads.set(view, s);
+  };
+  const runColumns = /const RUN_COLUMNS = '([^']+)'/.exec(STORE)?.[1];
+  if (!runColumns) throw new Error('RUN_COLUMNS not found in mariaDbStore.ts');
+  const src = STORE.replace(/\$\{RUN_COLUMNS\}/g, runColumns);
+  const identifiers = (expr: string) => [...expr.matchAll(/\b([a-z_][a-z0-9_]*)\b(?!\s*\()/gi)].map((x) => x[1].toLowerCase());
+  // Explicit column lists: SELECT a, b, SUM(c) AS c FROM v_x (no nested SELECT in between).
+  for (const m of src.matchAll(/SELECT\s+((?:(?!SELECT)[^`])*?)\s+FROM\s+(v_\w+)([^`]*)/gi)) {
+    if (m[1].trim() === '*') continue;
+    const cols = m[1].split(',').flatMap((item) => identifiers(item.replace(/\bAS\s+\w+\s*$/i, '')));
+    add(m[2], cols);
+    add(m[2], identifiers(/ORDER BY ([\w\s,]+?)(?:LIMIT|\)|$)/i.exec(m[3])?.[1]?.replace(/\b(ASC|DESC)\b/gi, '') ?? ''));
+  }
+  // SELECT * FROM v_x: the fields read off the result rows, and the ORDER BY.
+  for (const m of src.matchAll(/const (\[?)(\w+)\]? = await this\.rows\(`SELECT \* FROM (v_\w+)([^`]*)`/g)) {
+    const [, destructured, name, view, rest] = m;
+    add(view, identifiers(/ORDER BY (.+)$/i.exec(rest)?.[1]?.replace(/\b(ASC|DESC)\b/gi, '') ?? ''));
+    const rowVar = destructured ? name : new RegExp(`${name}\\.map\\(\\((\\w+)\\)`).exec(src)?.[1];
+    if (!rowVar) throw new Error(`cannot see how ${view} rows are read`);
+    add(view, [...src.matchAll(new RegExp(`\\b${rowVar}\\??\\.(\\w+)`, 'g'))].map((x) => x[1]));
+  }
+  return reads;
+}
+
 describe('migration SQL', () => {
   it.each(migrations)('$file uses no reserved word as an unquoted identifier', ({ sql }) => {
     const bad = [...new Set(definedIdentifiers(sql).filter((n) => RESERVED.has(n.toUpperCase())))];
@@ -99,5 +145,20 @@ describe('migration SQL', () => {
     expect(names).toEqual(expect.arrayContaining(['t', 'escaped', 'rank', 'idx_a', 'fk_x', 'v', 'groups', 'd']));
     expect(names).not.toContain('order');
     expect(names.filter((n) => RESERVED.has(n.toUpperCase()))).toEqual(['escaped', 'rank', 'groups']);
+  });
+
+  const views = Object.assign({}, ...migrations.map((m) => viewColumns(m.sql))) as Record<string, string[]>;
+
+  it('defines exactly the reporting views of the contract, with their columns in order', () => {
+    expect(views).toEqual(REPORTING_VIEWS);
+  });
+
+  it.each([...columnsTheStoreReads()])('%s has every column the MES store reads', (view, cols) => {
+    expect(views[view], `${view} is not defined by any migration`).toBeDefined();
+    expect([...cols].filter((c) => !views[view].includes(c))).toEqual([]);
+  });
+
+  it('sees the store read the high scores status (the column v_high_scores once lacked)', () => {
+    expect(columnsTheStoreReads().get('v_high_scores')).toContain('status');
   });
 });
