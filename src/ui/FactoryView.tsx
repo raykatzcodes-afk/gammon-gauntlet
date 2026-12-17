@@ -351,7 +351,7 @@ function Line({ run, anim, totals }: { run: FactoryRun; anim: Anim | null; total
           const hit = shown && shown.defectAt === st.id;
           const rate = defectRate(line, st.id, lotNo);
           return (
-            <li key={st.id} className={`station ${hit ? 'hit' : ''}`}>
+            <li key={st.id} className={`station ${hit ? 'hit' : ''}`} title={st.does}>
               <div className="station-head">
                 <span className="station-icon" aria-hidden>
                   {st.icon}

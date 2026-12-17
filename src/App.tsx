@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FactoryView } from './ui/FactoryView.tsx';
 import { DashboardView } from './ui/DashboardView.tsx';
 import { THEMES, useTheme, type ThemeId } from './ui/theme.ts';
+import { fitToWindow } from './ui/fit.ts';
 import './styles.css';
 
 type Tab = 'factory' | 'mes';
@@ -10,9 +11,11 @@ export default function App() {
   // #mes opens the dashboard directly, handy for a wall screen.
   const [tab, setTab] = useState<Tab>(() => (location.hash === '#mes' ? 'mes' : 'factory'));
   const [theme, setTheme] = useTheme();
+  const appRef = useRef<HTMLElement>(null);
+  useEffect(() => fitToWindow(appRef.current!), []);
 
   return (
-    <main className="app">
+    <main className="app" ref={appRef}>
       <header className="top">
         <h1>
           Gammon Gauntlet<span className="sub">backgammon-set factory</span>
