@@ -30,3 +30,4 @@ docs/study-guide.html
 # CI output
 coverage
 reports
+.npm

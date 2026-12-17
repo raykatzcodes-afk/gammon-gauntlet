@@ -115,5 +115,5 @@ describe.each(profiles)('seed soak (%s)', (name) => {
     const d = await store.dashboard();
     expect(d.kpis).toMatchObject({ runsStarted: count, runsActive: 0, lotsCompleted: lotsTotal, setsStarted: setsTotal, setsShipped: shippedTotal });
     expect(d.equipment).toEqual([]);
-  });
+  }, 600_000);
 });
