@@ -75,7 +75,7 @@ export class MariaDbStore implements Store {
         try {
           await conn.beginTransaction();
           const [res] = await conn.execute<ResultSetHeader>(
-            `INSERT IGNORE INTO lots (run_id, lot_no, sets, good, reworked, scrapped, escaped, capital, cycle_ms, completed_at)
+            `INSERT IGNORE INTO lots (run_id, lot_no, sets, good, reworked, scrapped, escapes, capital, cycle_ms, completed_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [e.runId, e.lotNo, e.sets, e.good, e.reworked, e.scrapped, e.escaped, e.capital, e.cycleMs, time(e.at)],
           );
