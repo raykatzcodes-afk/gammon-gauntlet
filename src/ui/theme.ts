@@ -1,17 +1,15 @@
 import { useEffect, useState } from 'react';
 
-export type ThemeId = 'auto' | 'classic' | 'dark' | 'night' | 'ocean';
+export type ThemeId = 'auto' | 'light' | 'dark';
 
 export const THEMES: { id: ThemeId; label: string }[] = [
   { id: 'auto', label: 'Auto' },
-  { id: 'classic', label: 'Classic' },
+  { id: 'light', label: 'Light' },
   { id: 'dark', label: 'Dark' },
-  { id: 'night', label: 'Night shift' },
-  { id: 'ocean', label: 'Ocean' },
 ];
 
 /** Same key as the inline script in index.html, which applies the theme before the first paint. */
-const KEY = 'sheshbet-theme';
+const KEY = 'gammon-gauntlet-theme';
 const darkQuery = () => window.matchMedia('(prefers-color-scheme: dark)');
 
 function load(): ThemeId {
@@ -32,9 +30,9 @@ function save(id: ThemeId) {
   }
 }
 
-/** "Auto" follows the system: Classic by day, Dark when the OS is dark. */
+/** "Auto" follows the system. */
 function apply(id: ThemeId) {
-  const resolved = id === 'auto' ? (darkQuery().matches ? 'dark' : 'classic') : id;
+  const resolved = id === 'auto' ? (darkQuery().matches ? 'dark' : 'light') : id;
   document.documentElement.dataset.theme = resolved;
 }
 

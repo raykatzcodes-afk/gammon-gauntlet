@@ -1,10 +1,11 @@
-// The MES host side of SECS/GEM. Tools connect over HSMS, establish
-// communications (S1F13), then stream event reports (S6F11) and alarms (S5F1).
-// The host can send each connected tool a remote command (S2F41).
+// The MES host side of SECS/GEM. Production lines (the equipment) connect over
+// HSMS, establish communications (S1F13), then stream event reports (S6F11)
+// and alarms (S5F1). The host can send each connected line a remote command
+// (S2F41: START a number of runs, or STOP).
 //
 // In a real fab the host usually dials out to each tool (tools are passive).
-// HSMS allows either side to be passive; here the tools dial in so you can
-// scale them with `docker compose up --scale tool=N`.
+// HSMS allows either side to be passive; here the lines dial in so you can
+// scale them with `docker compose up --scale line=N`.
 
 import { createServer, type Server } from 'node:net';
 import { HsmsConnection, type Message } from './secs/hsms.ts';
@@ -34,8 +35,8 @@ export interface Host {
   close(): Promise<void>;
 }
 
-/** Tool ids come from the HSMS session (device) id the tool connects with. */
-export const toolIdFor = (session: number) => `TOOL-${String(session).padStart(2, '0')}`;
+/** Equipment ids come from the HSMS session (device) id the line connects with. */
+export const toolIdFor = (session: number) => `LINE-${String(session).padStart(2, '0')}`;
 
 export function startHost({ port, store, log = console.log }: HostOptions): Promise<Host> {
   const links = new Map<string, HsmsConnection>();
@@ -72,7 +73,7 @@ export function startHost({ port, store, log = console.log }: HostOptions): Prom
         conn.session = m.session;
         links.set(toolId, conn);
         await store.toolOnline(toolId, mdln, softrev, at);
-        conn.reply(m, L(B(0), L(A('GG-MES'), A('0.1.0'))));
+        conn.reply(m, L(B(0), L(A('GG-MES'), A('0.2.0'))));
         log(`${toolId} online (${mdln} ${softrev})`);
         return;
       }
@@ -83,7 +84,7 @@ export function startHost({ port, store, log = console.log }: HostOptions): Prom
       }
       switch (key) {
         case 'S1F1':
-          conn.reply(m, L(A('GG-MES'), A('0.1.0')));
+          conn.reply(m, L(A('GG-MES'), A('0.2.0')));
           return;
         case 'S6F11': {
           const event = parseEvent(parseEventReport(m.body, toolId));

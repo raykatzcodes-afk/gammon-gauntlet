@@ -1,14 +1,16 @@
-// The MES record: lots (runs), step results (matches), relics, equipment and
-// alarms. Two implementations: in memory (dev, tests) and MariaDB (production).
-// Both answer the same dashboard query so the UI never knows which it has.
+// The MES record: runs, lots, defects, kaizen picks, equipment (production
+// lines) and alarms. Two implementations: in memory (dev, tests) and MariaDB
+// (production). Both answer the same dashboard query so the UI never knows
+// which one it has.
 
 import type { RunEvent } from '../../src/telemetry/events.ts';
 
-export interface StepYield {
-  floor: number;
-  opponent: string;
-  attempts: number;
-  passes: number;
+export interface StationYield {
+  station: string;
+  /** Sets that went through the station. */
+  sets: number;
+  /** Defects the station caused. */
+  defects: number;
   yieldPct: number;
 }
 
@@ -19,18 +21,18 @@ export interface ParetoBar {
 }
 
 export interface ControlChart {
-  /** Turns per match, oldest first. */
-  points: { turns: number; result: 'PASS' | 'FAIL' }[];
+  /** Failure rate (%) of each recent lot, oldest first. */
+  points: { value: number; label: string }[];
   mean: number;
   ucl: number;
   lcl: number;
 }
 
-export interface RelicRate {
-  relic: string;
-  lots: number;
-  cleared: number;
-  clearRatePct: number;
+export interface KaizenStat {
+  kaizen: string;
+  runs: number;
+  /** Average lots a run lasted when it had this card. */
+  avgLots: number;
 }
 
 export interface Tool {
@@ -39,39 +41,46 @@ export interface Tool {
   softrev: string;
   state: 'ONLINE' | 'OFFLINE';
   lastSeen: number;
-  lots: number;
+  runs: number;
   activeAlarms: string[];
 }
 
-export interface LotRow {
+export interface RunRow {
   runId: string;
   source: 'web' | 'tool';
   toolId: string | null;
-  status: 'ACTIVE' | 'CLEARED' | 'SCRAPPED';
-  floor: number;
-  chips: number;
+  status: 'RUNNING' | 'QUALITY_HOLD' | 'STOPPED';
+  upgradeLevels: number;
+  lots: number;
+  shipped: number;
+  capital: number;
   startedAt: number;
 }
 
 export interface Dashboard {
   kpis: {
-    lotsStarted: number;
-    lotsActive: number;
-    lotsCleared: number;
-    lotsScrapped: number;
-    /** Cleared / finished lots. */
-    lineYieldPct: number;
-    /** Steps passed on the first attempt / steps attempted at least once. */
+    runsStarted: number;
+    runsActive: number;
+    lotsCompleted: number;
+    setsStarted: number;
+    setsShipped: number;
+    /** Sets that passed every station with no defect and no rework / sets started. */
     firstPassYieldPct: number;
-    avgFloorReached: number;
-    matches: number;
+    /** Sets shipped without a defect (first pass + reworked) / sets started. */
+    lineYieldPct: number;
+    /** Rolled throughput yield: the product of every station's yield. */
+    rtyPct: number;
+    /** Escapes (customer returns) / sets started. */
+    escapePct: number;
+    avgLotsPerRun: number;
   };
-  stepYield: StepYield[];
-  lossPareto: ParetoBar[];
+  stationYield: StationYield[];
+  defectPareto: ParetoBar[];
   spc: ControlChart;
-  relics: RelicRate[];
+  kaizens: KaizenStat[];
   equipment: Tool[];
-  recentLots: LotRow[];
+  recentRuns: RunRow[];
+  highScores: RunRow[];
 }
 
 export interface Store {
@@ -85,9 +94,15 @@ export interface Store {
 
 export const pct = (part: number, whole: number) => (whole === 0 ? 0 : Math.round((1000 * part) / whole) / 10);
 
-/** Sorts loss counts high to low and adds the running percentage. */
+/** Rolled throughput yield from per-station yields (in %). */
+export function rty(stations: readonly StationYield[]): number {
+  if (stations.length === 0) return 0;
+  return Math.round(stations.reduce((p, s) => p * (s.yieldPct / 100), 1) * 1000) / 10;
+}
+
+/** Sorts defect counts high to low and adds the running percentage. */
 export function pareto(counts: Map<string, number>): ParetoBar[] {
-  const rows = [...counts].sort((a, b) => b[1] - a[1]);
+  const rows = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const total = rows.reduce((s, [, n]) => s + n, 0);
   let run = 0;
   return rows.map(([code, count]) => {
@@ -102,7 +117,7 @@ export function pareto(counts: Map<string, number>): ParetoBar[] {
  */
 export function controlChart(points: ControlChart['points']): ControlChart {
   if (points.length === 0) return { points, mean: 0, ucl: 0, lcl: 0 };
-  const xs = points.map((p) => p.turns);
+  const xs = points.map((p) => p.value);
   const mean = xs.reduce((s, x) => s + x, 0) / xs.length;
   let mr = 0;
   for (let i = 1; i < xs.length; i++) mr += Math.abs(xs[i] - xs[i - 1]);
@@ -111,6 +126,10 @@ export function controlChart(points: ControlChart['points']): ControlChart {
   return { points, mean: round(mean), ucl: round(mean + 3 * sigma), lcl: round(Math.max(0, mean - 3 * sigma)) };
 }
 
-/** How many recent matches the control chart shows. */
+/** Process order, so the dashboard always lists stations the same way. */
+export const STATION_ORDER = ['SOURCE', 'CNC', 'CARVE', 'FINISH', 'ASSY', 'TEST', 'PACK'];
+
+/** How many recent lots the control chart shows. */
 export const SPC_WINDOW = 60;
-export const RECENT_LOTS = 12;
+export const RECENT_RUNS = 12;
+export const HIGH_SCORES = 10;

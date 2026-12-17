@@ -66,7 +66,7 @@ export function startApi({ port, store, host, staticDir, log = console.log }: Ap
         if (list.length > 50) return send(res, 400, { error: 'too_many' });
         const events = list.map(parseEvent);
         if (events.some((e) => e === null)) return send(res, 400, { error: 'bad_event' });
-        // Browsers can only report web runs; tool runs arrive over HSMS.
+        // Browsers can only report web runs; line runs arrive over HSMS.
         for (const e of events) await store.record(e!.type === 'RUN_STARTED' ? { ...e!, source: 'web', toolId: undefined } : e!);
         return send(res, 200, { accepted: events.length });
       }
@@ -75,8 +75,8 @@ export function startApi({ port, store, host, staticDir, log = console.log }: Ap
         return send(res, 200, await store.dashboard());
       }
 
-      // Remote command to a tool (S2F41), e.g. POST /api/tools/TOOL-01/START?runs=5
-      const cmd = /^\/api\/tools\/(TOOL-\d{2,5})\/(START|STOP)$/.exec(url.pathname);
+      // Remote command to a line (S2F41), e.g. POST /api/tools/LINE-01/START?runs=5
+      const cmd = /^\/api\/tools\/(LINE-\d{2,5})\/(START|STOP)$/.exec(url.pathname);
       if (cmd && req.method === 'POST') {
         if (!host) return send(res, 503, { error: 'no_host' });
         const runs = Math.min(100, Math.max(1, Number(url.searchParams.get('runs') ?? 1) || 1));

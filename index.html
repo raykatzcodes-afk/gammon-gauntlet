@@ -4,12 +4,12 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Gammon Gauntlet</title>
+    <title>Gammon Gauntlet: backgammon-set factory</title>
     <script>
       // Apply the saved theme before the first paint (see src/ui/theme.ts).
       try {
-        var t = localStorage.getItem('sheshbet-theme');
-        if (!t || t === 'auto') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'classic';
+        var t = localStorage.getItem('gammon-gauntlet-theme');
+        if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
         document.documentElement.dataset.theme = t;
       } catch (e) {}
     </script>

@@ -1,33 +1,56 @@
 # Gammon Gauntlet
 
-A roguelike backgammon game, wired up like a small factory.
+A manufacturing shop-floor simulation for a small factory that makes **backgammon sets**, with a roguelike
+upgrade loop and high scores on top. You do not play much: press **Go** and watch the line run.
 
-**The game:** climb nine floors of AI opponents with 10 HP. Every opponent has its own style (rookie, runner,
-blitzer, primer), and floors 3, 6 and 9 are bosses that bend the rules: five-move doubles, a head-start prime,
-and a house that rolls twice and keeps the better roll. A win pays chips and a pick of three relics (Loaded Die,
-Double Vision, Running Start, Ambush, Second Wind...). A loss costs 2 HP per point and you replay the floor. The
-chip shop opens after floors 2, 5 and 8.
+## The game
 
-**The factory:** every run is tracked by a small MES (manufacturing execution system) as if it were a lot going
-through a fab:
+Each set goes down a seven-station line:
 
-| Game | Fab / MES |
-|---|---|
-| a run | a **lot** |
-| a floor | a **process step** |
-| winning a floor | the step **passes** |
-| losing a floor | the step **fails**, the lot goes to **rework** (replay) |
-| 0 HP | the lot is **scrapped** |
-| headless bot players | **equipment** reporting over **SECS/GEM** (HSMS, SEMI E37 / E5 / E30) |
-| "Fab dashboard" tab | yield by step, loss Pareto, SPC control chart, equipment state and alarms |
+| Station | What happens | Defects it can cause |
+|---|---|---|
+| 🪵 Sourcing | Hardwood blanks, checkers, dice and hinges arrive | Warped stock, cracked blank |
+| ⚙️ CNC routing | Mill the board panels, playing field and hinge pockets | Out of tolerance, tool chatter |
+| 🪚 Carving | Carve the 24 points and set the inlay | Inlay gap, tear-out |
+| 🎨 Finishing | Sand, stain and lacquer | Lacquer run, dust in finish |
+| 🔩 Assembly | Hinges and latch; 30 checkers, 4 dice, the cube, 2 cups | Missing piece, hinge misaligned |
+| 🔬 Test fixture | Checks flatness, hinge, piece count and finish | Catches defects; sometimes false-fails a good set |
+| 📦 Pack & label | Box, label, scan | Label mismatch, box damage |
+
+- Sets move in **lots** of 10. A set is **good** (first pass), **reworked** (caught and saved), **scrapped**
+  (caught, not saved) or an **escape** (the line missed the defect, a customer sends it back).
+- Defect rates climb every lot as demand and wear build up. When **scrap + escapes** reach **20% of the last 3
+  lots**, the factory goes on **quality hold** and the run is over.
+- Every 3 lots you pick **1 of 3 kaizen cards** (supplier audit, fresh end mills, checker count scale, andon
+  cord, overtime shift...). They last until the shutdown: this is the roguelike part.
+- The run's profit goes to the bank. Between runs you buy **permanent upgrades**, 5 levels each: hardwood
+  supplier, carbide tooling, carving automation, spray booth, poka-yoke jigs, **test fixture firmware**,
+  quality system, **packaging and labelling automation**, lean line balancing.
+- Score = sets shipped in one run. High scores are kept in the browser and in the MES.
+
+A new factory lasts about 9 lots; a fully upgraded one about 55, and then it still shuts down.
+
+## The plant systems around it
 
 ```
  browser (React)  ──HTTP──►  ┌──────────── MES server (Node/TS) ────────────┐
                              │  /api/events  /api/dashboard  /api/tools/... │
- tool ×N (autoplayer) ─HSMS─►│  HSMS host: S1F13, S6F11, S5F1, S2F41        │──► MariaDB (or memory)
-     ◄──── S2F41 START/STOP ─┤  stores lots, steps, relics, equipment, alarms│     v_* views for BI
+ line ×N (headless) ─HSMS──► │  HSMS host: S1F13, S6F11, S5F1, S2F41        │──► MariaDB (or memory)
+     ◄──── S2F41 START/STOP ─┤  stores runs, lots, defects, kaizens,        │     v_* views for BI
+                             │  equipment, alarms                           │
                              └──────────────────────────────────────────────┘
 ```
+
+- **MES** (`server/mes/`): records each run, each lot's outcome counts and defect codes, kaizen picks,
+  equipment state and alarms. Both the browser and the headless lines report to it.
+- **Headless production lines** (`tools/line.ts`) are the factory's equipment. They run the same simulation
+  and report over **SECS/GEM**: establish communications (S1F13), event reports (S6F11) for run started,
+  lot completed, kaizen picked and run ended, alarms (S5F1) for the quality warning and the quality hold.
+  The MES can send them remote commands (S2F41 START / STOP). Between runs each line buys upgrades with
+  its own capital, so a line that runs for a while gets better.
+- **MES dashboard** tab: line yield, first-pass yield, rolled throughput yield, escape rate, yield by
+  station, defect Pareto, an I-MR control chart of lot failure rate, kaizen effect, high scores,
+  equipment with alarms, recent runs.
 
 ## Run it
 
@@ -37,47 +60,48 @@ Needs Node 24 (it runs the TypeScript server directly).
 npm install
 npm run server          # MES: HTTP on 8080, HSMS on 5000, data in memory
 npm run dev             # the game at http://localhost:5173 (proxies /api to the server)
-npm run tool            # a headless tool that plays 5 runs and reports over HSMS
-DEVICE_ID=2 npm run tool   # a second tool
-curl -X POST "localhost:8080/api/tools/TOOL-02/START?runs=3"   # host command (S2F41) to a tool
+npm run line            # a headless production line: 5 runs, reported over HSMS
+DEVICE_ID=2 npm run line                                      # a second line
+curl -X POST "localhost:8080/api/tools/LINE-02/START?runs=3"  # host command (S2F41) to a line
 ```
 
-The dashboard is the **Fab dashboard** tab, or `/#fab`.
+The dashboard is the **MES dashboard** tab, or `/#mes`.
 
-With Docker, the whole fab (MariaDB + MES + two tools):
+With Docker, the whole factory (MariaDB + MES + two lines):
 
 ```bash
 docker compose up --build
-docker compose up --scale tool=5      # more equipment
+docker compose up --scale line=5      # more lines
 ```
 
-Then open http://localhost:8080/#fab.
+Then open http://localhost:8080 (game) or http://localhost:8080/#mes.
 
 ## Tests
 
 ```bash
-npm test                # engine rules, AI, run logic, SECS-II/HSMS codec, GEM reports, MES stores
+npm test                # factory rules, upgrade shop, SECS-II/HSMS codec, GEM reports, MES stores
 npm run typecheck
 TEST_DATABASE_URL=mysql://user:pass@localhost:3306/scratch npm test   # also runs the MariaDB store tests (wipes its tables)
 ```
 
 CI (`.github/workflows/ci.yml`) runs the type check and every test, including the MariaDB store against a real
-MariaDB 11 service container, then builds the Docker image and smoke-tests the Compose stack: tools must reach
-the MES over HSMS and show up in the dashboard.
+MariaDB 11 service container, then builds the Docker image and smoke-tests the Compose stack: lines must reach
+the MES over HSMS and their lots must show up in the dashboard.
 
 ## Where things are
 
 | Path | What |
 |---|---|
-| `src/engine/` | Backgammon rules (from SheshBet, unchanged) + `ai.ts`, a heuristic opponent with personalities |
-| `src/rogue/` | The roguelike: `content.ts` (relics, floors), `match.ts`, `run.ts`, `sim.ts` (headless full runs), seeded RNG |
-| `src/ui/` | `RunView` (the game), `DashboardView` (SVG charts), the board from SheshBet |
-| `src/telemetry/` | Run events (the contract) and the browser's background reporter |
+| `src/factory/content.ts` | Stations, defect codes, upgrades, kaizen cards, the base numbers |
+| `src/factory/sim.ts` | The factory rules: one set through the line, a lot, the shutdown rule, `FactoryRun` |
+| `src/factory/progress.ts` | Buying upgrade levels between runs |
+| `src/ui/` | `FactoryView` (the game), `DashboardView` (SVG charts), `save.ts` (bank, levels, high scores) |
+| `src/telemetry/` | Run events (the MES contract) and the browser's background reporter |
 | `server/secs/` | `secs2.ts` SECS-II item codec, `hsms.ts` HSMS framing + connection, `gem.ts` GEM messages and reports |
 | `server/host.ts` | The HSMS host: establish comms, event reports, alarms, remote commands |
-| `server/mes/` | The MES store interface, in-memory and MariaDB implementations, Pareto and I-chart maths |
+| `server/mes/` | The MES store interface, in-memory and MariaDB implementations, Pareto, RTY and I-chart maths |
 | `server/db/migrations/` | Schema and reporting views, applied at start-up |
-| `tools/autoplayer.ts` | A headless tool (equipment) |
+| `tools/line.ts` | A headless production line (equipment) |
 
 ## SECS/GEM details
 
@@ -86,13 +110,14 @@ the MES over HSMS and show up in the dashboard.
 - **SECS-II** (SEMI E5): L, A, B, BOOLEAN, I1/I2/I4/I8, U1/U2/U4/U8, F4/F8, with 1-3 length bytes. Tests check
   the exact bytes against the standard's format codes.
 - **GEM** (SEMI E30) messages used: S1F1/F2, S1F13/F14, S2F41/F42, S5F1/F2, S6F11/F12, S9F3/F5/F7. Report
-  layouts are fixed in `gem.ts` (as if already defined with S2F33/S2F35). CEIDs 1001-1004, RPTIDs 101-104,
-  ALID 1 = HP critical. CLOCK uses the 16-character `YYYYMMDDhhmmsscc` form.
-- Tools dial in to the host here (the host is passive). In a real fab the host usually connects out to each
-  tool; HSMS allows either, and this way the tools scale with `--scale`.
+  layouts are fixed in `gem.ts` (as if already defined with S2F33/S2F35). CEIDs 1001-1004 (run started, lot
+  completed, kaizen picked, run ended), RPTIDs 101-104, ALID 1 = quality warning, ALID 2 = quality hold.
+  CLOCK uses the 16-character `YYYYMMDDhhmmsscc` form.
+- Lines dial in to the host here (the host is passive). In a real fab the host usually connects out to each
+  tool; HSMS allows either, and this way the lines scale with `--scale`.
 
 ## Reporting / BI
 
-`002_reporting_views.sql` creates `v_step_yield`, `v_loss_pareto`, `v_first_pass_yield`, `v_relic_clear_rate`
-and `v_daily_output`. Point Power BI (MySQL/MariaDB connector) or any BI tool at the database and import them.
-The in-app dashboard reads the same numbers through `/api/dashboard`.
+`002_reporting_views.sql` creates `v_station_yield`, `v_defect_pareto`, `v_line_yield`, `v_lot_failure`,
+`v_kaizen_effect`, `v_high_scores` and `v_daily_output`. Point Power BI (MySQL/MariaDB connector) or any BI
+tool at the database and import them. The in-app dashboard reads the same numbers through `/api/dashboard`.

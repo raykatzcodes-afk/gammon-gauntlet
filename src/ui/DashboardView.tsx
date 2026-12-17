@@ -1,38 +1,48 @@
-// The fab dashboard: the MES's view of every run, from browsers and tools.
-// Charts are plain SVG. One series each, so no legends; values live in the
-// hover tooltips and in the tables, never in colour alone.
+// The MES dashboard: every run from browsers and production lines, as a plant
+// would see it. Charts are plain SVG. One series each, so no legends; values
+// live in the hover tooltips and in the tables, never in colour alone.
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { RELICS, type RelicId } from '../rogue/content.ts';
+import { DEFECT_LABEL, KAIZEN, STATION, type KaizenId, type StationId } from '../factory/content.ts';
 
 // Mirrors server/mes/store.ts (the API contract).
+interface RunRow {
+  runId: string;
+  source: 'web' | 'tool';
+  toolId: string | null;
+  status: 'RUNNING' | 'QUALITY_HOLD' | 'STOPPED';
+  upgradeLevels: number;
+  lots: number;
+  shipped: number;
+  capital: number;
+  startedAt: number;
+}
+
 interface Dashboard {
   kpis: {
-    lotsStarted: number;
-    lotsActive: number;
-    lotsCleared: number;
-    lotsScrapped: number;
-    lineYieldPct: number;
+    runsStarted: number;
+    runsActive: number;
+    lotsCompleted: number;
+    setsStarted: number;
+    setsShipped: number;
     firstPassYieldPct: number;
-    avgFloorReached: number;
-    matches: number;
+    lineYieldPct: number;
+    rtyPct: number;
+    escapePct: number;
+    avgLotsPerRun: number;
   };
-  stepYield: { floor: number; opponent: string; attempts: number; passes: number; yieldPct: number }[];
-  lossPareto: { code: string; count: number; cumulativePct: number }[];
-  spc: { points: { turns: number; result: 'PASS' | 'FAIL' }[]; mean: number; ucl: number; lcl: number };
-  relics: { relic: string; lots: number; cleared: number; clearRatePct: number }[];
-  equipment: { toolId: string; mdln: string; softrev: string; state: 'ONLINE' | 'OFFLINE'; lastSeen: number; lots: number; activeAlarms: string[] }[];
-  recentLots: { runId: string; source: 'web' | 'tool'; toolId: string | null; status: string; floor: number; chips: number; startedAt: number }[];
+  stationYield: { station: string; sets: number; defects: number; yieldPct: number }[];
+  defectPareto: { code: string; count: number; cumulativePct: number }[];
+  spc: { points: { value: number; label: string }[]; mean: number; ucl: number; lcl: number };
+  kaizens: { kaizen: string; runs: number; avgLots: number }[];
+  equipment: { toolId: string; mdln: string; softrev: string; state: 'ONLINE' | 'OFFLINE'; lastSeen: number; runs: number; activeAlarms: string[] }[];
+  recentRuns: RunRow[];
+  highScores: RunRow[];
 }
 
 const REFRESH_MS = 3000;
-
-const LOSS_LABEL: Record<string, string> = {
-  LOST: 'Single loss',
-  GAMMONED: 'Gammoned',
-  BACKGAMMONED: 'Backgammoned',
-  DROPPED: 'Dropped a double',
-};
+const stationName = (id: string) => STATION[id as StationId]?.name ?? id;
+const STATUS: Record<RunRow['status'], string> = { RUNNING: 'Running', QUALITY_HOLD: 'Quality hold', STOPPED: 'Stopped' };
 
 export function DashboardView({ active }: { active: boolean }) {
   const [data, setData] = useState<Dashboard | null>(null);
@@ -65,16 +75,16 @@ export function DashboardView({ active }: { active: boolean }) {
   return (
     <section className="view dash viz-root" hidden={!active}>
       <header className="dash-head">
-        <h2>Fab dashboard</h2>
+        <h2>MES dashboard</h2>
         <p className="muted">
-          Each run is a <b>lot</b>, each floor a <b>process step</b>. A win passes the step; a loss sends the lot to
-          rework; 0 HP scraps it. Tools report over SECS/GEM, browsers over HTTP. Refreshes every 3 s.
+          Every run of the factory, from this browser and from the headless production lines. Lines report over
+          SECS/GEM (HSMS), browsers over HTTP; both land in the same MES tables. Refreshes every 3 s.
         </p>
       </header>
       {error && !data && (
         <p className="note">
-          No MES server reachable ({error}). Start it with <code>npm run server</code>, then a tool or two with{' '}
-          <code>npm run tool</code>.
+          No MES server reachable ({error}). Start it with <code>npm run server</code>, then a production line or two with{' '}
+          <code>npm run line</code>.
         </p>
       )}
       {data && <Body d={data} />}
@@ -82,59 +92,104 @@ export function DashboardView({ active }: { active: boolean }) {
   );
 }
 
+function RunTable({ rows, empty }: { rows: RunRow[]; empty: string }) {
+  return (
+    <table className="data">
+      <thead>
+        <tr>
+          <th>Run</th>
+          <th>Where</th>
+          <th>Status</th>
+          <th className="num">Upgrades</th>
+          <th className="num">Lots</th>
+          <th className="num">Sets shipped</th>
+          <th className="num">Earned</th>
+          <th>Started</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.runId}>
+            <td>
+              <code>{r.runId.slice(0, 8)}</code>
+            </td>
+            <td>{r.source === 'tool' ? r.toolId : 'Browser'}</td>
+            <td>{STATUS[r.status] ?? r.status}</td>
+            <td className="num">{r.upgradeLevels}</td>
+            <td className="num">{r.lots}</td>
+            <td className="num">{r.shipped}</td>
+            <td className="num">${r.capital.toLocaleString()}</td>
+            <td>{new Date(r.startedAt).toLocaleTimeString()}</td>
+          </tr>
+        ))}
+        {rows.length === 0 && (
+          <tr>
+            <td colSpan={8} className="muted">
+              {empty}
+            </td>
+          </tr>
+        )}
+      </tbody>
+    </table>
+  );
+}
+
 function Body({ d }: { d: Dashboard }) {
   const k = d.kpis;
-  const bottleneck = d.stepYield.length ? d.stepYield.reduce((a, b) => (b.yieldPct < a.yieldPct ? b : a)) : null;
+  const worst = d.stationYield.length ? d.stationYield.reduce((a, b) => (b.yieldPct < a.yieldPct ? b : a)) : null;
   return (
     <>
       <div className="tiles">
-        <Tile label="Line yield" value={`${k.lineYieldPct}%`} sub={`${k.lotsCleared} cleared · ${k.lotsScrapped} scrapped`} />
-        <Tile label="First-pass yield" value={`${k.firstPassYieldPct}%`} sub="steps passed on the first try" />
-        <Tile label="Lots started" value={String(k.lotsStarted)} sub={`${k.lotsActive} in progress`} />
-        <Tile label="Avg. floor reached" value={String(k.avgFloorReached)} sub={`${k.matches} matches played`} />
+        <Tile label="Line yield" value={`${k.lineYieldPct}%`} sub={`${k.setsShipped} of ${k.setsStarted} sets shipped good`} />
+        <Tile label="First-pass yield" value={`${k.firstPassYieldPct}%`} sub="no defect, no rework" />
+        <Tile label="Rolled throughput yield" value={`${k.rtyPct}%`} sub="product of the station yields" />
+        <Tile label="Escapes" value={`${k.escapePct}%`} sub="defective sets that reached customers" />
+        <Tile label="Runs" value={String(k.runsStarted)} sub={`${k.runsActive} running · ${k.lotsCompleted} lots made`} />
+        <Tile label="Avg. lots per run" value={String(k.avgLotsPerRun)} sub="before the quality hold" />
       </div>
 
       <div className="cards">
         <Card
-          title="Yield by step"
-          subtitle={bottleneck ? `Bottleneck: floor ${bottleneck.floor}, ${bottleneck.opponent} (${bottleneck.yieldPct}%)` : 'No steps yet'}
+          title="Yield by station"
+          subtitle={worst ? `Worst: ${stationName(worst.station)} (${worst.yieldPct}%, ${worst.defects} defects)` : 'No lots yet'}
         >
-          <YieldChart rows={d.stepYield} bottleneck={bottleneck?.floor ?? null} />
+          <YieldChart rows={d.stationYield} worst={worst?.station ?? null} />
         </Card>
-        <Card title="Loss Pareto" subtitle="Why lots fail a step, biggest cause first">
-          <ParetoChart rows={d.lossPareto} />
+        <Card title="Defect Pareto" subtitle="Defects by cause, biggest first, with the running share">
+          <ParetoChart rows={d.defectPareto.slice(0, 8)} />
         </Card>
-        <Card title="Turns per match (I-chart)" subtitle={`Last ${d.spc.points.length} matches · mean ${d.spc.mean} · limits ±3σ`}>
+        <Card title="Lot failure rate (I-chart)" subtitle={`Last ${d.spc.points.length} lots · mean ${d.spc.mean}% · limits ±3σ`}>
           <ControlChart spc={d.spc} />
         </Card>
-        <Card title="Relic clear rate" subtitle="Share of lots holding the relic that cleared all nine floors">
+        <Card title="Kaizen effect" subtitle="Average lots a run lasted when it picked the card">
           <table className="data">
             <thead>
               <tr>
-                <th>Relic</th>
-                <th className="num">Lots</th>
-                <th className="num">Cleared</th>
-                <th>Clear rate</th>
+                <th>Kaizen</th>
+                <th className="num">Runs</th>
+                <th>Avg. lots</th>
               </tr>
             </thead>
             <tbody>
-              {d.relics.map((r) => (
-                <tr key={r.relic}>
-                  <td>{RELICS[r.relic as RelicId]?.name ?? r.relic}</td>
-                  <td className="num">{r.lots}</td>
-                  <td className="num">{r.cleared}</td>
-                  <td>
-                    <span className="inline-bar">
-                      <span style={{ width: `${r.clearRatePct}%` }} />
-                    </span>{' '}
-                    {r.clearRatePct}%
-                  </td>
-                </tr>
-              ))}
-              {d.relics.length === 0 && (
+              {d.kaizens.map((r) => {
+                const max = Math.max(...d.kaizens.map((x) => x.avgLots), 1);
+                return (
+                  <tr key={r.kaizen}>
+                    <td>{KAIZEN[r.kaizen as KaizenId]?.name ?? r.kaizen}</td>
+                    <td className="num">{r.runs}</td>
+                    <td>
+                      <span className="inline-bar">
+                        <span style={{ width: `${(100 * r.avgLots) / max}%` }} />
+                      </span>{' '}
+                      {r.avgLots}
+                    </td>
+                  </tr>
+                );
+              })}
+              {d.kaizens.length === 0 && (
                 <tr>
-                  <td colSpan={4} className="muted">
-                    No relics picked yet
+                  <td colSpan={3} className="muted">
+                    No finished runs with kaizens yet
                   </td>
                 </tr>
               )}
@@ -143,14 +198,18 @@ function Body({ d }: { d: Dashboard }) {
         </Card>
       </div>
 
-      <Card title="Equipment" subtitle="Tools connected to the MES over HSMS (SEMI E37)">
+      <Card title="High scores" subtitle="Finished runs with the most sets shipped">
+        <RunTable rows={d.highScores} empty="No finished runs yet" />
+      </Card>
+
+      <Card title="Equipment" subtitle="Production lines connected to the MES over HSMS (SEMI E37)">
         <table className="data">
           <thead>
             <tr>
-              <th>Tool</th>
+              <th>Line</th>
               <th>Model / rev</th>
               <th>Comm state</th>
-              <th className="num">Lots</th>
+              <th className="num">Runs</th>
               <th>Alarms</th>
               <th>Last seen</th>
             </tr>
@@ -167,7 +226,7 @@ function Body({ d }: { d: Dashboard }) {
                     {t.state === 'ONLINE' ? '● Online' : '○ Offline'}
                   </span>
                 </td>
-                <td className="num">{t.lots}</td>
+                <td className="num">{t.runs}</td>
                 <td>
                   {t.activeAlarms.length === 0 ? (
                     <span className="muted">None</span>
@@ -185,7 +244,7 @@ function Body({ d }: { d: Dashboard }) {
             {d.equipment.length === 0 && (
               <tr>
                 <td colSpan={6} className="muted">
-                  No tools yet. Run <code>npm run tool</code> to connect one.
+                  No lines yet. Run <code>npm run line</code> to connect one.
                 </td>
               </tr>
             )}
@@ -193,33 +252,8 @@ function Body({ d }: { d: Dashboard }) {
         </table>
       </Card>
 
-      <Card title="Recent lots">
-        <table className="data">
-          <thead>
-            <tr>
-              <th>Lot</th>
-              <th>Source</th>
-              <th>Status</th>
-              <th className="num">Floor</th>
-              <th className="num">Chips</th>
-              <th>Started</th>
-            </tr>
-          </thead>
-          <tbody>
-            {d.recentLots.map((l) => (
-              <tr key={l.runId}>
-                <td>
-                  <code>{l.runId.slice(0, 8)}</code>
-                </td>
-                <td>{l.source === 'tool' ? l.toolId : 'Browser'}</td>
-                <td>{l.status.charAt(0) + l.status.slice(1).toLowerCase()}</td>
-                <td className="num">{l.floor}</td>
-                <td className="num">{l.chips}</td>
-                <td>{new Date(l.startedAt).toLocaleTimeString()}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <Card title="Recent runs">
+        <RunTable rows={d.recentRuns} empty="No runs yet" />
       </Card>
     </>
   );
@@ -301,28 +335,32 @@ function Bar({ x, y, w, h }: { x: number; y: number; w: number; h: number }) {
   return <path d={d} className="bar" />;
 }
 
-function YieldChart({ rows, bottleneck }: { rows: Dashboard['stepYield']; bottleneck: number | null }) {
+function YieldChart({ rows, worst }: { rows: Dashboard['stationYield']; worst: string | null }) {
   const { setTip, box } = useTip();
-  if (rows.length === 0) return <p className="muted">No matches yet.</p>;
-  const slot = PW / 9;
-  const bw = Math.min(28, slot - 8);
+  if (rows.length === 0) return <p className="muted">No lots yet.</p>;
+  // Yields sit in the 90s, so the axis starts at 80% to make the differences visible (labelled, not hidden).
+  const lo = Math.min(80, Math.floor(Math.min(...rows.map((r) => r.yieldPct)) / 10) * 10);
+  const span = 100 - lo;
+  const slot = PW / rows.length;
+  const bw = Math.min(34, slot - 10);
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * span);
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label="Yield percentage by floor" onMouseLeave={() => setTip(null)}>
-      <YAxis max={100} ticks={[0, 25, 50, 75, 100]} fmt={(v) => `${v}%`} />
-      {rows.map((r) => {
-        const cx = M.left + slot * (r.floor - 0.5);
-        const h = (r.yieldPct / 100) * PH;
+    <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label="Yield by station" onMouseLeave={() => setTip(null)}>
+      <YAxis max={span} ticks={ticks} fmt={(v) => `${Math.round(lo + v)}%`} />
+      {rows.map((r, i) => {
+        const cx = M.left + slot * (i + 0.5);
+        const h = (Math.max(0, r.yieldPct - lo) / span) * PH;
         const y = M.top + PH - h;
         return (
-          <g key={r.floor}>
+          <g key={r.station}>
             <Bar x={cx - bw / 2} y={y} w={bw} h={h} />
-            {r.floor === bottleneck && (
+            {r.station === worst && (
               <text x={cx} y={y - 6} textAnchor="middle" className="label">
                 {r.yieldPct}%
               </text>
             )}
             <text x={cx} y={H - M.bottom + 16} textAnchor="middle" className="tick">
-              {r.floor}
+              {STATION[r.station as StationId]?.icon ?? ''} {r.station}
             </text>
             <rect
               x={cx - slot / 2}
@@ -331,51 +369,50 @@ function YieldChart({ rows, bottleneck }: { rows: Dashboard['stepYield']; bottle
               height={PH}
               className="hit"
               onMouseEnter={() =>
-                setTip({ x: cx, y: y, lines: [`Floor ${r.floor}: ${r.opponent}`, `Yield ${r.yieldPct}%`, `${r.passes} of ${r.attempts} attempts passed`] })
+                setTip({ x: cx, y, lines: [stationName(r.station), `Yield ${r.yieldPct}%`, `${r.defects} defects in ${r.sets} sets`] })
               }
             />
           </g>
         );
       })}
       <text x={M.left + PW / 2} y={H - 4} textAnchor="middle" className="axis-title">
-        Floor (process step)
+        Station, in process order (axis starts at {lo}%)
       </text>
       {box}
     </svg>
   );
 }
 
-function ParetoChart({ rows }: { rows: Dashboard['lossPareto'] }) {
+/** Horizontal bars, so the defect names fit. */
+function ParetoChart({ rows }: { rows: Dashboard['defectPareto'] }) {
   const { setTip, box } = useTip();
-  if (rows.length === 0) return <p className="muted">No failures yet.</p>;
+  if (rows.length === 0) return <p className="muted">No defects yet.</p>;
+  const left = 130;
+  const right = 70;
+  const rowH = Math.min(24, (H - 16) / rows.length);
   const max = Math.max(...rows.map((r) => r.count));
-  const top = Math.max(4, Math.ceil(max / 4) * 4);
-  const slot = PW / rows.length;
-  const bw = Math.min(56, slot - 16);
+  const bw = W - left - right;
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label="Failures by cause" onMouseLeave={() => setTip(null)}>
-      <YAxis max={top} ticks={[0, top / 4, top / 2, (3 * top) / 4, top]} />
+    <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label="Defects by cause" onMouseLeave={() => setTip(null)}>
       {rows.map((r, i) => {
-        const cx = M.left + slot * (i + 0.5);
-        const h = (r.count / top) * PH;
-        const y = M.top + PH - h;
+        const y = 8 + i * rowH;
+        const w = Math.max(2, (r.count / max) * bw);
         return (
           <g key={r.code}>
-            <Bar x={cx - bw / 2} y={y} w={bw} h={h} />
-            <text x={cx} y={H - M.bottom + 16} textAnchor="middle" className="tick">
-              {LOSS_LABEL[r.code] ?? r.code}
+            <text x={left - 8} y={y + rowH / 2 + 4} textAnchor="end" className="tick">
+              {DEFECT_LABEL[r.code] ?? r.code}
             </text>
-            {/* Running share as a quiet label under the category, instead of a second axis. */}
-            <text x={cx} y={H - M.bottom + 29} textAnchor="middle" className="tick muted-tick">
-              cum. {r.cumulativePct}%
+            <rect x={left} y={y + 3} width={w} height={rowH - 6} rx={3} className="bar" />
+            <text x={left + w + 6} y={y + rowH / 2 + 4} className="tick">
+              {r.count} · {r.cumulativePct}%
             </text>
             <rect
-              x={cx - slot / 2}
-              y={M.top}
-              width={slot}
-              height={PH}
+              x={0}
+              y={y}
+              width={W}
+              height={rowH}
               className="hit"
-              onMouseEnter={() => setTip({ x: cx, y, lines: [LOSS_LABEL[r.code] ?? r.code, `${r.count} failures`, `${r.cumulativePct}% cumulative`] })}
+              onMouseEnter={() => setTip({ x: left + w, y: y + rowH / 2, lines: [DEFECT_LABEL[r.code] ?? r.code, `${r.count} defects`, `${r.cumulativePct}% cumulative`] })}
             />
           </g>
         );
@@ -388,12 +425,12 @@ function ParetoChart({ rows }: { rows: Dashboard['lossPareto'] }) {
 function ControlChart({ spc }: { spc: Dashboard['spc'] }) {
   const { tip, setTip, box } = useTip();
   const pts = spc.points;
-  if (pts.length < 2) return <p className="muted">Needs a few more matches.</p>;
-  const max = Math.max(spc.ucl, ...pts.map((p) => p.turns)) * 1.1;
-  const top = Math.ceil(max / 20) * 20;
+  if (pts.length < 2) return <p className="muted">Needs a few more lots.</p>;
+  const max = Math.max(spc.ucl, ...pts.map((p) => p.value), 10) * 1.1;
+  const top = Math.ceil(max / 10) * 10;
   const x = (i: number) => M.left + (i / (pts.length - 1)) * PW;
   const y = (v: number) => M.top + PH - (v / top) * PH;
-  const path = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(p.turns).toFixed(1)}`).join(' ');
+  const path = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join(' ');
   const out = (v: number) => v > spc.ucl || v < spc.lcl;
   const step = PW / (pts.length - 1);
   const ticks = [0, top / 4, top / 2, (3 * top) / 4, top];
@@ -401,13 +438,13 @@ function ControlChart({ spc }: { spc: Dashboard['spc'] }) {
     <g className="ref">
       <line x1={M.left} x2={W - M.right} y1={y(v)} y2={y(v)} />
       <text x={W - M.right} y={y(v) - 4} textAnchor="end">
-        {name} {v}
+        {name} {v}%
       </text>
     </g>
   );
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label="Turns per match with control limits" onMouseLeave={() => setTip(null)}>
-      <YAxis max={top} ticks={ticks} />
+    <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label="Failure rate per lot with control limits" onMouseLeave={() => setTip(null)}>
+      <YAxis max={top} ticks={ticks} fmt={(v) => `${v}%`} />
       {ref(spc.ucl, 'UCL')}
       {ref(spc.mean, 'Mean')}
       {spc.lcl > 0 && ref(spc.lcl, 'LCL')}
@@ -419,10 +456,10 @@ function ControlChart({ spc }: { spc: Dashboard['spc'] }) {
         </g>
       )}
       {pts.map((p, i) =>
-        out(p.turns) ? (
+        out(p.value) ? (
           <g key={i} className="ooc">
-            <circle cx={x(i)} cy={y(p.turns)} r={5} />
-            <text x={x(i)} y={y(p.turns) - 9} textAnchor="middle">
+            <circle cx={x(i)} cy={y(p.value)} r={5} />
+            <text x={x(i)} y={y(p.value) - 9} textAnchor="middle">
               ▲
             </text>
           </g>
@@ -437,16 +474,12 @@ function ControlChart({ spc }: { spc: Dashboard['spc'] }) {
           height={PH}
           className="hit"
           onMouseEnter={() =>
-            setTip({
-              x: x(i),
-              y: y(p.turns),
-              lines: [`Match ${i + 1} of ${pts.length}`, `${p.turns} turns · ${p.result === 'PASS' ? 'won' : 'lost'}`, out(p.turns) ? '⚠ Outside control limits' : 'In control'],
-            })
+            setTip({ x: x(i), y: y(p.value), lines: [p.label, `${p.value}% failed`, out(p.value) ? '⚠ Outside control limits' : 'In control'] })
           }
         />
       ))}
       <text x={M.left + PW / 2} y={H - 4} textAnchor="middle" className="axis-title">
-        Matches, oldest to newest
+        Lots, oldest to newest
       </text>
       {box}
     </svg>

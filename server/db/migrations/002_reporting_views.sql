@@ -1,45 +1,58 @@
 -- Reporting views. The dashboard reads these, and so can Power BI or any
 -- other BI tool: point it at the database and import the v_* views.
 
-CREATE OR REPLACE VIEW v_step_yield AS
+-- Every set goes through every station, so each station saw all sets started.
+CREATE OR REPLACE VIEW v_station_yield AS
 SELECT
-  floor,
-  MAX(opponent)                                       AS opponent,
-  COUNT(*)                                            AS attempts,
-  SUM(result = 'PASS')                                AS passes,
-  ROUND(100 * SUM(result = 'PASS') / COUNT(*), 1)     AS yield_pct
-FROM step_results
-GROUP BY floor;
+  d.station,
+  t.sets,
+  SUM(d.count)                                          AS defects,
+  ROUND(100 * (t.sets - SUM(d.count)) / t.sets, 1)      AS yield_pct
+FROM lot_defects d
+CROSS JOIN (SELECT SUM(sets) AS sets FROM lots) t
+GROUP BY d.station, t.sets;
 
-CREATE OR REPLACE VIEW v_loss_pareto AS
-SELECT loss_code, COUNT(*) AS failures
-FROM step_results
-WHERE result = 'FAIL' AND loss_code IS NOT NULL
-GROUP BY loss_code;
+CREATE OR REPLACE VIEW v_defect_pareto AS
+SELECT code, station, SUM(count) AS defects
+FROM lot_defects
+GROUP BY code, station;
 
-CREATE OR REPLACE VIEW v_first_pass_yield AS
+CREATE OR REPLACE VIEW v_line_yield AS
 SELECT
-  COUNT(*)                                            AS first_attempts,
-  SUM(result = 'PASS')                                AS first_passes,
-  ROUND(100 * SUM(result = 'PASS') / NULLIF(COUNT(*), 0), 1) AS fpy_pct
-FROM step_results
-WHERE attempt = 1;
+  COUNT(*)                                                    AS lots,
+  SUM(sets)                                                   AS sets_started,
+  SUM(good + reworked)                                        AS sets_shipped,
+  ROUND(100 * SUM(good) / NULLIF(SUM(sets), 0), 1)            AS first_pass_yield_pct,
+  ROUND(100 * SUM(good + reworked) / NULLIF(SUM(sets), 0), 1) AS line_yield_pct,
+  ROUND(100 * SUM(escaped) / NULLIF(SUM(sets), 0), 1)         AS escape_pct
+FROM lots;
 
-CREATE OR REPLACE VIEW v_relic_clear_rate AS
+CREATE OR REPLACE VIEW v_lot_failure AS
 SELECT
-  r.relic,
-  COUNT(*)                                            AS lots,
-  SUM(l.status = 'CLEARED')                           AS cleared,
-  ROUND(100 * SUM(l.status = 'CLEARED') / COUNT(*), 1) AS clear_rate_pct
-FROM lot_relics r
-JOIN lots l ON l.run_id = r.run_id
-GROUP BY r.relic;
+  run_id, lot_no, completed_at,
+  ROUND(100 * (scrapped + escaped) / sets, 1)                 AS failure_pct
+FROM lots;
+
+CREATE OR REPLACE VIEW v_kaizen_effect AS
+SELECT
+  k.kaizen,
+  COUNT(*)                                                    AS runs,
+  ROUND(AVG(r.lots), 1)                                       AS avg_lots
+FROM run_kaizens k
+JOIN runs r ON r.run_id = k.run_id
+WHERE r.status <> 'RUNNING'
+GROUP BY k.kaizen;
+
+CREATE OR REPLACE VIEW v_high_scores AS
+SELECT run_id, source, tool_id, upgrade_levels, lots, shipped, capital, started_at, ended_at
+FROM runs
+WHERE status <> 'RUNNING';
 
 CREATE OR REPLACE VIEW v_daily_output AS
 SELECT
-  DATE(ended_at)                                      AS day,
-  SUM(status = 'CLEARED')                             AS cleared,
-  SUM(status = 'SCRAPPED')                            AS scrapped
+  DATE(completed_at)                                          AS day,
+  SUM(good + reworked)                                        AS shipped,
+  SUM(scrapped)                                               AS scrapped,
+  SUM(escaped)                                                AS returns
 FROM lots
-WHERE ended_at IS NOT NULL
-GROUP BY DATE(ended_at);
+GROUP BY DATE(completed_at);

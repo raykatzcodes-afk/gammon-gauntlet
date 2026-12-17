@@ -88,27 +88,30 @@ describe('GEM reports', () => {
 
   it('round-trips every run event through S6F11', () => {
     const events: RunEvent[] = [
-      { type: 'RUN_STARTED', runId: 'r-1', seed: 4000000000, source: 'tool', toolId: 'TOOL-3', at },
+      { type: 'RUN_STARTED', runId: 'r-1', seed: 4000000000, source: 'tool', toolId: 'LINE-03', upgradeLevels: 7, at },
       {
-        type: 'MATCH_ENDED', runId: 'r-1', floor: 3, opponent: 'The Pit Boss', result: 'FAIL', points: 2,
-        lossCode: 'GAMMONED', winKind: null, turns: 31, pipsLeft: 88, hitsFor: 2, hitsAgainst: 5,
-        durationMs: 279000, hpAfter: -1, at,
+        type: 'LOT_COMPLETED', runId: 'r-1', lotNo: 4, sets: 10, good: 6, reworked: 2, scrapped: 1, escaped: 1,
+        capital: -15, cycleMs: 5600,
+        defects: [{ station: 'CNC', code: 'TOOL_CHATTER', count: 2 }, { station: 'PACK', code: 'BOX_DAMAGE', count: 2 }],
+        at,
       },
-      { type: 'RELIC_PICKED', runId: 'r-1', floor: 2, relic: 'leech', at },
-      { type: 'RUN_ENDED', runId: 'r-1', outcome: 'SCRAPPED', floor: 3, chips: 41, relics: ['leech', 'ambush'], at },
+      { type: 'LOT_COMPLETED', runId: 'r-1', lotNo: 5, sets: 10, good: 10, reworked: 0, scrapped: 0, escaped: 0, capital: 250, cycleMs: 0, defects: [], at },
+      { type: 'KAIZEN_PICKED', runId: 'r-1', lotNo: 3, kaizen: 'checker_scale', at },
+      { type: 'RUN_ENDED', runId: 'r-1', reason: 'QUALITY_HOLD', lots: 9, shipped: 81, capital: 1840, kaizens: ['checker_scale', 'andon_cord'], at },
     ];
     for (const e of events) {
       const wire = decode(encode(eventReport(9, e)));
-      expect(parseEventReport(wire, 'TOOL-3')).toEqual(e);
+      expect(parseEventReport(wire, 'LINE-03')).toEqual(e);
     }
   });
 
   it('encodes alarms and host commands', () => {
-    expect(parseAlarm(decode(encode(alarmReport('HP_CRITICAL', true))))).toEqual({
-      alid: 1,
+    expect(parseAlarm(decode(encode(alarmReport('QUALITY_HOLD', true))))).toEqual({
+      alid: 2,
       set: true,
-      text: 'HP critical: lot at risk of scrap',
+      text: 'Quality hold: line shut down',
     });
+    expect(parseAlarm(decode(encode(alarmReport('QUALITY_WARNING', false))))).toMatchObject({ alid: 1, set: false });
     expect(parseHostCommand(hostCommand('START', { RUNS: 5 }))).toEqual({ rcmd: 'START', params: { RUNS: 5 } });
   });
 });

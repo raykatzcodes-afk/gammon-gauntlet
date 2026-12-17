@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
-# One image for both roles: the MES server (default) and a headless tool
-# (`node tools/autoplayer.ts`). Node 24 runs the TypeScript directly.
+# One image for both roles: the MES server (default) and a headless production
+# line (`node tools/line.ts`). Node 24 runs the TypeScript directly.
 
 FROM node:24-slim AS build
 WORKDIR /app
@@ -17,8 +17,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY server ./server
 COPY tools ./tools
-COPY src/engine ./src/engine
-COPY src/rogue ./src/rogue
+COPY src/factory ./src/factory
 COPY src/telemetry ./src/telemetry
 ENV PORT=8080 HSMS_PORT=5000 STATIC_DIR=dist
 EXPOSE 8080 5000

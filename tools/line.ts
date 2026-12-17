@@ -1,42 +1,46 @@
-// A headless "tool": plays runs on its own and reports them to the MES host
-// over HSMS, the way fab equipment reports to a factory host.
+// A headless production line: the "equipment" of this factory. It runs the
+// same simulation as the browser and reports to the MES host over HSMS, the
+// way fab equipment reports to a factory host.
 //
 //   S1F13 establish communications, then for each run:
-//   S6F11 event reports (RUN_STARTED, MATCH_ENDED, RELIC_PICKED, RUN_ENDED)
-//   S5F1  alarm set when HP drops to 2 or less, cleared when the run ends
+//   S6F11 event reports (RUN_STARTED, LOT_COMPLETED, KAIZEN_PICKED, RUN_ENDED)
+//   S5F1  alarms: QUALITY_WARNING while the failure rate is over the warning
+//         limit, QUALITY_HOLD when the line shuts down (cleared at the next start)
 //   Answers S1F1 (are you there) and S2F41 (host command START / STOP).
+//
+// Between runs it spends its capital on the cheapest upgrade it can afford,
+// so a line that runs for a while gets better, like a player does.
 //
 //   HOST       MES host, default localhost
 //   HSMS_PORT  default 5000
-//   DEVICE_ID  HSMS session id, becomes the tool id (TOOL-NN); default random
-//   RUNS       runs to play before idling, default 5 (0 = wait for START)
-//   PACE_MS    pause between events so the dashboard moves, default 300
+//   DEVICE_ID  HSMS session id, becomes the equipment id (LINE-NN); default random
+//   RUNS       runs before idling, default 5 (0 = wait for a START)
+//   PACE_MS    pause between lots so the dashboard moves, default 600
 
 import { connect } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { HsmsConnection, type Message } from '../server/secs/hsms.ts';
 import { A, B, L } from '../server/secs/secs2.ts';
 import { alarmReport, establishComms, eventReport, HCACK, MDLN, parseHostCommand, SOFTREV } from '../server/secs/gem.ts';
-import { simulateRun, type Pilot } from '../src/rogue/sim.ts';
-import { makeRng, randomSeed } from '../src/rogue/rng.ts';
+import { FactoryRun } from '../src/factory/sim.ts';
+import { makeRng, randomSeed } from '../src/factory/rng.ts';
+import { buyCheapest } from '../src/factory/progress.ts';
+import type { Levels } from '../src/factory/content.ts';
 import type { RunEvent } from '../src/telemetry/events.ts';
 
 const host = process.env.HOST ?? 'localhost';
 const port = Number(process.env.HSMS_PORT ?? 5000);
 const device = Number(process.env.DEVICE_ID ?? 1 + Math.floor(Math.random() * 99));
-const pace = Number(process.env.PACE_MS ?? 300);
+const pace = Number(process.env.PACE_MS ?? 600);
 let queued = Number(process.env.RUNS ?? 5);
 
-const PILOTS: Pilot[] = [
-  { personality: 'balanced', jitter: 0.1 },
-  { personality: 'primer', jitter: 0.2 },
-  { personality: 'blitzer', jitter: 0.2 },
-  { personality: 'runner', jitter: 0.3 },
-];
-
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const tag = `TOOL-${String(device).padStart(2, '0')}`;
+const tag = `LINE-${String(device).padStart(2, '0')}`;
 const log = (s: string) => console.log(`[${tag}] ${s}`);
+
+let levels: Levels = {};
+let bank = 0;
+let stopping = false;
 
 async function open(): Promise<HsmsConnection> {
   const socket = connect(port, host);
@@ -51,8 +55,6 @@ async function open(): Promise<HsmsConnection> {
   if (commack !== 0) throw new Error(`host refused S1F13 (COMMACK ${commack})`);
   return conn;
 }
-
-let stopping = false;
 
 function answerHost(conn: HsmsConnection, m: Message) {
   if (m.stream === 1 && m.fn === 1) return conn.reply(m, L(A(MDLN), A(SOFTREV)));
@@ -79,30 +81,44 @@ function answerHost(conn: HsmsConnection, m: Message) {
   conn.error(m, 5);
 }
 
-async function playOne(conn: HsmsConnection, dataId: { n: number }) {
+async function send(conn: HsmsConnection, dataId: { n: number }, e: RunEvent) {
+  const r = await conn.request(6, 11, eventReport(dataId.n++, e));
+  const ack = r.body?.f === 'B' ? r.body.v[0] : -1;
+  if (ack !== 0) log(`S6F12 ACKC6 ${ack} for ${e.type}`);
+}
+
+async function runOnce(conn: HsmsConnection, dataId: { n: number }) {
   const seed = randomSeed();
-  const pilot = PILOTS[seed % PILOTS.length];
-  const events: RunEvent[] = [];
-  // The run is simulated up front with a fake clock, then reported at a
-  // watchable pace with real timestamps shifted to now.
-  simulateRun(randomUUID(), seed, makeRng(seed), pilot, (e) => events.push(e), tag, 0);
-  const shift = Date.now();
-  let alarmed = false;
-  for (const e of events) {
-    if (stopping) return;
-    const at = shift + e.at;
-    const r = await conn.request(6, 11, eventReport(dataId.n++, { ...e, at }));
-    const ack = r.body?.f === 'B' ? r.body.v[0] : -1;
-    if (ack !== 0) log(`S6F12 ACKC6 ${ack} for ${e.type}`);
-    if (e.type === 'MATCH_ENDED' && e.hpAfter <= 2 && e.hpAfter > 0 && !alarmed) {
-      alarmed = true;
-      await conn.request(5, 1, alarmReport('HP_CRITICAL', true));
+  const run = new FactoryRun({ runId: randomUUID(), seed, levels, rng: makeRng(seed), source: 'tool', toolId: tag });
+  await conn.request(5, 1, alarmReport('QUALITY_HOLD', false));
+  await send(conn, dataId, run.start(Date.now()));
+  let warning = false;
+  while (!run.over) {
+    if (stopping) {
+      const e = run.stop(Date.now());
+      if (e) await send(conn, dataId, e);
+      break;
     }
-    if (e.type === 'RUN_ENDED') {
-      if (alarmed) await conn.request(5, 1, alarmReport('HP_CRITICAL', false));
-      log(`${e.outcome} on floor ${e.floor} (${pilot.personality})`);
-    }
+    const started = Date.now();
     await sleep(pace);
+    const { lot, events } = run.nextLot(Date.now(), Date.now() - started);
+    for (const e of events) await send(conn, dataId, e);
+    if (lot.warning !== warning) {
+      warning = lot.warning;
+      await conn.request(5, 1, alarmReport('QUALITY_WARNING', warning));
+    }
+    if (run.kaizenDue()) await send(conn, dataId, run.pickKaizen(run.offer()[0], Date.now()));
+  }
+  if (warning) await conn.request(5, 1, alarmReport('QUALITY_WARNING', false));
+  if (run.over === 'QUALITY_HOLD') await conn.request(5, 1, alarmReport('QUALITY_HOLD', true));
+  bank += run.capital;
+  log(`${run.over} after ${run.lotsDone} lots, ${run.shipped} sets shipped, $${run.capital} earned`);
+  for (;;) {
+    const bought = buyCheapest(levels, bank);
+    if (!bought) break;
+    levels = bought.levels;
+    bank -= bought.cost;
+    log(`bought ${bought.id} level ${levels[bought.id]} for $${bought.cost}`);
   }
 }
 
@@ -126,8 +142,9 @@ async function main() {
     while (up) {
       if (queued > 0) {
         queued--;
+        stopping = false;
         try {
-          await playOne(conn, dataId);
+          await runOnce(conn, dataId);
         } catch (e) {
           log(`run aborted: ${(e as Error).message}`);
         }

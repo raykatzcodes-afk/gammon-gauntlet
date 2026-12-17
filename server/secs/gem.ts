@@ -1,6 +1,6 @@
-// GEM (SEMI E30) messages this "fab" uses, and how run events map onto them.
+// GEM (SEMI E30) messages this factory uses, and how run events map onto them.
 //
-// Equipment (a headless tool) -> host (the MES):
+// Equipment (a headless production line, tools/line.ts) -> host (the MES):
 //   S1F13/F14  establish communications      <L <A MDLN> <A SOFTREV>> / <L <B COMMACK> <L ...>>
 //   S6F11/F12  event report                  <L <U4 DATAID> <U4 CEID> <L <L <U4 RPTID> <L vars...>>>> / <B ACKC6>
 //   S5F1/F2    alarm report                  <L <B ALCD> <U4 ALID> <A ALTX>> / <B ACKC5>
@@ -11,25 +11,27 @@
 // The report layouts below are fixed, as if the host had already linked them
 // with S2F33/S2F35; a real tool would let the host define them.
 
-import type { LossCode, RunEvent, WinKind } from '../../src/telemetry/events.ts';
-import { A, asList, asNumber, asText, B, I2, L, U1, U2, U4, type Item } from './secs2.ts';
+import type { KaizenId, StationId } from '../../src/factory/content.ts';
+import type { RunEvent } from '../../src/telemetry/events.ts';
+import { A, asList, asNumber, asText, B, I4, L, U2, U4, type Item } from './secs2.ts';
 
-export const MDLN = 'GG-AUTOPLAYER';
-export const SOFTREV = '0.1.0';
+export const MDLN = 'GG-LINE';
+export const SOFTREV = '0.2.0';
 
 /** Collection event ids. */
 export const CEID = {
   RUN_STARTED: 1001,
-  MATCH_ENDED: 1002,
-  RELIC_PICKED: 1003,
+  LOT_COMPLETED: 1002,
+  KAIZEN_PICKED: 1003,
   RUN_ENDED: 1004,
 } as const;
 
 /** Report ids, one per event. */
-const RPTID: Record<RunEvent['type'], number> = { RUN_STARTED: 101, MATCH_ENDED: 102, RELIC_PICKED: 103, RUN_ENDED: 104 };
+const RPTID: Record<RunEvent['type'], number> = { RUN_STARTED: 101, LOT_COMPLETED: 102, KAIZEN_PICKED: 103, RUN_ENDED: 104 };
 
 export const ALARMS = {
-  HP_CRITICAL: { alid: 1, text: 'HP critical: lot at risk of scrap' },
+  QUALITY_WARNING: { alid: 1, text: 'Failure rate over warning limit' },
+  QUALITY_HOLD: { alid: 2, text: 'Quality hold: line shut down' },
 } as const;
 
 /** ALCD bit 8 = alarm set; low bits are the category (6 = equipment status warning). */
@@ -57,16 +59,17 @@ function vars(e: RunEvent): Item[] {
   const clock = A(toClock(e.at));
   switch (e.type) {
     case 'RUN_STARTED':
-      return [clock, A(e.runId), U4(e.seed)];
-    case 'MATCH_ENDED':
+      return [clock, A(e.runId), U4(e.seed), U2(e.upgradeLevels)];
+    case 'LOT_COMPLETED':
       return [
-        clock, A(e.runId), U1(e.floor), A(e.opponent), A(e.result), U2(e.points), A(e.lossCode ?? ''), A(e.winKind ?? ''),
-        U2(e.turns), U2(e.pipsLeft), U2(e.hitsFor), U2(e.hitsAgainst), U4(e.durationMs), I2(e.hpAfter),
+        clock, A(e.runId), U2(e.lotNo), U2(e.sets), U2(e.good), U2(e.reworked), U2(e.scrapped), U2(e.escaped),
+        I4(e.capital), U4(e.cycleMs),
+        L(...e.defects.map((d) => L(A(d.station), A(d.code), U2(d.count)))),
       ];
-    case 'RELIC_PICKED':
-      return [clock, A(e.runId), U1(e.floor), A(e.relic)];
+    case 'KAIZEN_PICKED':
+      return [clock, A(e.runId), U2(e.lotNo), A(e.kaizen)];
     case 'RUN_ENDED':
-      return [clock, A(e.runId), A(e.outcome), U1(e.floor), U4(e.chips), L(...e.relics.map(A))];
+      return [clock, A(e.runId), A(e.reason), U2(e.lots), U4(e.shipped), U4(e.capital), L(...e.kaizens.map(A))];
   }
 }
 
@@ -76,8 +79,9 @@ export function eventReport(dataId: number, e: RunEvent): Item {
 }
 
 /**
- * Turns an S6F11 body back into a run event. Tool runs carry no `source`
+ * Turns an S6F11 body back into a run event. Line runs carry no `source`
  * on the wire: it is always 'tool', with the tool id from the connection.
+ * The result still goes through parseEvent before the MES stores it.
  */
 export function parseEventReport(body: Item | null, toolId: string): RunEvent {
   const [, ceidItem, reports] = asList(body ?? undefined, 3);
@@ -89,35 +93,33 @@ export function parseEventReport(body: Item | null, toolId: string): RunEvent {
   const runId = asText(v[1]);
   switch (ceid) {
     case CEID.RUN_STARTED:
-      return { type: 'RUN_STARTED', at, runId, seed: asNumber(v[2]), source: 'tool', toolId };
-    case CEID.MATCH_ENDED: {
-      const loss = asText(v[6]);
-      const win = asText(v[7]);
+      return { type: 'RUN_STARTED', at, runId, seed: asNumber(v[2]), upgradeLevels: asNumber(v[3]), source: 'tool', toolId };
+    case CEID.LOT_COMPLETED:
       return {
-        type: 'MATCH_ENDED', at, runId,
-        floor: asNumber(v[2]),
-        opponent: asText(v[3]),
-        result: asText(v[4]) === 'PASS' ? 'PASS' : 'FAIL',
-        points: asNumber(v[5]),
-        lossCode: loss ? (loss as LossCode) : null,
-        winKind: win ? (win as WinKind) : null,
-        turns: asNumber(v[8]),
-        pipsLeft: asNumber(v[9]),
-        hitsFor: asNumber(v[10]),
-        hitsAgainst: asNumber(v[11]),
-        durationMs: asNumber(v[12]),
-        hpAfter: asNumber(v[13]),
+        type: 'LOT_COMPLETED', at, runId,
+        lotNo: asNumber(v[2]),
+        sets: asNumber(v[3]),
+        good: asNumber(v[4]),
+        reworked: asNumber(v[5]),
+        scrapped: asNumber(v[6]),
+        escaped: asNumber(v[7]),
+        capital: asNumber(v[8]),
+        cycleMs: asNumber(v[9]),
+        defects: asList(v[10]).map((d) => {
+          const [station, code, count] = asList(d, 3);
+          return { station: asText(station) as StationId, code: asText(code), count: asNumber(count) };
+        }),
       };
-    }
-    case CEID.RELIC_PICKED:
-      return { type: 'RELIC_PICKED', at, runId, floor: asNumber(v[2]), relic: asText(v[3]) };
+    case CEID.KAIZEN_PICKED:
+      return { type: 'KAIZEN_PICKED', at, runId, lotNo: asNumber(v[2]), kaizen: asText(v[3]) as KaizenId };
     case CEID.RUN_ENDED:
       return {
         type: 'RUN_ENDED', at, runId,
-        outcome: asText(v[2]) === 'CLEARED' ? 'CLEARED' : 'SCRAPPED',
-        floor: asNumber(v[3]),
-        chips: asNumber(v[4]),
-        relics: asList(v[5]).map(asText),
+        reason: asText(v[2]) === 'QUALITY_HOLD' ? 'QUALITY_HOLD' : 'STOPPED',
+        lots: asNumber(v[3]),
+        shipped: asNumber(v[4]),
+        capital: asNumber(v[5]),
+        kaizens: asList(v[6]).map((k) => asText(k) as KaizenId),
       };
     default:
       throw new Error(`Unknown CEID ${ceid}`);

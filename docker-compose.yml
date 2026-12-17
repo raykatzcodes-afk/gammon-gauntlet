@@ -1,7 +1,7 @@
-# The whole "fab": MariaDB, the MES server and a few tools.
+# The whole factory: MariaDB, the MES server and two production lines.
 #   docker compose up --build
-#   docker compose up --scale tool=5     (more tools)
-# Game + dashboard: http://localhost:8080   (dashboard: http://localhost:8080/#fab)
+#   docker compose up --scale line=5     (more lines)
+# Game + dashboard: http://localhost:8080   (dashboard: http://localhost:8080/#mes)
 
 services:
   db:
@@ -30,9 +30,9 @@ services:
       db:
         condition: service_healthy
 
-  tool:
+  line:
     build: .
-    command: ["node", "tools/autoplayer.ts"]
+    command: ["node", "tools/line.ts"]
     environment:
       HOST: mes
       HSMS_PORT: "5000"

@@ -1,27 +1,28 @@
 import { useState } from 'react';
-import { RunView } from './ui/RunView.tsx';
+import { FactoryView } from './ui/FactoryView.tsx';
 import { DashboardView } from './ui/DashboardView.tsx';
 import { THEMES, useTheme, type ThemeId } from './ui/theme.ts';
-import './App.css';
-import './gauntlet.css';
+import './styles.css';
 
-type Tab = 'run' | 'fab';
+type Tab = 'factory' | 'mes';
 
 export default function App() {
-  // #fab opens the dashboard directly, handy for a wall screen.
-  const [tab, setTab] = useState<Tab>(() => (location.hash === '#fab' ? 'fab' : 'run'));
+  // #mes opens the dashboard directly, handy for a wall screen.
+  const [tab, setTab] = useState<Tab>(() => (location.hash === '#mes' ? 'mes' : 'factory'));
   const [theme, setTheme] = useTheme();
 
   return (
     <main className="app">
       <header className="top">
-        <h1>Gammon Gauntlet</h1>
+        <h1>
+          Gammon Gauntlet<span className="sub">backgammon-set factory</span>
+        </h1>
         <nav className="tabs" role="tablist">
-          <button role="tab" aria-selected={tab === 'run'} className={tab === 'run' ? 'active' : ''} onClick={() => setTab('run')}>
-            Gauntlet
+          <button role="tab" aria-selected={tab === 'factory'} className={tab === 'factory' ? 'active' : ''} onClick={() => setTab('factory')}>
+            Factory floor
           </button>
-          <button role="tab" aria-selected={tab === 'fab'} className={tab === 'fab' ? 'active' : ''} onClick={() => setTab('fab')}>
-            Fab dashboard
+          <button role="tab" aria-selected={tab === 'mes'} className={tab === 'mes' ? 'active' : ''} onClick={() => setTab('mes')}>
+            MES dashboard
           </button>
         </nav>
         <label className="theme-picker">
@@ -36,9 +37,9 @@ export default function App() {
         </label>
       </header>
 
-      {/* Both stay mounted so a run in progress survives a look at the dashboard. */}
-      <RunView active={tab === 'run'} />
-      <DashboardView active={tab === 'fab'} />
+      {/* Both stay mounted so a run keeps going while you look at the dashboard. */}
+      <FactoryView active={tab === 'factory'} />
+      <DashboardView active={tab === 'mes'} />
     </main>
   );
 }

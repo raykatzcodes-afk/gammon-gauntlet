@@ -1,78 +1,71 @@
 // In-memory MES, used when no DATABASE_URL is set (local play, tests).
-// Same rules as the MariaDB store: replayed events are ignored, events for a
-// lot we never saw start create it, and attempts are numbered per floor.
+// Same rules as the MariaDB store: replayed events are ignored, and events for
+// a run we never saw start create it.
 
-import type { RunEvent } from '../../src/telemetry/events.ts';
+import type { LotCompleted, RunEvent } from '../../src/telemetry/events.ts';
 import {
   controlChart,
+  HIGH_SCORES,
   pareto,
   pct,
-  RECENT_LOTS,
+  RECENT_RUNS,
+  rty,
   SPC_WINDOW,
+  STATION_ORDER,
   type Dashboard,
-  type LotRow,
+  type RunRow,
   type Store,
   type Tool,
 } from './store.ts';
 
-interface Step {
-  runId: string;
-  floor: number;
-  attempt: number;
-  opponent: string;
-  result: 'PASS' | 'FAIL';
-  lossCode: string | null;
-  turns: number;
-  at: number;
-}
-
 export class MemoryStore implements Store {
-  private lots = new Map<string, LotRow>();
-  private steps: Step[] = [];
-  private stepKeys = new Set<string>();
-  private relics = new Map<string, Set<string>>();
-  private tools = new Map<string, Omit<Tool, 'lots' | 'activeAlarms'>>();
+  private runs = new Map<string, RunRow>();
+  private lots = new Map<string, LotCompleted>();
+  private kaizens = new Map<string, Set<string>>();
+  private tools = new Map<string, Omit<Tool, 'runs' | 'activeAlarms'>>();
   private alarms = new Map<string, Map<number, string>>();
 
-  private lot(runId: string, at: number): LotRow {
-    let lot = this.lots.get(runId);
-    if (!lot) {
-      lot = { runId, source: 'web', toolId: null, status: 'ACTIVE', floor: 1, chips: 0, startedAt: at };
-      this.lots.set(runId, lot);
+  private run(runId: string, at: number): RunRow {
+    let run = this.runs.get(runId);
+    if (!run) {
+      run = { runId, source: 'web', toolId: null, status: 'RUNNING', upgradeLevels: 0, lots: 0, shipped: 0, capital: 0, startedAt: at };
+      this.runs.set(runId, run);
     }
-    return lot;
+    return run;
   }
 
   async record(e: RunEvent): Promise<void> {
     switch (e.type) {
       case 'RUN_STARTED': {
-        if (this.lots.has(e.runId)) return;
-        this.lots.set(e.runId, {
-          runId: e.runId, source: e.source, toolId: e.toolId ?? null, status: 'ACTIVE', floor: 1, chips: 0, startedAt: e.at,
+        if (this.runs.has(e.runId)) return;
+        this.runs.set(e.runId, {
+          runId: e.runId, source: e.source, toolId: e.toolId ?? null, status: 'RUNNING', upgradeLevels: e.upgradeLevels,
+          lots: 0, shipped: 0, capital: 0, startedAt: e.at,
         });
         return;
       }
-      case 'MATCH_ENDED': {
-        const key = `${e.runId}|${e.floor}|${e.at}`;
-        if (this.stepKeys.has(key)) return;
-        this.stepKeys.add(key);
-        const lot = this.lot(e.runId, e.at);
-        const attempt = this.steps.filter((s) => s.runId === e.runId && s.floor === e.floor).length + 1;
-        this.steps.push({ runId: e.runId, floor: e.floor, attempt, opponent: e.opponent, result: e.result, lossCode: e.lossCode, turns: e.turns, at: e.at });
-        lot.floor = Math.max(lot.floor, e.result === 'PASS' ? Math.min(9, e.floor + 1) : e.floor);
+      case 'LOT_COMPLETED': {
+        const key = `${e.runId}|${e.lotNo}`;
+        if (this.lots.has(key)) return; // a resend
+        this.lots.set(key, e);
+        const run = this.run(e.runId, e.at);
+        if (run.status === 'RUNNING') {
+          run.lots = Math.max(run.lots, e.lotNo);
+          run.shipped += e.good + e.reworked;
+          run.capital = Math.max(0, run.capital + e.capital);
+        }
         return;
       }
-      case 'RELIC_PICKED': {
-        this.lot(e.runId, e.at);
-        if (!this.relics.has(e.runId)) this.relics.set(e.runId, new Set());
-        this.relics.get(e.runId)!.add(e.relic);
+      case 'KAIZEN_PICKED': {
+        this.run(e.runId, e.at);
+        if (!this.kaizens.has(e.runId)) this.kaizens.set(e.runId, new Set());
+        this.kaizens.get(e.runId)!.add(e.kaizen);
         return;
       }
       case 'RUN_ENDED': {
-        const lot = this.lot(e.runId, e.at);
-        lot.status = e.outcome;
-        lot.floor = e.floor;
-        lot.chips = e.chips;
+        const run = this.run(e.runId, e.at);
+        if (run.status !== 'RUNNING') return;
+        Object.assign(run, { status: e.reason, lots: e.lots, shipped: e.shipped, capital: e.capital });
         return;
       }
     }
@@ -95,60 +88,65 @@ export class MemoryStore implements Store {
   }
 
   async dashboard(): Promise<Dashboard> {
+    const runs = [...this.runs.values()];
     const lots = [...this.lots.values()];
-    const cleared = lots.filter((l) => l.status === 'CLEARED').length;
-    const scrapped = lots.filter((l) => l.status === 'SCRAPPED').length;
+    const sum = (f: (l: LotCompleted) => number) => lots.reduce((s, l) => s + f(l), 0);
+    const sets = sum((l) => l.sets);
 
-    const byFloor = new Map<number, { opponent: string; attempts: number; passes: number }>();
-    const losses = new Map<string, number>();
-    for (const s of this.steps) {
-      const f = byFloor.get(s.floor) ?? { opponent: s.opponent, attempts: 0, passes: 0 };
-      f.attempts++;
-      if (s.result === 'PASS') f.passes++;
-      byFloor.set(s.floor, f);
-      if (s.result === 'FAIL' && s.lossCode) losses.set(s.lossCode, (losses.get(s.lossCode) ?? 0) + 1);
-    }
-    const firsts = this.steps.filter((s) => s.attempt === 1);
-
-    const relicLots = new Map<string, { lots: number; cleared: number }>();
-    for (const [runId, set] of this.relics) {
-      const done = this.lots.get(runId)?.status === 'CLEARED';
-      for (const r of set) {
-        const v = relicLots.get(r) ?? { lots: 0, cleared: 0 };
-        v.lots++;
-        if (done) v.cleared++;
-        relicLots.set(r, v);
+    const byStation = new Map<string, number>();
+    const byCode = new Map<string, number>();
+    for (const l of lots) {
+      for (const d of l.defects) {
+        byStation.set(d.station, (byStation.get(d.station) ?? 0) + d.count);
+        byCode.set(d.code, (byCode.get(d.code) ?? 0) + d.count);
       }
     }
+    const stationYield = sets === 0 ? [] : STATION_ORDER.map((station) => {
+      const defects = byStation.get(station) ?? 0;
+      return { station, sets, defects, yieldPct: pct(sets - defects, sets) };
+    });
 
-    const sorted = [...this.steps].sort((a, b) => a.at - b.at).slice(-SPC_WINDOW);
+    const kaizenRuns = new Map<string, number[]>();
+    for (const [runId, set] of this.kaizens) {
+      const run = this.runs.get(runId);
+      if (!run || run.status === 'RUNNING') continue;
+      for (const k of set) kaizenRuns.set(k, [...(kaizenRuns.get(k) ?? []), run.lots]);
+    }
+
+    const finished = runs.filter((r) => r.status !== 'RUNNING');
+    const recentLots = [...lots].sort((a, b) => a.at - b.at).slice(-SPC_WINDOW);
+    const byShipped = (a: RunRow, b: RunRow) => b.shipped - a.shipped || a.startedAt - b.startedAt;
+
     return {
       kpis: {
-        lotsStarted: lots.length,
-        lotsActive: lots.length - cleared - scrapped,
-        lotsCleared: cleared,
-        lotsScrapped: scrapped,
-        lineYieldPct: pct(cleared, cleared + scrapped),
-        firstPassYieldPct: pct(firsts.filter((s) => s.result === 'PASS').length, firsts.length),
-        avgFloorReached: lots.length ? Math.round((10 * lots.reduce((s, l) => s + l.floor, 0)) / lots.length) / 10 : 0,
-        matches: this.steps.length,
+        runsStarted: runs.length,
+        runsActive: runs.length - finished.length,
+        lotsCompleted: lots.length,
+        setsStarted: sets,
+        setsShipped: sum((l) => l.good + l.reworked),
+        firstPassYieldPct: pct(sum((l) => l.good), sets),
+        lineYieldPct: pct(sum((l) => l.good + l.reworked), sets),
+        rtyPct: rty(stationYield),
+        escapePct: pct(sum((l) => l.escaped), sets),
+        avgLotsPerRun: finished.length ? Math.round((10 * finished.reduce((s, r) => s + r.lots, 0)) / finished.length) / 10 : 0,
       },
-      stepYield: [...byFloor]
-        .sort((a, b) => a[0] - b[0])
-        .map(([floor, f]) => ({ floor, opponent: f.opponent, attempts: f.attempts, passes: f.passes, yieldPct: pct(f.passes, f.attempts) })),
-      lossPareto: pareto(losses),
-      spc: controlChart(sorted.map((s) => ({ turns: s.turns, result: s.result }))),
-      relics: [...relicLots]
-        .map(([relic, v]) => ({ relic, lots: v.lots, cleared: v.cleared, clearRatePct: pct(v.cleared, v.lots) }))
-        .sort((a, b) => b.clearRatePct - a.clearRatePct || b.lots - a.lots),
+      stationYield,
+      defectPareto: pareto(byCode),
+      spc: controlChart(
+        recentLots.map((l) => ({ value: pct(l.scrapped + l.escaped, l.sets), label: `${l.runId.slice(0, 8)} lot ${l.lotNo}` })),
+      ),
+      kaizens: [...kaizenRuns]
+        .map(([kaizen, ls]) => ({ kaizen, runs: ls.length, avgLots: Math.round((10 * ls.reduce((s, n) => s + n, 0)) / ls.length) / 10 }))
+        .sort((a, b) => b.avgLots - a.avgLots || b.runs - a.runs),
       equipment: [...this.tools.values()]
         .map((t) => ({
           ...t,
-          lots: lots.filter((l) => l.toolId === t.toolId).length,
+          runs: runs.filter((r) => r.toolId === t.toolId).length,
           activeAlarms: [...(this.alarms.get(t.toolId)?.values() ?? [])],
         }))
         .sort((a, b) => a.toolId.localeCompare(b.toolId)),
-      recentLots: lots.sort((a, b) => b.startedAt - a.startedAt).slice(0, RECENT_LOTS),
+      recentRuns: [...runs].sort((a, b) => b.startedAt - a.startedAt).slice(0, RECENT_RUNS),
+      highScores: finished.sort(byShipped).slice(0, HIGH_SCORES),
     };
   }
 

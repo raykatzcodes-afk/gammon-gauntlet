@@ -16,6 +16,6 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["server", "tools", "src/engine", "src/rogue", "src/telemetry"],
+  "include": ["server", "tools", "src/factory", "src/telemetry"],
   "exclude": ["**/*.test.ts"]
 }

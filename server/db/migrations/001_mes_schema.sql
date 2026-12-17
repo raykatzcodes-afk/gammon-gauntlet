@@ -1,54 +1,62 @@
--- MES schema. A run is a lot; each floor attempt is a step result.
+-- MES schema for the backgammon-set factory.
+-- A run is one production campaign (start-up to shutdown); it makes lots of
+-- sets, and each lot records how its sets came out and which defects it had.
 -- MariaDB 10.6+ / MySQL 8. All times are UTC.
 
-CREATE TABLE lots (
-  run_id        VARCHAR(40)  NOT NULL,
-  source        ENUM('web', 'tool') NOT NULL,
-  tool_id       VARCHAR(16)  NULL,
-  seed          INT UNSIGNED NOT NULL DEFAULT 0,
-  status        ENUM('ACTIVE', 'CLEARED', 'SCRAPPED') NOT NULL DEFAULT 'ACTIVE',
-  floor_reached TINYINT UNSIGNED NOT NULL DEFAULT 1,
-  chips         INT UNSIGNED NOT NULL DEFAULT 0,
-  started_at    DATETIME(3)  NOT NULL,
-  ended_at      DATETIME(3)  NULL,
+CREATE TABLE runs (
+  run_id         VARCHAR(40)  NOT NULL,
+  source         ENUM('web', 'tool') NOT NULL,
+  tool_id        VARCHAR(16)  NULL,
+  seed           INT UNSIGNED NOT NULL DEFAULT 0,
+  upgrade_levels SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  status         ENUM('RUNNING', 'QUALITY_HOLD', 'STOPPED') NOT NULL DEFAULT 'RUNNING',
+  lots           SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  shipped        INT UNSIGNED NOT NULL DEFAULT 0,
+  capital        INT UNSIGNED NOT NULL DEFAULT 0,
+  started_at     DATETIME(3)  NOT NULL,
+  ended_at       DATETIME(3)  NULL,
   PRIMARY KEY (run_id),
-  KEY idx_lots_status (status),
-  KEY idx_lots_tool (tool_id),
-  KEY idx_lots_started (started_at)
+  KEY idx_runs_status (status),
+  KEY idx_runs_tool (tool_id),
+  KEY idx_runs_started (started_at),
+  KEY idx_runs_shipped (shipped)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
 
-CREATE TABLE step_results (
-  id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  run_id       VARCHAR(40)  NOT NULL,
-  floor        TINYINT UNSIGNED NOT NULL,
-  attempt      TINYINT UNSIGNED NOT NULL,
-  opponent     VARCHAR(40)  NOT NULL,
-  result       ENUM('PASS', 'FAIL') NOT NULL,
-  points       SMALLINT UNSIGNED NOT NULL,
-  loss_code    VARCHAR(16)  NULL,
-  win_kind     VARCHAR(16)  NULL,
-  turns        SMALLINT UNSIGNED NOT NULL,
-  pips_left    SMALLINT UNSIGNED NOT NULL,
-  hits_for     SMALLINT UNSIGNED NOT NULL,
-  hits_against SMALLINT UNSIGNED NOT NULL,
-  duration_ms  INT UNSIGNED NOT NULL,
-  hp_after     SMALLINT     NOT NULL,
-  ended_at     DATETIME(3)  NOT NULL,
-  PRIMARY KEY (id),
-  -- A tool that resends an event after a timeout must not create a second step.
-  UNIQUE KEY uq_step_event (run_id, floor, ended_at),
-  UNIQUE KEY uq_step_attempt (run_id, floor, attempt),
-  KEY idx_step_ended (ended_at),
-  CONSTRAINT fk_step_lot FOREIGN KEY (run_id) REFERENCES lots (run_id) ON DELETE CASCADE
+CREATE TABLE lots (
+  run_id       VARCHAR(40)       NOT NULL,
+  lot_no       SMALLINT UNSIGNED NOT NULL,
+  sets         SMALLINT UNSIGNED NOT NULL,
+  good         SMALLINT UNSIGNED NOT NULL,
+  reworked     SMALLINT UNSIGNED NOT NULL,
+  scrapped     SMALLINT UNSIGNED NOT NULL,
+  escaped      SMALLINT UNSIGNED NOT NULL,
+  capital      INT               NOT NULL,
+  cycle_ms     INT UNSIGNED      NOT NULL,
+  completed_at DATETIME(3)       NOT NULL,
+  -- Natural key: a line that resends a lot after a timeout cannot create a second one.
+  PRIMARY KEY (run_id, lot_no),
+  KEY idx_lots_completed (completed_at),
+  CONSTRAINT fk_lot_run FOREIGN KEY (run_id) REFERENCES runs (run_id) ON DELETE CASCADE
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
 
-CREATE TABLE lot_relics (
-  run_id    VARCHAR(40) NOT NULL,
-  relic     VARCHAR(24) NOT NULL,
-  floor     TINYINT UNSIGNED NOT NULL,
-  picked_at DATETIME(3) NOT NULL,
-  PRIMARY KEY (run_id, relic),
-  CONSTRAINT fk_relic_lot FOREIGN KEY (run_id) REFERENCES lots (run_id) ON DELETE CASCADE
+CREATE TABLE lot_defects (
+  run_id  VARCHAR(40)       NOT NULL,
+  lot_no  SMALLINT UNSIGNED NOT NULL,
+  station VARCHAR(8)        NOT NULL,
+  code    VARCHAR(24)       NOT NULL,
+  count   SMALLINT UNSIGNED NOT NULL,
+  PRIMARY KEY (run_id, lot_no, station, code),
+  KEY idx_defects_code (code),
+  CONSTRAINT fk_defect_lot FOREIGN KEY (run_id, lot_no) REFERENCES lots (run_id, lot_no) ON DELETE CASCADE
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
+
+CREATE TABLE run_kaizens (
+  run_id    VARCHAR(40)       NOT NULL,
+  kaizen    VARCHAR(24)       NOT NULL,
+  lot_no    SMALLINT UNSIGNED NOT NULL,
+  picked_at DATETIME(3)       NOT NULL,
+  PRIMARY KEY (run_id, kaizen),
+  CONSTRAINT fk_kaizen_run FOREIGN KEY (run_id) REFERENCES runs (run_id) ON DELETE CASCADE
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
 
 CREATE TABLE equipment (
