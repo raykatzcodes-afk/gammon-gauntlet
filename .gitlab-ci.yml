@@ -170,8 +170,18 @@ git-hygiene:
     - if git ls-files --eol | grep -E '^i/(crlf|mixed)'; then echo "files committed with CRLF"; exit 1; fi
     # No accidental big files (dist/, dumps, images) in the repo.
     - if git ls-files -z | xargs -0 find 2>/dev/null -maxdepth 0 -type f -size +512k | grep .; then echo "tracked files over 512 KiB"; exit 1; fi
-    # No .env files or private keys committed (Secret Detection scans contents; this checks names).
-    - if git ls-files | grep -E '(^|/)\.env(\.|$)|\.(pem|key|p12|pfx)$'; then echo "credential-like file tracked"; exit 1; fi
+
+tracked-files:
+  # Private or secret files in git, by path only (contents are never read or printed):
+  # anything .gitignore ignores (the private interview-prep docs), interview and
+  # study-guide docs anywhere, .env files, keys. Checks the whole history of the
+  # commit too: a file deleted later is still published.
+  stage: lint
+  needs: []
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - node ci/check-tracked-files.ts --history
 
 node-versions:
   stage: lint

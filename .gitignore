@@ -27,6 +27,13 @@ dist-ssr
 docs/INTERVIEW.md
 docs/study-guide.html
 
+# Secrets (ci/check-tracked-files.ts fails if any is tracked)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
 # CI output
 coverage
 reports
