@@ -26,3 +26,6 @@ dist-ssr
 # Private interview prep (kept local)
 docs/INTERVIEW.md
 docs/study-guide.html
+
+# Swarm soak-test output
+captures

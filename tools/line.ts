@@ -14,7 +14,7 @@
 //   HOST       MES host, default localhost
 //   HSMS_PORT  default 5000
 //   DEVICE_ID  HSMS session id, becomes the equipment id (LINE-NN); default random
-//   RUNS       runs before idling, default 5 (0 = wait for a START)
+//   RUNS       runs before idling, default 5 (0 = wait for a START, forever = never idle)
 //   PACE_MS    pause between lots so the dashboard moves, default 600
 
 import { connect } from 'node:net';
@@ -32,7 +32,7 @@ const host = process.env.HOST ?? 'localhost';
 const port = Number(process.env.HSMS_PORT ?? 5000);
 const device = Number(process.env.DEVICE_ID ?? 1 + Math.floor(Math.random() * 99));
 const pace = Number(process.env.PACE_MS ?? 600);
-let queued = Number(process.env.RUNS ?? 5);
+let queued = process.env.RUNS === 'forever' ? Infinity : Number(process.env.RUNS ?? 5);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const tag = `LINE-${String(device).padStart(2, '0')}`;
