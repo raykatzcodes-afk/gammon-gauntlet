@@ -44,7 +44,7 @@ WHERE r.status <> 'RUNNING'
 GROUP BY k.kaizen;
 
 CREATE OR REPLACE VIEW v_high_scores AS
-SELECT run_id, source, tool_id, upgrade_levels, lots, shipped, capital, started_at, ended_at
+SELECT run_id, source, tool_id, status, upgrade_levels, lots, shipped, capital, started_at, ended_at
 FROM runs
 WHERE status <> 'RUNNING';
 
