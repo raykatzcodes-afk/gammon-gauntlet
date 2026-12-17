@@ -102,3 +102,31 @@ describe('MES HTTP API', () => {
     expect((await fetch(`${base}/..%2fgg-api-secret.txt`)).status).toBe(403);
   });
 });
+
+describe('MES HTTP API remote commands', () => {
+  it('answers 404 for a line that is not connected, and relays commands to one that is', async () => {
+    const sent: unknown[] = [];
+    const host = {
+      server: null as never,
+      tools: () => ['LINE-01'],
+      command: async (toolId: string, rcmd: 'START' | 'STOP', params?: Record<string, number>) => {
+        if (toolId !== 'LINE-01') throw new Error(`${toolId} is not connected`);
+        sent.push([toolId, rcmd, params]);
+        return 0;
+      },
+      close: async () => {},
+    };
+    const api = await startApi({ port: 0, store: new MemoryStore(), host, log: () => {} });
+    const url = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;
+    try {
+      const missing = await fetch(`${url}/api/tools/LINE-02/START`, { method: 'POST' });
+      expect(missing.status).toBe(404);
+      expect(await missing.json()).toEqual({ error: 'not_connected' });
+      const ok = await fetch(`${url}/api/tools/LINE-01/START?runs=500`, { method: 'POST' });
+      expect(await ok.json()).toEqual({ hcack: 0 });
+      expect(sent).toEqual([['LINE-01', 'START', { RUNS: 100 }]]);
+    } finally {
+      await new Promise((r) => api.close(r));
+    }
+  });
+});
