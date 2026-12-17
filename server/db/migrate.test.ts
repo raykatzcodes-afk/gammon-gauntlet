@@ -82,6 +82,22 @@ if (url) {
       await pool.query(`SELECT * FROM \`${view}\` LIMIT 1`);
     });
 
+    it('survive two MES instances migrating a fresh database at the same time', async () => {
+      await wipe(pool);
+      const files = (await readdir(DIR)).filter((f) => f.endsWith('.sql')).sort();
+      const other = mysql.createPool({ uri: url, connectionLimit: 2, multipleStatements: true, timezone: 'Z' });
+      try {
+        const [a, b] = await Promise.all([migrate(pool, quiet), migrate(other, quiet)]);
+        // Each file applied exactly once, by one of them.
+        expect([...a, ...b].sort()).toEqual(files);
+      } finally {
+        await other.end();
+      }
+      const [rows] = await pool.query<RowDataPacket[]>('SELECT version FROM schema_migrations ORDER BY version');
+      expect(rows.map((r) => r.version)).toEqual(files);
+      expect(await objects(pool, 'VIEW')).toEqual(Object.keys(VIEWS).sort());
+    });
+
     it('leave a schema the store can use', async () => {
       const store = await MariaDbStore.connect(url);
       try {
