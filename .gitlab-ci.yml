@@ -1,0 +1,583 @@
+# GitLab CI for Gammon Gauntlet. What each job catches, how to run it locally
+# and how to connect GitLab: docs/CI.md.
+#
+# Stages run as a DAG (`needs:`), so a job starts as soon as what it needs is
+# done, not when the whole previous stage is. Most jobs need nothing.
+
+workflow:
+  name: "$CI_COMMIT_REF_NAME: $CI_COMMIT_TITLE"
+  rules:
+    # Merge requests get an MR pipeline; their branch does not also get a branch pipeline.
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "api"
+  auto_cancel:
+    # A new push cancels the older pipeline's interruptible jobs.
+    on_new_commit: interruptible
+
+stages:
+  - lint
+  - typecheck
+  - unit
+  - test # unused by this file; GitLab's SAST templates require a stage with this name
+  - soak
+  - integration
+  - build
+  - package
+  - smoke
+  - security
+
+include:
+  # GitLab-maintained scanners that work on the Free tier (reports are downloadable
+  # artifacts there; the MR security widget needs Ultimate). Dependency Scanning is
+  # Ultimate-only, so npm audit covers dependencies below instead.
+  - template: Jobs/SAST.gitlab-ci.yml
+  - template: Jobs/Secret-Detection.gitlab-ci.yml
+
+variables:
+  # The Node the project targets (package.json engines, Dockerfile). ci/check-versions.ts
+  # fails if these drift apart.
+  NODE_IMAGE: "node:24.24.0"
+  NODE_22_IMAGE: "node:22.24.0"
+  NODE_26_IMAGE: "node:26.15.0"
+  DOCKER_IMAGE: "docker:27.5.1"
+  DOCKER_DIND_IMAGE: "docker:27.5.1-dind"
+  npm_config_cache: "$CI_PROJECT_DIR/.npm"
+  npm_config_fund: "false"
+  npm_config_audit: "false"
+  npm_config_update_notifier: "false"
+  # Dev/CI-only database credentials for throwaway service containers.
+  MARIADB_DATABASE: mes
+  MARIADB_USER: mes
+  MARIADB_PASSWORD: ci
+  MARIADB_ROOT_PASSWORD: ci-root
+  MYSQL_DATABASE: mes
+  MYSQL_USER: mes
+  MYSQL_PASSWORD: ci
+  MYSQL_ROOT_PASSWORD: ci-root
+  DB_HOST: db
+  DB_PORT: "3306"
+  DB_URL_PARAMS: ""
+  # Let the SAST / secret detection templates run in merge request pipelines too.
+  AST_ENABLE_MR_PIPELINES: "true"
+  SAST_EXCLUDED_PATHS: "spec, test, tests, tmp, node_modules, dist, coverage, .npm"
+  FF_USE_FASTZIP: "true"
+
+default:
+  image: $NODE_IMAGE
+  interruptible: true
+  timeout: 20 minutes
+  retry:
+    max: 1
+    when: [runner_system_failure, stuck_or_timeout_failure, scheduler_failure, api_failure]
+
+# ---------------------------------------------------------------- templates
+
+.npm:
+  cache:
+    key:
+      files: [package-lock.json]
+      prefix: npm
+    paths: [.npm/]
+    policy: pull
+  before_script:
+    - node --version
+    - npm ci --prefer-offline --no-progress
+
+# Jobs that publish a JUnit report (shown in the MR test widget and the pipeline's Tests tab).
+.junit:
+  artifacts:
+    when: always
+    expire_in: 2 weeks
+    reports:
+      junit: reports/junit*.xml
+    paths: [reports/]
+
+.db-service:
+  services:
+    - name: $DB_IMAGE
+      alias: db
+
+# Sets TEST_URL for the job's database service. MySQL 8 authenticates with
+# caching_sha2_password, which needs TLS (the official image generates a
+# certificate) or an RSA key exchange; see README "Database".
+.db-url: &db-url
+  - case "$DB_IMAGE" in mysql:*) DB_URL_PARAMS='?ssl=%7B%22rejectUnauthorized%22%3Afalse%7D' ;; esac
+  - export TEST_URL="mysql://mes:ci@${DB_HOST}:${DB_PORT}/mes${DB_URL_PARAMS}"
+  - node ci/wait-for-db.ts "$TEST_URL"
+
+.db-matrix:
+  parallel:
+    matrix:
+      - DB_IMAGE: ["mariadb:10.6", "mariadb:10.11", "mariadb:11.4", "mariadb:11.8", "mysql:8.0", "mysql:8.4"]
+
+.docker:
+  image: $DOCKER_IMAGE
+  services:
+    - name: $DOCKER_DIND_IMAGE
+      alias: docker
+  variables:
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: "/certs"
+    DOCKER_TLS_VERIFY: "1"
+    DOCKER_CERT_PATH: "/certs/client"
+  before_script:
+    - for i in $(seq 1 30); do docker info > /dev/null 2>&1 && break; sleep 1; done
+    - docker version
+
+# ---------------------------------------------------------------- lint
+
+npm-cache:
+  # Fills the shared npm cache once per lockfile; every other job only pulls it.
+  stage: lint
+  needs: []
+  extends: .npm
+  cache:
+    key:
+      files: [package-lock.json]
+      prefix: npm
+    paths: [.npm/]
+    policy: pull-push
+  script:
+    # Lockfile consistency: `npm ci` must not need to change package.json or the lock,
+    # and the installed tree must be complete and valid.
+    - git diff --exit-code -- package.json package-lock.json
+    - npm ls --all > /dev/null
+    - node -e "const l=require('./package-lock.json'); if (l.lockfileVersion !== 3) { console.error('lockfileVersion', l.lockfileVersion); process.exit(1) }"
+
+eslint:
+  stage: lint
+  needs: []
+  extends: .npm
+  script:
+    - npx eslint . --max-warnings 0 --format stylish
+
+git-hygiene:
+  stage: lint
+  needs: []
+  image: $NODE_IMAGE
+  variables:
+    GIT_DEPTH: "1"
+  script:
+    # Conflict markers, trailing whitespace and blank lines at EOF in any tracked file.
+    - git diff --check "$(git hash-object -t tree /dev/null)" HEAD
+    # .gitattributes says eol=lf: nothing may be committed with CRLF (Windows checkouts).
+    - if git ls-files --eol | grep -E '^i/(crlf|mixed)'; then echo "files committed with CRLF"; exit 1; fi
+    # No accidental big files (dist/, dumps, images) in the repo.
+    - if git ls-files -z | xargs -0 find 2>/dev/null -maxdepth 0 -type f -size +512k | grep .; then echo "tracked files over 512 KiB"; exit 1; fi
+    # No .env files or private keys committed (Secret Detection scans contents; this checks names).
+    - if git ls-files | grep -E '(^|/)\.env(\.|$)|\.(pem|key|p12|pfx)$'; then echo "credential-like file tracked"; exit 1; fi
+
+node-versions:
+  stage: lint
+  needs: []
+  script:
+    - node ci/check-versions.ts
+
+runtime-deps:
+  stage: lint
+  needs: []
+  script:
+    # No npm install needed: reads the import graph, package.json and the Dockerfile.
+    - node ci/check-runtime-deps.ts
+
+migrations-lint:
+  stage: lint
+  needs: []
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - |
+      if [ -n "$CI_MERGE_REQUEST_DIFF_BASE_SHA" ]; then export MIGRATIONS_BASE="$CI_MERGE_REQUEST_DIFF_BASE_SHA"
+      elif [ -n "$CI_COMMIT_BEFORE_SHA" ] && [ "$CI_COMMIT_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then export MIGRATIONS_BASE="$CI_COMMIT_BEFORE_SHA"
+      fi
+    - node ci/check-migrations.ts
+
+hadolint:
+  stage: lint
+  needs: []
+  image: hadolint/hadolint:v2.12.0-debian
+  script:
+    - hadolint --config .hadolint.yaml Dockerfile
+
+shellcheck:
+  stage: lint
+  needs: []
+  image: koalaman/shellcheck-alpine:v0.10.0
+  script:
+    - shellcheck --version
+    - shellcheck ci/*.sh
+
+compose-config:
+  stage: lint
+  needs: []
+  image: $DOCKER_IMAGE
+  script:
+    # Parses and resolves docker-compose.yml without a daemon.
+    - docker compose -f docker-compose.yml config --quiet
+    - docker compose -f docker-compose.yml config --services | sort | tr '\n' ' ' | grep -qx 'db line mes '
+
+# ---------------------------------------------------------------- typecheck
+
+typecheck:
+  stage: typecheck
+  needs: []
+  extends: .npm
+  parallel:
+    matrix:
+      # app: React front end + src tests; node: vite.config; server: MES, lines and the
+      # sim they share; test: server tests and ci/ scripts.
+      - TSCONFIG: [app, node, server, test]
+  script:
+    - npx tsc -p "tsconfig.$TSCONFIG.json" --pretty false
+
+# ---------------------------------------------------------------- unit (Node 24, UTC)
+
+unit:
+  stage: unit
+  needs: []
+  extends: [.npm, .junit]
+  parallel:
+    matrix:
+      - AREA: [factory-sim, upgrade-shop, golden-replay, secs2-codec, hsms-framing, gem-reports, telemetry-validation, mes-memory-store, http-api]
+  variables:
+    TZ: UTC
+  script:
+    - |
+      case "$AREA" in
+        factory-sim)          TESTS=src/factory/sim.test.ts;      FILTER='factory run' ;;
+        upgrade-shop)         TESTS=src/factory/sim.test.ts;      FILTER='upgrade shop' ;;
+        golden-replay)        TESTS=src/factory/replay.test.ts;   FILTER='golden replays' ;;
+        secs2-codec)          TESTS=server/secs/secs.test.ts;     FILTER='SECS-II items' ;;
+        hsms-framing)         TESTS=server/secs/secs.test.ts;     FILTER='HSMS frames' ;;
+        gem-reports)          TESTS=server/secs/secs.test.ts;     FILTER='GEM reports' ;;
+        telemetry-validation) TESTS=src/telemetry/events.test.ts; FILTER='telemetry validation' ;;
+        mes-memory-store)     TESTS=server/mes/store.test.ts;     FILTER='MemoryStore|SPC helpers' ;;
+        http-api)             TESTS=server/api.test.ts;           FILTER='MES HTTP API' ;;
+        *) echo "unknown AREA $AREA"; exit 1 ;;
+      esac
+    - npx vitest run "$TESTS" -t "$FILTER" --reporter=default --reporter=junit --outputFile.junit="reports/junit-$AREA.xml"
+    - node ci/assert-junit.ts "reports/junit-$AREA.xml" 2
+
+unit-node26:
+  # Node 26 (current): the next LTS line. Must pass, so an upgrade is never a surprise.
+  stage: unit
+  needs: []
+  image: $NODE_26_IMAGE
+  extends: [.npm, .junit]
+  script:
+    - npx vitest run --reporter=default --reporter=junit --outputFile.junit=reports/junit-node26.xml
+    - node ci/assert-junit.ts reports/junit-node26.xml 40
+
+unit-node22:
+  # Node 22.18+ strips types too, so everything currently works there, but
+  # package.json only promises >=24. Allowed to fail: a red job here is information
+  # ("22 no longer works"), not a regression. Node 20 cannot run .ts at all and is
+  # not tested.
+  stage: unit
+  needs: []
+  image: $NODE_22_IMAGE
+  extends: [.npm, .junit]
+  allow_failure: true
+  script:
+    - npx vitest run --reporter=default --reporter=junit --outputFile.junit=reports/junit-node22.xml
+    - node ci/assert-junit.ts reports/junit-node22.xml 40
+
+unit-timezone:
+  # The whole suite in time zones far from UTC: catches local-time bugs in GEM CLOCK,
+  # the MES's day buckets and anything else that should be UTC.
+  stage: unit
+  needs: []
+  extends: [.npm, .junit]
+  parallel:
+    matrix:
+      - TZ: ["America/Los_Angeles", "Asia/Kolkata", "Pacific/Kiritimati"]
+  script:
+    - node -e "console.log(process.env.TZ, new Date(0).toString())"
+    - npx vitest run --reporter=default --reporter=junit --outputFile.junit=reports/junit-tz.xml
+    - node ci/assert-junit.ts reports/junit-tz.xml 40
+
+coverage:
+  stage: unit
+  needs: []
+  extends: [.npm, .junit]
+  script:
+    - >
+      npx vitest run --coverage
+      --coverage.include='src/factory/**/*.ts' --coverage.include='src/telemetry/**/*.ts' --coverage.include='server/**/*.ts'
+      --coverage.exclude='**/*.test.ts' --coverage.exclude='src/telemetry/client.ts'
+      --coverage.reporter=text-summary --coverage.reporter=cobertura --coverage.reporter=html
+      --coverage.thresholds.lines=65 --coverage.thresholds.functions=65
+      --coverage.thresholds.statements=65 --coverage.thresholds.branches=60
+      --reporter=default --reporter=junit --outputFile.junit=reports/junit-coverage.xml
+  coverage: '/^Lines\s*:\s*(\d+(?:\.\d+)?)%/'
+  artifacts:
+    when: always
+    expire_in: 2 weeks
+    paths: [coverage/, reports/]
+    reports:
+      junit: reports/junit-coverage.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage/cobertura-coverage.xml
+
+# ---------------------------------------------------------------- soak (determinism)
+
+seed-soak:
+  # 5,000 whole runs per job, each played twice: replay from the seed, every set
+  # accounted for, every event passes the MES validator and survives S6F11, and the
+  # MES totals match. Ranges cover small seeds, the int32 sign boundary and the top
+  # of the uint32 range.
+  stage: soak
+  needs: []
+  extends: [.npm, .junit]
+  parallel:
+    matrix:
+      - SOAK_SEED_FROM: ["0", "1000000", "2147480000", "4294962296"]
+        SOAK_PROFILE: [fresh, mid, maxed]
+  variables:
+    SOAK_SEEDS: "5000"
+  script:
+    - npx vitest run server/soak.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-soak.xml
+    - node ci/assert-junit.ts reports/junit-soak.xml 1
+
+# ---------------------------------------------------------------- integration (databases, HSMS)
+
+db-store:
+  # The MES store suite against a real server: idempotent writes, the dashboard SQL.
+  stage: integration
+  needs: []
+  extends: [.npm, .junit, .db-service, .db-matrix]
+  script:
+    - *db-url
+    - TEST_DATABASE_URL="$TEST_URL" npx vitest run server/mes/store.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-store.xml
+    - node ci/assert-junit.ts reports/junit-db-store.xml 4
+
+db-migrations:
+  # Fresh migrate, idempotent re-run, half-applied deploy, re-runnable views,
+  # v_* view columns for BI tools.
+  stage: integration
+  needs: []
+  extends: [.npm, .junit, .db-service, .db-matrix]
+  script:
+    - *db-url
+    - TEST_MIGRATE_DATABASE_URL="$TEST_URL" npx vitest run server/db/migrate.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-migrations.xml
+    - node ci/assert-junit.ts reports/junit-db-migrations.xml 10
+
+db-lts-canary:
+  # The newest MariaDB LTS (floating tag): early warning, allowed to fail.
+  stage: integration
+  needs: []
+  extends: [.npm, .junit, .db-service]
+  allow_failure: true
+  variables:
+    DB_IMAGE: "mariadb:lts"
+  script:
+    - *db-url
+    - TEST_DATABASE_URL="$TEST_URL" npx vitest run server/mes/store.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-lts-store.xml
+    - TEST_MIGRATE_DATABASE_URL="$TEST_URL" npx vitest run server/db/migrate.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-lts-migrations.xml
+
+db-strict-sql:
+  # MariaDB with MySQL-style strictness: ONLY_FULL_GROUP_BY (MySQL's default, not
+  # MariaDB's), STRICT_ALL_TABLES and ANSI_QUOTES (double quotes are identifiers).
+  stage: integration
+  needs: []
+  extends: [.npm, .junit, .db-service]
+  variables:
+    DB_IMAGE: "mariadb:11.8"
+  services:
+    - name: mariadb:11.8
+      alias: db
+      command: ["--sql-mode=ONLY_FULL_GROUP_BY,STRICT_ALL_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION,ANSI_QUOTES"]
+  script:
+    - *db-url
+    - TEST_DATABASE_URL="$TEST_URL" npx vitest run server/mes/store.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-strict-store.xml
+    - TEST_MIGRATE_DATABASE_URL="$TEST_URL" npx vitest run server/db/migrate.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-strict-migrations.xml
+    - node ci/assert-junit.ts reports/junit-db-strict-store.xml 4
+
+hsms-e2e:
+  # The MES and N headless lines as real processes talking HSMS (no Docker):
+  # S1F13, S6F11, S5F1, S2F41 and disconnects, checked through the HTTP API.
+  stage: integration
+  needs: []
+  extends: .npm
+  parallel:
+    matrix:
+      - LINES: ["1", "4"]
+  script:
+    - node ci/e2e-lines.ts
+
+hsms-e2e-mariadb:
+  # The same, with the MES on MariaDB: concurrent lines writing through the pool.
+  stage: integration
+  needs: []
+  extends: [.npm, .db-service]
+  variables:
+    DB_IMAGE: "mariadb:11.8"
+    LINES: "3"
+  script:
+    - *db-url
+    - DATABASE_URL="$TEST_URL" node ci/e2e-lines.ts
+
+# ---------------------------------------------------------------- build
+
+build:
+  stage: build
+  needs: []
+  extends: .npm
+  script:
+    - npm run build
+  artifacts:
+    expire_in: 1 week
+    paths: [dist/]
+
+bundle-budget:
+  stage: build
+  needs: [build]
+  script:
+    - node ci/check-bundle.ts
+
+static-e2e:
+  # The MES serving the real dist/ the way the image does (STATIC_DIR=dist).
+  stage: build
+  needs: [build]
+  extends: .npm
+  script:
+    - node ci/e2e-static.ts
+
+# ---------------------------------------------------------------- package (Docker)
+
+docker-build:
+  stage: package
+  needs: [hadolint]
+  extends: .docker
+  script:
+    - docker build --pull -t gammon-gauntlet:ci .
+    - docker image ls gammon-gauntlet:ci
+    - docker save gammon-gauntlet:ci | gzip -1 > image.tar.gz
+  artifacts:
+    expire_in: 1 day
+    paths: [image.tar.gz]
+
+docker-healthcheck:
+  # The image alone (memory store) must start and report healthy through its own
+  # HEALTHCHECK, and serve the game: catches files the runtime stage forgot to copy.
+  stage: smoke
+  needs: [docker-build]
+  extends: .docker
+  script:
+    - gunzip -c image.tar.gz | docker load
+    - docker run -d --name gg gammon-gauntlet:ci
+    - |
+      for i in $(seq 1 45); do
+        s="$(docker inspect -f '{{.State.Health.Status}}' gg)"; echo "health: $s"
+        [ "$s" = healthy ] && break
+        [ "$(docker inspect -f '{{.State.Running}}' gg)" = true ] || { docker logs gg; exit 1; }
+        sleep 2
+      done
+      [ "$s" = healthy ] || { docker logs gg; exit 1; }
+    - docker exec gg node -e "fetch('http://localhost:8080/').then(r=>r.text()).then(t=>process.exit(t.includes('<div id=\"root\">')?0:1))"
+    - docker exec gg node -e "fetch('http://localhost:8080/api/dashboard').then(r=>r.json()).then(d=>process.exit(d.kpis?0:1))"
+    - docker logs gg
+
+docker-image-policy:
+  # What goes into the production image: unprivileged user, production mode, no dev
+  # dependencies, no tests or sources it does not need, a health check, a size budget.
+  stage: smoke
+  needs: [docker-build]
+  extends: .docker
+  variables:
+    IMAGE_BUDGET_MB: "400"
+  script:
+    - gunzip -c image.tar.gz | docker load
+    - test "$(docker inspect -f '{{.Config.User}}' gammon-gauntlet:ci)" = node
+    - docker inspect -f '{{.Config.Env}}' gammon-gauntlet:ci | grep -q 'NODE_ENV=production'
+    - test -n "$(docker inspect -f '{{.Config.Healthcheck}}' gammon-gauntlet:ci | grep -v '<nil>')"
+    - docker inspect -f '{{json .Config.ExposedPorts}}' gammon-gauntlet:ci | grep -q '8080/tcp'
+    - |
+      docker run --rm --entrypoint sh gammon-gauntlet:ci -c '
+        set -e
+        for p in vite vitest typescript eslint @vitest; do
+          if [ -e "node_modules/$p" ]; then echo "dev dependency $p in the image"; exit 1; fi
+        done
+        test -d node_modules/mysql2
+        test -f dist/index.html
+        if find . -path ./node_modules -prune -o \( -name "*.test.ts" -o -name ".git" -o -name ".env" -o -path ./src/ui \) -print | grep .; then
+          echo "files that should not ship"; exit 1
+        fi'
+    - |
+      size=$(docker image inspect -f '{{.Size}}' gammon-gauntlet:ci)
+      echo "image size: $((size / 1048576)) MB (budget $IMAGE_BUDGET_MB MB)"
+      [ "$((size / 1048576))" -le "$IMAGE_BUDGET_MB" ]
+
+compose-smoke:
+  # The GitHub Actions smoke test, with N lines: MariaDB + MES + N lines reaching the
+  # MES over HSMS with unique tool ids, lots showing up in /api/dashboard.
+  stage: smoke
+  needs: [docker-build]
+  extends: .docker
+  parallel:
+    matrix:
+      - LINES: ["1", "3", "6"]
+  variables:
+    IMAGE: gammon-gauntlet:ci
+  script:
+    - gunzip -c image.tar.gz | docker load
+    - sh ci/compose-smoke.sh smoke
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths: [compose.log]
+
+compose-restart:
+  # MES restart mid-production: data persists in MariaDB, migrations do not re-run,
+  # lines reconnect by themselves and still accept S2F41 commands.
+  stage: smoke
+  needs: [docker-build]
+  extends: .docker
+  variables:
+    IMAGE: gammon-gauntlet:ci
+    LINES: "2"
+  script:
+    - gunzip -c image.tar.gz | docker load
+    - sh ci/compose-smoke.sh restart
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths: [compose.log]
+
+# ---------------------------------------------------------------- security / quality
+
+npm-audit-prod:
+  # Known vulnerabilities in what ships (dependencies): fails the pipeline.
+  stage: security
+  needs: []
+  script:
+    - npm audit --omit=dev --audit-level=low
+
+npm-audit-dev:
+  # Dev tooling (build, test, lint): reported, does not block.
+  stage: security
+  needs: []
+  allow_failure: true
+  script:
+    - npm audit --audit-level=moderate
+
+licenses:
+  stage: security
+  needs: []
+  script:
+    - node ci/check-licenses.ts
+
+semgrep-sast:
+  stage: security
+  needs: []
+
+secret_detection:
+  stage: security
+  needs: []
