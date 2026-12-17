@@ -13,7 +13,7 @@
 //
 //   HOST       MES host, default localhost
 //   HSMS_PORT  default 5000
-//   DEVICE_ID  HSMS session id, becomes the equipment id (LINE-NN); default random
+//   DEVICE_ID  HSMS session id 1-65534, becomes the equipment id (LINE-NN); default random
 //   RUNS       runs before idling, default 5 (0 = wait for a START)
 //   PACE_MS    pause between lots so the dashboard moves, default 600
 
@@ -30,7 +30,10 @@ import type { RunEvent } from '../src/telemetry/events.ts';
 
 const host = process.env.HOST ?? 'localhost';
 const port = Number(process.env.HSMS_PORT ?? 5000);
-const device = Number(process.env.DEVICE_ID ?? 1 + Math.floor(Math.random() * 99));
+// Random by default so `docker compose up --scale line=N` gives each line its own id. Drawn
+// from the whole HSMS session id range (0xFFFF is for control messages): with only 1-99,
+// two of five lines shared an id about 10% of the time and merged into one tool in the MES.
+const device = Number(process.env.DEVICE_ID ?? 1 + Math.floor(Math.random() * 0xfffe));
 const pace = Number(process.env.PACE_MS ?? 600);
 let queued = Number(process.env.RUNS ?? 5);
 

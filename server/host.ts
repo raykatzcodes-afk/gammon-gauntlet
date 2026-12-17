@@ -49,7 +49,9 @@ export function startHost({ port, store, log = console.log }: HostOptions): Prom
 
     conn.on('error', (e: Error) => log(`hsms ${peer}: ${e.message}`));
     conn.on('close', () => {
-      if (toolId) {
+      // Only if this link is still the tool's: a tool that reconnected before its old
+      // socket closed must not be marked offline by the stale one.
+      if (toolId && links.get(toolId) === conn) {
         links.delete(toolId);
         void store.toolOffline(toolId, Date.now());
         log(`${toolId} offline`);
