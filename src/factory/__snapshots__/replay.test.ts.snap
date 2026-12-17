@@ -1,0 +1,31 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`golden replays > a fresh factory plays the same as before for fixed seeds 1`] = `
+{
+  "0": "QUALITY_HOLD lots=8 shipped=82 capital=1810 a02b26f6",
+  "1": "QUALITY_HOLD lots=5 shipped=41 capital=865 cdfb41b0",
+  "1000": "QUALITY_HOLD lots=16 shipped=135 capital=2695 715ab674",
+  "2": "QUALITY_HOLD lots=9 shipped=75 capital=2027 7b986952",
+  "2147483647": "QUALITY_HOLD lots=4 shipped=34 capital=730 0812e903",
+  "2147483648": "QUALITY_HOLD lots=4 shipped=34 capital=650 49867e48",
+  "3": "QUALITY_HOLD lots=3 shipped=24 capital=440 fc222242",
+  "42": "QUALITY_HOLD lots=8 shipped=83 capital=1755 dde52276",
+  "4294967295": "QUALITY_HOLD lots=13 shipped=138 capital=3370 d479cc32",
+  "65535": "QUALITY_HOLD lots=3 shipped=23 capital=415 4f2e9f12",
+}
+`;
+
+exports[`golden replays > a maxed factory plays the same as before for fixed seeds 1`] = `
+{
+  "0": "QUALITY_HOLD lots=60 shipped=895 capital=35549 20fc11e1",
+  "1": "QUALITY_HOLD lots=54 shipped=855 capital=31733 fa6c659f",
+  "1000": "QUALITY_HOLD lots=57 shipped=883 capital=36009 b642a492",
+  "2": "QUALITY_HOLD lots=60 shipped=986 capital=36398 01637b12",
+  "2147483647": "QUALITY_HOLD lots=62 shipped=948 capital=34868 c94551b4",
+  "2147483648": "QUALITY_HOLD lots=51 shipped=819 capital=32089 384ec73d",
+  "3": "QUALITY_HOLD lots=57 shipped=848 capital=34584 5477c12d",
+  "42": "QUALITY_HOLD lots=63 shipped=965 capital=35167 6cf2132c",
+  "4294967295": "QUALITY_HOLD lots=59 shipped=954 capital=36318 b8df8dbe",
+  "65535": "QUALITY_HOLD lots=56 shipped=840 capital=30320 dcee22a0",
+}
+`;
