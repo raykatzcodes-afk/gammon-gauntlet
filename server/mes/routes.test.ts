@@ -7,7 +7,7 @@ import { FactoryRun, type Plant } from '../../src/factory/sim.ts';
 import { makeRng } from '../../src/factory/rng.ts';
 import { MemoryStore } from './memoryStore.ts';
 import { MariaDbStore } from './mariaDbStore.ts';
-import { investmentBands, runLengthBands, type Store } from './store.ts';
+import { bucketFor, investmentBands, runLengthBands, type Store } from './store.ts';
 import { decode, encode } from '../secs/secs2.ts';
 import { eventReport, parseEventReport } from '../secs/gem.ts';
 
@@ -107,6 +107,27 @@ describe('dashboard insights', () => {
     expect(insights.runLengths.reduce((s, b) => s + b.runs, 0)).toBe(2);
     expect(insights.investment).toEqual([expect.objectContaining({ from: 0, to: 9, runs: 2 })]);
     expect(insights.lines).toEqual([expect.objectContaining({ toolId: 'LINE-01', runs: 2, shipped: kpis.setsShipped })]);
+
+    // History: the same sets and money, over time and run by run.
+    const { history, defectPareto } = await store.dashboard();
+    const add = (f: (b: (typeof history.timeline)[number]) => number) => history.timeline.reduce((s, b) => s + f(b), 0);
+    expect(add((b) => b.sets)).toBe(totals.sets);
+    expect(add((b) => b.shipped)).toBe(kpis.setsShipped);
+    expect(add((b) => b.capital)).toBe(totals.capital);
+    expect(add((b) => b.lots)).toBe(kpis.lotsCompleted);
+    expect(history.timeline.map((b) => b.at)).toEqual([...history.timeline.map((b) => b.at)].sort((a, b) => a - b));
+    expect(history.timeline.every((b) => b.at % history.bucketMs === 0)).toBe(true);
+    expect(history.runs).toHaveLength(2);
+    expect(history.runs.reduce((s, r) => s + r.started, 0)).toBe(totals.sets);
+    expect(history.runs.reduce((s, r) => s + r.shipped, 0)).toBe(kpis.setsShipped);
+    expect(history.records.mostShipped?.shipped).toBe(Math.max(...history.runs.map((r) => r.shipped)));
+    expect(history.records.longest?.lots).toBe(Math.max(...history.runs.map((r) => r.lots)));
+    expect(history.records.bestWeek?.capital).toBeGreaterThan(0);
+    expect(history.products).toEqual([expect.objectContaining({ product: 'classic', runs: 2, yieldPct: kpis.lineYieldPct })]);
+    // The defect trend rows add up to each station's total, and never to more than all defects.
+    for (const t of history.defectTrend) expect(t.perBucket.reduce((s, n) => s + n, 0)).toBe(t.total);
+    expect(history.defectTrend.reduce((s, t) => s + t.total, 0)).toBeLessThanOrEqual(defectPareto.reduce((s, d) => s + d.count, 0));
+    expect(history.defectTrend.length).toBeGreaterThan(0);
     await store.close?.();
   });
 });
@@ -119,5 +140,20 @@ describe('SQL the store sends', () => {
     const aliases = [...sql.matchAll(/\bAS\s+([A-Za-z_]+)\b/g)].map((m) => m[1].toLowerCase());
     expect(aliases.length).toBeGreaterThan(10);
     expect(aliases.filter((a) => reserved.includes(a))).toEqual([]);
+  });
+});
+
+describe('history buckets', () => {
+  it('uses the smallest bucket that fits the whole record into 48', () => {
+    const min = 60_000;
+    expect(bucketFor(0)).toBe(min / 6);
+    expect(bucketFor(7 * min)).toBe(min / 6);
+    expect(bucketFor(8 * min)).toBe(min);
+    expect(bucketFor(47 * min)).toBe(min);
+    expect(bucketFor(48 * min)).toBe(5 * min);
+    expect(bucketFor(3 * 60 * min)).toBe(5 * min);
+    expect(bucketFor(40 * 60 * min)).toBe(60 * min);
+    expect(bucketFor(20 * 24 * 60 * min)).toBe(24 * 60 * min);
+    expect(bucketFor(400 * 24 * 60 * min)).toBe(7 * 24 * 60 * min);
   });
 });

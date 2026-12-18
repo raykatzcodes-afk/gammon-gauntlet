@@ -41,6 +41,14 @@ interface Dashboard {
   recentRuns: RunRow[];
   highScores: RunRow[];
   /** Absent from an MES older than this page. */
+  history?: {
+    bucketMs: number;
+    timeline: { at: number; lots: number; sets: number; shipped: number; scrapped: number; escaped: number; capital: number }[];
+    runs: { runId: string; source: 'web' | 'tool'; product: string; startedAt: number; lots: number; started: number; shipped: number; capital: number; upgradeLevels: number }[];
+    records: { mostShipped: RunRow | null; longest: RunRow | null; mostProfit: RunRow | null; bestWeek: { runId: string; lotNo: number; capital: number } | null };
+    defectTrend: { station: string; total: number; perBucket: number[] }[];
+    products: { product: string; runs: number; avgLots: number; avgShipped: number; yieldPct: number; capital: number }[];
+  };
   insights?: {
     outcomes: { good: number; reworked: number; scrapped: number; escaped: number };
     capital: number;
@@ -117,7 +125,7 @@ function RunTable({ rows, empty }: { rows: RunRow[]; empty: string }) {
           <th>Status</th>
           <th>Product</th>
           <th className="num">Upgrades</th>
-          <th className="num">Lots</th>
+          <th className="num">Weeks</th>
           <th className="num">Sets shipped</th>
           <th className="num">Earned</th>
           <th>Started</th>
@@ -180,6 +188,7 @@ function Body({ d }: { d: Dashboard }) {
       </div>
 
       {d.insights && <Performance d={d} insights={d.insights} />}
+      {d.history && <HistorySection h={d.history} />}
 
       <div className="cards">
         <Card
@@ -196,16 +205,16 @@ function Body({ d }: { d: Dashboard }) {
         <Card title="Defect Pareto" subtitle="Defects by cause, biggest first, with the running share">
           <ParetoChart rows={d.defectPareto.slice(0, 8)} />
         </Card>
-        <Card title="Lot failure rate (I-chart)" subtitle={`Last ${d.spc.points.length} lots · mean ${d.spc.mean}% · limits ±3σ`}>
+        <Card title="Weekly failure rate (I-chart)" subtitle={`Last ${d.spc.points.length} weeks · mean ${d.spc.mean}% · limits ±3σ`}>
           <ControlChart spc={d.spc} />
         </Card>
-        <Card title="Kaizen effect" subtitle="Average lots a run lasted when it picked the card (top 10)">
+        <Card title="Upgrade card effect" subtitle="Average weeks a run lasted when it picked the card (top 10)">
           <table className="data">
             <thead>
               <tr>
-                <th>Kaizen</th>
+                <th>Upgrade card</th>
                 <th className="num">Runs</th>
-                <th>Avg. lots</th>
+                <th>Avg. weeks</th>
               </tr>
             </thead>
             <tbody>
@@ -227,7 +236,7 @@ function Body({ d }: { d: Dashboard }) {
               {d.kaizens.length === 0 && (
                 <tr>
                   <td colSpan={3} className="muted">
-                    No finished runs with kaizens yet
+                    No finished runs with upgrade cards yet
                   </td>
                 </tr>
               )}
@@ -236,7 +245,7 @@ function Body({ d }: { d: Dashboard }) {
         </Card>
       </div>
 
-      <Card title="Output by product" subtitle="Every run, by what it built">
+      {!d.history && <Card title="Output by product" subtitle="Every run, by what it built">
         <table className="data">
           <thead>
             <tr>
@@ -269,7 +278,7 @@ function Body({ d }: { d: Dashboard }) {
             )}
           </tbody>
         </table>
-      </Card>
+      </Card>}
 
       <Card title="High scores" subtitle="Finished runs with the most sets shipped">
         <RunTable rows={d.highScores} empty="No finished runs yet" />
@@ -328,6 +337,278 @@ function Body({ d }: { d: Dashboard }) {
       <Card title="Recent runs">
         <RunTable rows={d.recentRuns} empty="No runs yet" />
       </Card>
+    </>
+  );
+}
+
+interface Point {
+  /** Under the axis for the first, middle and last points. */
+  label: string;
+  value: number;
+  /** Tooltip lines; the first is its title. */
+  lines: string[];
+}
+
+/** A round number at or above x, for the top of an axis. */
+function niceTop(x: number): number {
+  if (x <= 0) return 1;
+  const p = 10 ** Math.floor(Math.log10(x));
+  const m = x / p;
+  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p;
+}
+const compact = (v: number) => (Math.abs(v) >= 1e6 ? `${+(v / 1e6).toFixed(1)}M` : Math.abs(v) >= 1e3 ? `${+(v / 1e3).toFixed(1)}k` : String(+v.toFixed(1)));
+
+/** One series over time or over runs: bars or a line, with a tooltip on every point and the first, middle and last labels under the axis. */
+function SeriesChart({ points, kind, fmt = compact, label, max }: { points: Point[]; kind: 'bars' | 'line'; fmt?: (v: number) => string; label: string; max?: number }) {
+  const { tip, setTip, box } = useTip();
+  if (points.length < (kind === 'line' ? 2 : 1)) return <p className="muted">Not enough history yet.</p>;
+  const lo = Math.min(0, ...points.map((p) => p.value));
+  const top = max ?? niceTop(Math.max(...points.map((p) => p.value), 1));
+  const span = top - lo;
+  const step = PW / points.length;
+  const x = (i: number) => (kind === 'bars' ? M.left + i * step + step / 2 : M.left + (points.length === 1 ? PW / 2 : (i / (points.length - 1)) * PW));
+  const y = (v: number) => M.top + PH - ((v - lo) / span) * PH;
+  const ticks = [0, top / 4, top / 2, (3 * top) / 4, top];
+  const path = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join(' ');
+  const marks = [...new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])];
+  const bw = Math.max(1, Math.min(22, step - 2));
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label={label} onMouseLeave={() => setTip(null)}>
+      <g className="axis">
+        {ticks.map((t) => (
+          <g key={t}>
+            <line x1={M.left} x2={W - M.right} y1={y(t)} y2={y(t)} className={t === 0 ? 'baseline' : 'grid'} />
+            <text x={M.left - 6} y={y(t) + 4} textAnchor="end">
+              {fmt(t)}
+            </text>
+          </g>
+        ))}
+        {marks.map((i) => (
+          <text key={i} x={x(i)} y={H - 16} textAnchor={i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle'}>
+            {points[i].label}
+          </text>
+        ))}
+      </g>
+      {kind === 'bars' ? points.map((p, i) => p.value > 0 && <Bar key={i} x={x(i) - bw / 2} y={y(p.value)} w={bw} h={y(0) - y(p.value)} />) : <path d={path} className="line" />}
+      {tip && kind === 'line' && (
+        <g className="crosshair" pointerEvents="none">
+          <line x1={tip.x} x2={tip.x} y1={M.top} y2={M.top + PH} />
+          <circle cx={tip.x} cy={tip.y} r={4} />
+        </g>
+      )}
+      {points.map((p, i) => (
+        <rect key={i} x={x(i) - step / 2} y={M.top} width={step} height={PH} className="hit" onMouseEnter={() => setTip({ x: x(i), y: y(p.value), lines: p.lines })} />
+      ))}
+      <text x={M.left + PW / 2} y={H - 2} textAnchor="middle" className="axis-title">
+        {label}
+      </text>
+      {box}
+    </svg>
+  );
+}
+
+const BUCKET_NAME: [number, string][] = [[10_000, '10 seconds'], [60_000, 'minute'], [300_000, '5 minutes'], [900_000, '15 minutes'], [3_600_000, 'hour'], [21_600_000, '6 hours'], [86_400_000, 'day'], [604_800_000, 'week']];
+
+/** The plant's record: output, yield and profit over time, run by run, the latest runs against the ones before, records and defect trends. */
+function HistorySection({ h }: { h: NonNullable<Dashboard['history']> }) {
+  const bucket = BUCKET_NAME.find(([ms]) => ms === h.bucketMs)?.[1] ?? 'period';
+  const day = h.bucketMs >= 86_400_000;
+  const when = (at: number) =>
+    day ? new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric' }) : new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const short = (at: number) =>
+    day
+      ? new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric' })
+      : new Date(at).toLocaleTimeString([], h.bucketMs < 60_000 ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : { hour: '2-digit', minute: '2-digit' });
+  const pc = (n: number, of: number) => (of ? Math.round((1000 * n) / of) / 10 : 0);
+  const t = h.timeline;
+  let running = 0;
+  const cumulative = t.map((b) => (running += b.capital));
+  const runs = h.runs;
+  const runLine = (r: (typeof runs)[number], i: number) => [
+    `Run #${i + 1} · ${productName(r.product)}`,
+    `${r.shipped.toLocaleString()} shipped of ${r.started.toLocaleString()} (${pc(r.shipped, r.started)}%)`,
+    `${r.lots} weeks · ${dollars(r.capital)}`,
+    `${r.upgradeLevels} upgrade levels · ${r.source === 'tool' ? 'line' : 'browser'}`,
+  ];
+  // The latest ten finished runs against the ten before them.
+  const recent = runs.slice(-10);
+  const before = runs.slice(-20, -10);
+  const avg = (rs: typeof runs, f: (r: (typeof runs)[number]) => number) => (rs.length ? rs.reduce((s, r) => s + f(r), 0) / rs.length : 0);
+  const compare: { label: string; now: number; then: number; fmt: (v: number) => string; goodUp: boolean }[] = [
+    { label: 'Sets shipped a run', now: avg(recent, (r) => r.shipped), then: avg(before, (r) => r.shipped), fmt: (v) => Math.round(v).toLocaleString(), goodUp: true },
+    { label: 'Weeks a run lasts', now: avg(recent, (r) => r.lots), then: avg(before, (r) => r.lots), fmt: (v) => v.toFixed(1), goodUp: true },
+    { label: 'Share of sets shipped', now: pc(avg(recent, (r) => r.shipped), avg(recent, (r) => r.started)), then: pc(avg(before, (r) => r.shipped), avg(before, (r) => r.started)), fmt: (v) => `${v}%`, goodUp: true },
+    { label: 'Profit a run', now: avg(recent, (r) => r.capital), then: avg(before, (r) => r.capital), fmt: dollars, goodUp: true },
+    { label: 'Upgrade levels at the start', now: avg(recent, (r) => r.upgradeLevels), then: avg(before, (r) => r.upgradeLevels), fmt: (v) => v.toFixed(0), goodUp: true },
+  ];
+  const rec = h.records;
+  const maxTrend = Math.max(1, ...h.defectTrend.flatMap((d) => d.perBucket));
+  const totalCapital = h.products.reduce((s, p) => s + Math.max(0, p.capital), 0);
+  return (
+    <>
+      <h3 className="dash-section">History</h3>
+      <p className="card-sub dash-section-sub">
+        Everything this MES has recorded{t.length > 0 && <>, from {when(t[0].at)} to {when(t[t.length - 1].at + h.bucketMs)}</>}. One bar or point is one {bucket}.
+      </p>
+      <div className="cards">
+        <Card title="Output over time" subtitle={`Sets shipped each ${bucket}`}>
+          <SeriesChart
+            kind="bars"
+            label={`Sets shipped per ${bucket}`}
+            points={t.map((b) => ({ label: short(b.at), value: b.shipped, lines: [when(b.at), `${b.shipped.toLocaleString()} shipped of ${b.sets.toLocaleString()}`, `${b.lots.toLocaleString()} weeks of production`] }))}
+          />
+        </Card>
+        <Card title="Yield over time" subtitle={`Share of sets shipped each ${bucket}`}>
+          <SeriesChart
+            kind="line"
+            max={100}
+            fmt={(v) => `${v}%`}
+            label={`Sets shipped of sets started, per ${bucket}`}
+            points={t.map((b) => ({
+              label: short(b.at), value: pc(b.shipped, b.sets),
+              lines: [when(b.at), `${pc(b.shipped, b.sets)}% shipped`, `${pc(b.scrapped, b.sets)}% scrapped · ${pc(b.escaped, b.sets)}% returned`],
+            }))}
+          />
+        </Card>
+        <Card title="Profit booked, running total" subtitle={`${dollars(running)} so far`}>
+          <SeriesChart
+            kind="line"
+            fmt={(v) => `$${compact(v)}`}
+            label="Profit of every week, added up over time"
+            points={t.map((b, i) => ({ label: short(b.at), value: cumulative[i], lines: [when(b.at), `${dollars(cumulative[i])} so far`, `${dollars(b.capital)} this ${bucket}`] }))}
+          />
+        </Card>
+        <Card title="Sets shipped, run by run" subtitle={`The last ${runs.length} finished runs, oldest first`}>
+          <SeriesChart kind="bars" label="Finished runs, oldest to newest" points={runs.map((r, i) => ({ label: `#${i + 1}`, value: r.shipped, lines: runLine(r, i) }))} />
+        </Card>
+        <Card title="Weeks a run lasted, run by run" subtitle="How long each plant held out before its quality hold">
+          <SeriesChart kind="line" label="Finished runs, oldest to newest" points={runs.map((r, i) => ({ label: `#${i + 1}`, value: r.lots, lines: runLine(r, i) }))} />
+        </Card>
+        <Card title="Yield, run by run" subtitle="Share of each run's sets that shipped">
+          <SeriesChart
+            kind="line"
+            max={100}
+            fmt={(v) => `${v}%`}
+            label="Finished runs, oldest to newest"
+            points={runs.map((r, i) => ({ label: `#${i + 1}`, value: pc(r.shipped, r.started), lines: runLine(r, i) }))}
+          />
+        </Card>
+
+        <Card title="Latest 10 runs against the 10 before" subtitle={before.length ? 'Is the plant getting better?' : 'Needs more than 10 finished runs to compare'}>
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Measure</th>
+                <th className="num">Before</th>
+                <th className="num">Latest</th>
+                <th className="num">Change</th>
+              </tr>
+            </thead>
+            <tbody>
+              {compare.map((c) => {
+                const change = c.then ? ((c.now - c.then) / Math.abs(c.then)) * 100 : 0;
+                const better = change === 0 || !before.length ? '' : change > 0 === c.goodUp ? 'up' : 'down';
+                return (
+                  <tr key={c.label}>
+                    <td>{c.label}</td>
+                    <td className="num">{before.length ? c.fmt(c.then) : '–'}</td>
+                    <td className="num">{recent.length ? c.fmt(c.now) : '–'}</td>
+                    <td className={`num delta ${better}`}>{before.length && c.then ? `${change > 0 ? '▲ +' : change < 0 ? '▼ ' : ''}${change.toFixed(0)}%` : '–'}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </Card>
+
+        <Card title="Records" subtitle="The best this plant has done">
+          <table className="data">
+            <tbody>
+              {(
+                [
+                  ['🏆 Most sets shipped in a run', rec.mostShipped, (r: RunRow) => `${r.shipped.toLocaleString()} sets`],
+                  ['⏱ Longest run', rec.longest, (r: RunRow) => `${r.lots} weeks`],
+                  ['💰 Most profit in a run', rec.mostProfit, (r: RunRow) => dollars(r.capital)],
+                ] as const
+              ).map(([label, r, value]) => (
+                <tr key={label}>
+                  <td>{label}</td>
+                  <td className="num">
+                    <b>{r ? value(r) : '–'}</b>
+                  </td>
+                  <td className="muted">{r ? `${productName(r.product)} · ${r.toolId ?? 'browser'} · ${new Date(r.startedAt).toLocaleDateString()}` : ''}</td>
+                </tr>
+              ))}
+              <tr>
+                <td>📈 Best single week</td>
+                <td className="num">
+                  <b>{rec.bestWeek ? dollars(rec.bestWeek.capital) : '–'}</b>
+                </td>
+                <td className="muted">{rec.bestWeek ? `week ${rec.bestWeek.lotNo} of run ${rec.bestWeek.runId.slice(0, 8)}` : ''}</td>
+              </tr>
+            </tbody>
+          </table>
+        </Card>
+
+        <Card title="Where the defects came from, over time" subtitle={`The ${h.defectTrend.length} stations with the most defects, per ${bucket} (same scale)`}>
+          {h.defectTrend.length === 0 ? (
+            <p className="muted">No defects yet.</p>
+          ) : (
+            <ul className="trend-rows">
+              {h.defectTrend.map((d) => (
+                <li key={d.station}>
+                  <span className="trend-name">{stationName(d.station)}</span>
+                  <span className="mini-bars small" role="img" aria-label={`${stationName(d.station)}: ${d.total} defects over time`}>
+                    {d.perBucket.map((n, i) => (
+                      <span key={i} style={{ height: `${n ? Math.max(6, (100 * n) / maxTrend) : 0}%` }} title={`${t[i] ? when(t[i].at) : ''}: ${n.toLocaleString()} defects`} />
+                    ))}
+                  </span>
+                  <b className="num">{d.total.toLocaleString()}</b>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        <Card title="Every product ever built" subtitle="How its runs went">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Product</th>
+                <th className="num">Runs</th>
+                <th className="num">Avg. weeks</th>
+                <th className="num">Avg. shipped</th>
+                <th className="num">Shipped %</th>
+                <th>Earned</th>
+              </tr>
+            </thead>
+            <tbody>
+              {h.products.map((p) => (
+                <tr key={p.product}>
+                  <td>{productName(p.product)}</td>
+                  <td className="num">{p.runs.toLocaleString()}</td>
+                  <td className="num">{p.avgLots}</td>
+                  <td className="num">{p.avgShipped.toLocaleString()}</td>
+                  <td className="num">{p.yieldPct}%</td>
+                  <td>
+                    <span className="inline-bar">
+                      <span style={{ width: `${totalCapital ? (100 * Math.max(0, p.capital)) / totalCapital : 0}%` }} />
+                    </span>{' '}
+                    {dollars(p.capital)}
+                  </td>
+                </tr>
+              ))}
+              {h.products.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="muted">
+                    No runs yet
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </Card>
+      </div>
     </>
   );
 }

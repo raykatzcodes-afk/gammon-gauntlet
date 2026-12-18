@@ -94,7 +94,38 @@ export interface Dashboard {
   recentRuns: RunRow[];
   highScores: RunRow[];
   insights: Insights;
+  history: History;
 }
+
+/** The plant's record over time: everything the MES has ever been told, in buckets and run by run. */
+export interface History {
+  /** Length of a timeline bucket in ms: the smallest of BUCKETS that fits the whole record into MAX_BUCKETS. */
+  bucketMs: number;
+  /** One entry per bucket that had production, oldest first. `at` is the bucket's start, epoch ms. */
+  timeline: { at: number; lots: number; sets: number; shipped: number; scrapped: number; escaped: number; capital: number }[];
+  /** The last RUN_HISTORY finished runs, oldest first. `started` is the sets they started. */
+  runs: { runId: string; source: 'web' | 'tool'; product: string; startedAt: number; lots: number; started: number; shipped: number; capital: number; upgradeLevels: number }[];
+  records: {
+    mostShipped: RunRow | null;
+    longest: RunRow | null;
+    mostProfit: RunRow | null;
+    /** The single lot (week) that earned the most. */
+    bestWeek: { runId: string; lotNo: number; capital: number } | null;
+  };
+  /** The stations that caused the most defects, with their defects in each timeline bucket. */
+  defectTrend: { station: string; total: number; perBucket: number[] }[];
+  /** Every product ever built: how its runs went. */
+  products: { product: string; runs: number; avgLots: number; avgShipped: number; yieldPct: number; capital: number }[];
+}
+
+export const RUN_HISTORY = 60;
+export const MAX_BUCKETS = 48;
+export const STATION_TREND = 4;
+const MIN = 60_000;
+/** Timeline bucket lengths to choose from: ten seconds (a short session still shows a curve) up to a week. */
+export const BUCKETS = [MIN / 6, MIN, 5 * MIN, 15 * MIN, 60 * MIN, 6 * 60 * MIN, 24 * 60 * MIN, 7 * 24 * 60 * MIN];
+/** The bucket length for a record that spans this long. */
+export const bucketFor = (spanMs: number) => BUCKETS.find((b) => spanMs / b < MAX_BUCKETS) ?? BUCKETS[BUCKETS.length - 1];
 
 /** The plant's books and habits: where the sets went, how fast, how long runs last, and whether investment pays. */
 export interface Insights {

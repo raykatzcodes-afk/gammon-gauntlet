@@ -15,7 +15,7 @@ import {
   type Dashboard,
   type RunRow,
   type Store,
-  type Tool, investmentBands, runLengthBands, THROUGHPUT_MINUTES, type Insights } from './store.ts';
+  type Tool, investmentBands, runLengthBands, THROUGHPUT_MINUTES, bucketFor, RUN_HISTORY, STATION_TREND, type History, type Insights } from './store.ts';
 
 export class MemoryStore implements Store {
   private runs = new Map<string, RunRow>();
@@ -91,6 +91,80 @@ export class MemoryStore implements Store {
     const active = this.alarms.get(toolId)!;
     if (set) active.set(alid, text);
     else active.delete(alid);
+  }
+
+  private history(runs: RunRow[], finished: RunRow[], lots: LotCompleted[]): History {
+    const first = lots.reduce((m, l) => Math.min(m, l.at), Infinity);
+    const last = lots.reduce((m, l) => Math.max(m, l.at), 0);
+    const bucketMs = bucketFor(lots.length ? last - first : 0);
+    const bucket = (at: number) => Math.floor(at / bucketMs) * bucketMs;
+    const timeline = new Map<number, History['timeline'][number]>();
+    for (const l of lots) {
+      const at = bucket(l.at);
+      const b = timeline.get(at) ?? { at, lots: 0, sets: 0, shipped: 0, scrapped: 0, escaped: 0, capital: 0 };
+      b.lots++;
+      b.sets += l.sets;
+      b.shipped += l.good + l.reworked;
+      b.scrapped += l.scrapped;
+      b.escaped += l.escaped;
+      b.capital += l.capital;
+      timeline.set(at, b);
+    }
+    const buckets = [...timeline.values()].sort((a, b) => a.at - b.at);
+    const indexOf = new Map(buckets.map((b, i) => [b.at, i]));
+
+    const startedBy = new Map<string, number>();
+    const shippedBy = new Map<string, number>();
+    const byStation = new Map<string, number[]>();
+    for (const l of lots) {
+      startedBy.set(l.runId, (startedBy.get(l.runId) ?? 0) + l.sets);
+      shippedBy.set(l.runId, (shippedBy.get(l.runId) ?? 0) + l.good + l.reworked);
+      for (const d of l.defects) {
+        const row = byStation.get(d.station) ?? buckets.map(() => 0);
+        row[indexOf.get(bucket(l.at))!] += d.count;
+        byStation.set(d.station, row);
+      }
+    }
+    const best = (f: (r: RunRow) => number) => (finished.length ? finished.reduce((a, b) => (f(b) > f(a) || (f(b) === f(a) && b.startedAt < a.startedAt) ? b : a)) : null);
+    const bestLot = lots.length ? lots.reduce((a, b) => (b.capital > a.capital ? b : a)) : null;
+
+    const products = new Map<string, { runs: number; lots: number; shipped: number; capital: number; started: number; made: number }>();
+    for (const r of runs) {
+      const p = products.get(r.product) ?? { runs: 0, lots: 0, shipped: 0, capital: 0, started: 0, made: 0 };
+      p.runs++;
+      p.lots += r.lots;
+      p.shipped += r.shipped;
+      p.capital += r.capital;
+      p.started += startedBy.get(r.runId) ?? 0;
+      p.made += shippedBy.get(r.runId) ?? 0;
+      products.set(r.product, p);
+    }
+    return {
+      bucketMs,
+      timeline: buckets,
+      runs: [...finished]
+        .sort((a, b) => a.startedAt - b.startedAt)
+        .slice(-RUN_HISTORY)
+        .map((r) => ({
+          runId: r.runId, source: r.source, product: r.product, startedAt: r.startedAt, lots: r.lots, started: startedBy.get(r.runId) ?? 0,
+          shipped: r.shipped, capital: r.capital, upgradeLevels: r.upgradeLevels,
+        })),
+      records: {
+        mostShipped: best((r) => r.shipped),
+        longest: best((r) => r.lots),
+        mostProfit: best((r) => r.capital),
+        bestWeek: bestLot ? { runId: bestLot.runId, lotNo: bestLot.lotNo, capital: bestLot.capital } : null,
+      },
+      defectTrend: [...byStation]
+        .map(([station, perBucket]) => ({ station, total: perBucket.reduce((s, n) => s + n, 0), perBucket }))
+        .sort((a, b) => b.total - a.total || a.station.localeCompare(b.station))
+        .slice(0, STATION_TREND),
+      products: [...products]
+        .map(([product, p]) => ({
+          product, runs: p.runs, avgLots: Math.round((10 * p.lots) / p.runs) / 10, avgShipped: Math.round(p.shipped / p.runs), yieldPct: pct(p.made, p.started), capital: p.capital,
+        }))
+        .sort((a, b) => b.capital - a.capital || a.product.localeCompare(b.product)),
+    };
   }
 
   private insights(runs: RunRow[], finished: RunRow[], lots: LotCompleted[]): Insights {
@@ -197,6 +271,7 @@ export class MemoryStore implements Store {
       recentRuns: [...runs].sort((a, b) => b.startedAt - a.startedAt).slice(0, RECENT_RUNS),
       highScores: [...finished].sort(byShipped).slice(0, HIGH_SCORES),
       insights: this.insights(runs, finished, lots),
+      history: this.history(runs, finished, lots),
     };
   }
 

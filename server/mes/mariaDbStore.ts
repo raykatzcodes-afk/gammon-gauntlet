@@ -15,7 +15,7 @@ import {
   stationYields,
   type Dashboard,
   type RunRow,
-  type Store, LEVEL_BAND, RUN_BAND, THROUGHPUT_MINUTES } from './store.ts';
+  type Store, LEVEL_BAND, RUN_BAND, THROUGHPUT_MINUTES, bucketFor, RUN_HISTORY, STATION_TREND } from './store.ts';
 
 const time = (ms: number) => new Date(ms);
 const num = (v: unknown) => Number(v ?? 0);
@@ -219,6 +219,43 @@ export class MariaDbStore implements Store {
        FROM runs WHERE tool_id IS NOT NULL GROUP BY tool_id ORDER BY shipped DESC, tool_id`,
     );
 
+    // History: the whole record in buckets, and run by run.
+    const [span] = await this.rows(`SELECT MIN(completed_at) AS first_at, MAX(completed_at) AS last_at FROM lots`);
+    const firstAt = span?.first_at ? new Date(span.first_at).getTime() : 0;
+    const lastAt = span?.last_at ? new Date(span.last_at).getTime() : 0;
+    const bucketMs = bucketFor(lastAt - firstAt);
+    // Bucketed in the database; the bucket's start is worked out here from its first lot, so the server's time zone does not matter.
+    const BUCKET = `FLOOR(UNIX_TIMESTAMP(completed_at) * 1000 / ?)`;
+    const buckets = await this.rows(
+      `SELECT ${BUCKET} AS b, MIN(completed_at) AS first_at, COUNT(*) AS lots, SUM(sets) AS sets, SUM(good + reworked) AS shipped,
+              SUM(scrapped) AS scrapped, SUM(escapes) AS escapes, SUM(capital) AS capital
+       FROM lots GROUP BY b ORDER BY b`,
+      [bucketMs],
+    );
+    const bucketIndex = new Map(buckets.map((b, i) => [String(b.b), i]));
+    const topStations = await this.rows(`SELECT station, SUM(count) AS total FROM lot_defects GROUP BY station ORDER BY total DESC, station LIMIT ?`, [STATION_TREND]);
+    const trendRows = topStations.length
+      ? await this.rows(
+          `SELECT d.station, FLOOR(UNIX_TIMESTAMP(l.completed_at) * 1000 / ?) AS b, SUM(d.count) AS defects
+           FROM lot_defects d JOIN lots l ON l.run_id = d.run_id AND l.lot_no = d.lot_no
+           WHERE d.station IN (${topStations.map(() => '?').join(', ')})
+           GROUP BY d.station, b`,
+          [bucketMs, ...topStations.map((t) => String(t.station))],
+        )
+      : [];
+    const pastRuns = await this.rows(
+      `SELECT r.run_id, r.source, r.product, r.started_at, r.lots, r.shipped, r.capital, r.upgrade_levels,
+              (SELECT COALESCE(SUM(l.sets), 0) FROM lots l WHERE l.run_id = r.run_id) AS sets_started
+       FROM runs r WHERE r.status <> 'RUNNING' ORDER BY r.started_at DESC LIMIT ?`,
+      [RUN_HISTORY],
+    );
+    const record = async (order: string) => (await this.rows(`SELECT ${RUN_COLUMNS} FROM runs WHERE status <> 'RUNNING' ORDER BY ${order}, started_at LIMIT 1`)).map(runRow)[0] ?? null;
+    const [bestWeek] = await this.rows(`SELECT run_id, lot_no, capital FROM lots ORDER BY capital DESC, completed_at LIMIT 1`);
+    const productRuns = await this.rows(`SELECT product, COUNT(*) AS runs, AVG(lots) AS avg_lots, AVG(shipped) AS avg_shipped, SUM(capital) AS capital FROM runs GROUP BY product`);
+    const productSets = await this.rows(
+      `SELECT r.product, SUM(l.sets) AS sets, SUM(l.good + l.reworked) AS shipped FROM lots l JOIN runs r ON r.run_id = l.run_id GROUP BY r.product`,
+    );
+
     const sets = num(y?.sets_started);
     const stationYield = stationYields(
       new Map(stations.map((s) => [String(s.station), num(s.sets)])),
@@ -254,6 +291,39 @@ export class MariaDbStore implements Store {
       })),
       recentRuns: recent.map(runRow),
       highScores: best.map(runRow),
+      history: {
+        bucketMs,
+        timeline: buckets.map((b) => ({
+          at: Math.floor(new Date(b.first_at).getTime() / bucketMs) * bucketMs,
+          lots: num(b.lots), sets: num(b.sets), shipped: num(b.shipped), scrapped: num(b.scrapped), escaped: num(b.escapes), capital: num(b.capital),
+        })),
+        runs: pastRuns.reverse().map((r) => ({
+          runId: String(r.run_id), source: r.source === 'tool' ? ('tool' as const) : ('web' as const), product: String(r.product ?? 'classic'),
+          startedAt: new Date(r.started_at).getTime(), lots: num(r.lots), started: num(r.sets_started), shipped: num(r.shipped), capital: num(r.capital),
+          upgradeLevels: num(r.upgrade_levels),
+        })),
+        records: {
+          mostShipped: await record('shipped DESC'),
+          longest: await record('lots DESC'),
+          mostProfit: await record('capital DESC'),
+          bestWeek: bestWeek ? { runId: String(bestWeek.run_id), lotNo: num(bestWeek.lot_no), capital: num(bestWeek.capital) } : null,
+        },
+        defectTrend: topStations.map((t) => {
+          const perBucket = buckets.map(() => 0);
+          for (const row of trendRows) if (row.station === t.station && bucketIndex.has(String(row.b))) perBucket[bucketIndex.get(String(row.b))!] = num(row.defects);
+          return { station: String(t.station), total: num(t.total), perBucket };
+        }),
+        products: productRuns
+          .map((p) => {
+            const made = productSets.find((x) => x.product === p.product);
+            const started = num(made?.sets);
+            return {
+              product: String(p.product), runs: num(p.runs), avgLots: Math.round(num(p.avg_lots) * 10) / 10, avgShipped: Math.round(num(p.avg_shipped)),
+              yieldPct: started ? Math.round((1000 * num(made?.shipped)) / started) / 10 : 0, capital: num(p.capital),
+            };
+          })
+          .sort((a, b) => b.capital - a.capital || a.product.localeCompare(b.product)),
+      },
       insights: {
         outcomes: { good: num(out?.good), reworked: num(out?.reworked), scrapped: num(out?.scrapped), escaped: num(out?.escapes) },
         capital: num(out?.capital),

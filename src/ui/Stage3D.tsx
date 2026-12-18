@@ -741,7 +741,19 @@ export function Stage3D(p: {
   }, [issueKey]);
 
   return (
-    <div className="stage3d" style={{ height: stageHeight(p.state.route.length) }} onMouseLeave={() => setCard(null)}>
+    // The card hangs off this outer box, not the stage, so the stage's rounded frame never clips it.
+    <div className="stage-wrap" onMouseLeave={() => setCard(null)}>
+      {card && p.station && (
+        <div
+          className={`s3-card ${card.y > 200 ? 'card-over' : 'card-under'}`}
+          style={{ left: `clamp(160px, ${card.x}px, calc(100% - 160px))`, top: card.y }}
+          role="dialog"
+          aria-label="Station status"
+        >
+          {p.station(card.id)}
+        </div>
+      )}
+    <div className="stage3d" style={{ height: stageHeight(p.state.route.length) }}>
       <canvas ref={canvas} aria-label="The production line, in 3D" />
       <div className="s3-labels" ref={labels} />
       <div className="s3-overlay" ref={overlay} aria-hidden />
@@ -757,16 +769,6 @@ export function Stage3D(p: {
           <b>{p.returns}</b> returned
         </span>
       </div>
-      {card && p.station && (
-        <div
-          className={`s3-card ${card.y > 190 ? 'above' : 'below'}`}
-          style={{ left: `clamp(150px, ${card.x}px, calc(100% - 150px))`, top: card.y }}
-          role="dialog"
-          aria-label="Station status"
-        >
-          {p.station(card.id)}
-        </div>
-      )}
       {p.preview && <div className="s3-preview">{p.preview}</div>}
       <div className="s3-tools">
         <button onClick={toggle} aria-pressed={!sound} title="Mute or unmute the game's sound (M)">
@@ -775,6 +777,7 @@ export function Stage3D(p: {
         {p.children}
       </div>
       {failed && <p className="s3-failed">3D is not available in this browser: use “Station details” for the line.</p>}
+    </div>
     </div>
   );
 }

@@ -2270,7 +2270,7 @@ span.pocket.big {
   width: 280px;
   transform: translate(-50%, 14px);
 }
-.s3-card.above {
+.s3-card.card-over {
   transform: translate(-50%, calc(-100% - 6px));
 }
 .station-card {
@@ -2371,4 +2371,69 @@ span.pocket.big {
 }
 .s3-preview {
   pointer-events: none;
+}
+
+/* The station card is not clipped by the stage, and a flagged station's name is shown in full. */
+.stage-wrap {
+  position: relative;
+}
+.s3-card {
+  width: 310px;
+  z-index: 30;
+}
+.station-card,
+.station-card p,
+.station-card dt,
+.station-card dd {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.station-card dl {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.s3-label.warn,
+.s3-label.bad {
+  max-width: none;
+  overflow: visible;
+  z-index: 2;
+}
+
+/* ---- dashboard: history ---- */
+.dash-section {
+  margin: 18px 0 0;
+  font-size: 1.15rem;
+}
+.dash-section-sub {
+  margin: 0 0 4px;
+}
+.delta.up {
+  color: var(--good);
+  font-weight: 600;
+}
+.delta.down {
+  color: var(--bad);
+  font-weight: 600;
+}
+.trend-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+.trend-rows li {
+  display: grid;
+  grid-template-columns: 150px 1fr 56px;
+  gap: 10px;
+  align-items: end;
+  font-size: 0.88rem;
+}
+.trend-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mini-bars.small {
+  height: 40px;
+  padding-top: 0;
 }

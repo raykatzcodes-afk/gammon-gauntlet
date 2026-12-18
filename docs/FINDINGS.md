@@ -44,6 +44,7 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-008 | Game balance | A fully equipped plant never shuts down: a run reached the 200-week cap | Fixed (on `feature/complex-line`, not yet committed) | `src/factory/overhaul.test.ts` |
 | F-009 | Game UI | A hire made from the weekly report did not show: the report and HUD kept last week's headcount | Fixed (on `feature/complex-line`, not yet committed) | `src/ui/staffText.test.ts` |
 | F-010 | MES | A dashboard query used the MariaDB reserved word `escaped` as a column alias: the dashboard failed on a real database | Fixed (on `feature/complex-line`) | `server/mes/routes.test.ts` |
+| F-011 | Game UI | The station card's text was cut off for stations in the top row: the card was squeezed into a 38 px column | Fixed (on `feature/ci-plan`) | `tools/styles.test.ts` |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -216,3 +217,17 @@ end-of-life databases (17), and re-enabling the React refs lint rule in `Factory
 
 Not in that artifact: any findings from a 3-hour swarm run on the Mac. The only swarm findings on record are
 F-001 to F-007 above, from the Windows soak of 2026-12-17 (set to 120 min, ran about 3 hours 7 minutes).
+
+## Player report 2026-12-18 ("some of the text is cutoff when hovering problematic components")
+
+### F-011: the station card is squeezed into a narrow column
+- **Seen:** in a browser check, the card for the Board stock station (top row, so the card opens below it) was
+  56 px wide and 981 px tall, with 3 of its children wider than their box; cards that opened above a station
+  were 217 px wide and fine.
+- **Defect pinned:** the card got the class `below` when it opened under a station. `.below` is also the page's
+  two-column layout for the bench row (`grid-template-columns: 1fr 260px`), so the card's content landed in a
+  38 px first column. The stage's `overflow: hidden` could also clip a card at its edge.
+- **Test:** `F-011: the station card does not borrow the name of a page layout class`.
+- **Fix:** the classes are `card-over` and `card-under`; the card now hangs off a wrapper outside the stage, so
+  nothing clips it; a flagged station's name is no longer truncated. Checked at four stations: full width, no
+  clipped children.
