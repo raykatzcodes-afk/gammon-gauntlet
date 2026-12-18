@@ -421,8 +421,8 @@ function HistorySection({ h }: { h: NonNullable<Dashboard['history']> }) {
       : new Date(at).toLocaleTimeString([], h.bucketMs < 60_000 ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : { hour: '2-digit', minute: '2-digit' });
   const pc = (n: number, of: number) => (of ? Math.round((1000 * n) / of) / 10 : 0);
   const t = h.timeline;
-  let running = 0;
-  const cumulative = t.map((b) => (running += b.capital));
+  const cumulative = t.reduce<number[]>((sums, b) => [...sums, (sums[sums.length - 1] ?? 0) + b.capital], []);
+  const running = cumulative[cumulative.length - 1] ?? 0;
   const runs = h.runs;
   const runLine = (r: (typeof runs)[number], i: number) => [
     `Run #${i + 1} · ${productName(r.product)}`,

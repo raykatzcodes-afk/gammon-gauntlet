@@ -2,7 +2,7 @@
 // after a timeout: INSERT IGNORE on natural keys, upserts for equipment, and a
 // lot's defects and run totals are only added when the lot itself is new.
 
-import mysql, { type Pool, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
+import mysql, { type Pool, type PoolOptions, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
 import { withRoute, type RunEvent } from '../../src/telemetry/events.ts';
 import { migrate } from '../db/migrate.ts';
 import {
@@ -35,6 +35,21 @@ function runRow(r: RowDataPacket): RunRow {
   };
 }
 
+/**
+ * Pool settings for DATABASE_URL. Options in the URL's query string (e.g.
+ * `?ssl={"rejectUnauthorized":false}`, which MySQL 8's caching_sha2_password
+ * needs on a fresh server) must reach mysql2 untouched.
+ */
+export function poolOptions(url: string): PoolOptions {
+  return {
+    uri: url,
+    connectionLimit: 8,
+    multipleStatements: true, // for migration files
+    timezone: 'Z',
+    dateStrings: false,
+  };
+}
+
 const RUN_COLUMNS = 'run_id, source, tool_id, status, product, upgrade_levels, lots, shipped, capital, started_at';
 
 export class MariaDbStore implements Store {
@@ -45,13 +60,7 @@ export class MariaDbStore implements Store {
   }
 
   static async connect(url: string): Promise<MariaDbStore> {
-    const pool = mysql.createPool({
-      uri: url,
-      connectionLimit: 8,
-      multipleStatements: true, // for migration files
-      timezone: 'Z',
-      dateStrings: false,
-    });
+    const pool = mysql.createPool(poolOptions(url));
     await migrate(pool);
     return new MariaDbStore(pool);
   }
@@ -313,13 +322,14 @@ export class MariaDbStore implements Store {
           for (const row of trendRows) if (row.station === t.station && bucketIndex.has(String(row.b))) perBucket[bucketIndex.get(String(row.b))!] = num(row.defects);
           return { station: String(t.station), total: num(t.total), perBucket };
         }),
+        // (Row variables here are not called `p`: the schema test reads `p.` as a column of v_product_output.)
         products: productRuns
-          .map((p) => {
-            const made = productSets.find((x) => x.product === p.product);
+          .map((row) => {
+            const made = productSets.find((x) => x.product === row.product);
             const started = num(made?.sets);
             return {
-              product: String(p.product), runs: num(p.runs), avgLots: Math.round(num(p.avg_lots) * 10) / 10, avgShipped: Math.round(num(p.avg_shipped)),
-              yieldPct: started ? Math.round((1000 * num(made?.shipped)) / started) / 10 : 0, capital: num(p.capital),
+              product: String(row.product), runs: num(row.runs), avgLots: Math.round(num(row.avg_lots) * 10) / 10, avgShipped: Math.round(num(row.avg_shipped)),
+              yieldPct: started ? Math.round((1000 * num(made?.shipped)) / started) / 10 : 0, capital: num(row.capital),
             };
           })
           .sort((a, b) => b.capital - a.capital || a.product.localeCompare(b.product)),
@@ -327,7 +337,7 @@ export class MariaDbStore implements Store {
       insights: {
         outcomes: { good: num(out?.good), reworked: num(out?.reworked), scrapped: num(out?.scrapped), escaped: num(out?.escapes) },
         capital: num(out?.capital),
-        throughput: perMinute.map((p) => ({ minute: num(p.m) * 60_000, sets: num(p.sets), shipped: num(p.shipped) })),
+        throughput: perMinute.map((row) => ({ minute: num(row.m) * 60_000, sets: num(row.sets), shipped: num(row.shipped) })),
         runLengths: lengths.map((l) => ({ from: num(l.band), to: num(l.band) + RUN_BAND - 1, runs: num(l.runs) })),
         endReasons: reasons.map((x) => ({ reason: x.status === 'STOPPED' ? ('STOPPED' as const) : ('QUALITY_HOLD' as const), runs: num(x.runs) })),
         investment: invest.map((b) => ({

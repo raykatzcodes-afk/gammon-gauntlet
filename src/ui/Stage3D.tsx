@@ -13,6 +13,8 @@ import * as THREE from 'three';
 import type { Area, MaterialId, Station } from '../factory/content.ts';
 import type { LotResult, SetResult } from '../factory/sim.ts';
 import { soundOn, useSound } from './sound.ts';
+import { hasWebGL } from './webgl.ts';
+import { gridFor, stageHeight } from './stageSize.ts';
 
 export interface StageState {
   route: readonly Station[];
@@ -43,15 +45,6 @@ const VIEW = new THREE.Vector3(0.16, 0.82, 1).normalize();
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const smooth = (t: number) => t * t * (3 - 2 * t);
-
-/** Stations per row and rows, for a route this long: one row while it fits, then a snake. */
-export function gridFor(n: number): { cols: number; rows: number } {
-  const cols = n <= 16 ? Math.max(1, n) : Math.max(12, Math.ceil(Math.sqrt(n * 3.4)));
-  return { cols, rows: Math.max(1, Math.ceil(n / cols)) };
-}
-
-/** Height of the stage for a route, in px: it only changes when the number of rows does. */
-export const stageHeight = (n: number) => Math.min(620, 230 + gridFor(n).rows * 80);
 
 class Sfx {
   muted = false;
@@ -687,7 +680,7 @@ export function Stage3D(p: {
   const state = useRef(p.state);
   state.current = p.state;
   const [sound, toggle] = useSound();
-  const [failed, setFailed] = useState(false);
+  const [failed] = useState(() => !hasWebGL());
   // The station card: opens when a label is pointed at, and stays until another station is pointed at,
   // the pointer leaves the stage, or Escape is pressed. (Nothing closes it under the pointer after a repair.)
   const [card, setCard] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -703,8 +696,7 @@ export function Stage3D(p: {
     try {
       s = new LineScene(canvas.current, overlay.current, labels.current, streak.current, p.colours);
     } catch {
-      // No WebGL (an old machine, a locked-down browser): the station grid below still shows the line.
-      setFailed(true);
+      // The scene could not start (no WebGL is reported up front): the station grid below still shows the line.
       return;
     }
     scene.current = s;

@@ -2437,3 +2437,8 @@ span.pocket.big {
   height: 40px;
   padding-top: 0;
 }
+.stage3d.loading {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}

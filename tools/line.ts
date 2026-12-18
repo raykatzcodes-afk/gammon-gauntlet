@@ -15,7 +15,7 @@
 //
 //   HOST       MES host, default localhost
 //   HSMS_PORT  default 5000
-//   DEVICE_ID  HSMS session id, becomes the equipment id (LINE-NN); default random
+//   DEVICE_ID  HSMS session id 1-65534, becomes the equipment id (LINE-NN); default random
 //   RUNS       runs before idling, default 5 (0 = wait for a START, forever = never idle)
 //   PACE_MS    pause between lots so the dashboard moves, default 600
 
@@ -29,11 +29,12 @@ import { makeRng, randomSeed } from '../src/factory/rng.ts';
 import { applyPurchase, carryOver, describe, NEW_FACTORY, nextPurchase, type Owned } from '../src/factory/progress.ts';
 import { reviewRun } from '../src/factory/review.ts';
 import { PRODUCT } from '../src/factory/content.ts';
+import { randomDeviceId } from './device.ts';
 import type { RunEvent } from '../src/telemetry/events.ts';
 
 const host = process.env.HOST ?? 'localhost';
 const port = Number(process.env.HSMS_PORT ?? 5000);
-const device = Number(process.env.DEVICE_ID ?? 1 + Math.floor(Math.random() * 99));
+const device = Number(process.env.DEVICE_ID ?? randomDeviceId());
 const pace = Number(process.env.PACE_MS ?? 600);
 let queued = process.env.RUNS === 'forever' ? Infinity : Number(process.env.RUNS ?? 5);
 

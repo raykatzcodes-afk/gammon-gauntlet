@@ -7,7 +7,7 @@
 // capital goes to the bank, to spend between runs on workshop machines,
 // improvements, test and process stations, materials, staff and products.
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   AREA_LABEL,
   BASE,
@@ -70,8 +70,11 @@ import { report } from '../telemetry/client.ts';
 import type { RunEvent } from '../telemetry/events.ts';
 import { addScore, loadSave, plantOf, storeSave, type Save, type Score } from './save.ts';
 import { staffShort, staffSummary } from './staffText.ts';
-import { Stage3D } from './Stage3D.tsx';
-import { Set3D } from './Set3D.tsx';
+import { stageHeight } from './stageSize.ts';
+
+// three.js is most of the page's code: it is fetched when the first run starts, not with the page.
+const Stage3D = lazy(() => import('./Stage3D.tsx').then((m) => ({ default: m.Stage3D })));
+const Set3D = lazy(() => import('./Set3D.tsx').then((m) => ({ default: m.Set3D })));
 import { useSound } from './sound.ts';
 import { PAYOUT, recommend, reviewRun, type Cause, type RunReview } from '../factory/review.ts';
 import { betName, colourOf, settle, spinWheel, SPINS_PER_HOLIDAY, type Bet } from '../factory/roulette.ts';
@@ -504,6 +507,7 @@ export function FactoryView({ active }: { active: boolean }) {
                 </span>
               )}
             </div>
+            <Suspense fallback={<div className="stage3d loading" style={{ height: stageHeight((stageRoute.current ?? run.line.route).length) }}>Loading the line…</div>}>
             <Stage3D
               state={{ route: stageRoute.current ?? run.line.route, lot: phase === 'running' ? (anim?.lot ?? null) : null, beat: anim?.beat ?? -1, tickMs }}
               colours={AREA_COLOR}
@@ -515,7 +519,9 @@ export function FactoryView({ active }: { active: boolean }) {
               }}
               preview={
                 <>
-                  <Set3D product={run.plant.product} material={anim?.lot.material ?? run.material} spec={run.buildSpec} width={190} />
+                  <Suspense fallback={<div style={{ width: 190, height: 125 }} />}>
+                    <Set3D product={run.plant.product} material={anim?.lot.material ?? run.material} spec={run.buildSpec} width={190} />
+                  </Suspense>
                   <span>Now building</span>
                 </>
               }
@@ -524,6 +530,7 @@ export function FactoryView({ active }: { active: boolean }) {
                 {showGrid ? '▾ Hide station details' : '▸ Station details'}
               </button>
             </Stage3D>
+            </Suspense>
             {showGrid && <Line run={run} anim={anim} totals={totals} />}
             <div className="report-slot">
               {lastLot ? (
@@ -2024,7 +2031,9 @@ function BuildSpec({ run, save, shop }: { run: FactoryRun | null; save: Save; sh
   return (
     <div className="spec">
       <div className="spec-picture">
-        <Set3D product={plant.product} material={material} spec={spec} width={330} />
+        <Suspense fallback={<div style={{ width: 330, height: 218 }} />}>
+          <Set3D product={plant.product} material={material} spec={spec} width={330} />
+        </Suspense>
         <span className="muted small">{run ? 'Next week’s set' : 'Week 1’s set'}</span>
       </div>
       <h3>

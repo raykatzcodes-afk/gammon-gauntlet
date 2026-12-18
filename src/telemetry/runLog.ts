@@ -157,7 +157,10 @@ export class RunWatch {
   openCounts(): { tool: number; web: number } {
     let tool = 0;
     let web = 0;
-    for (const r of this.open.values()) r.source === 'tool' ? tool++ : web++;
+    for (const r of this.open.values()) {
+      if (r.source === 'tool') tool++;
+      else web++;
+    }
     return { tool, web };
   }
 

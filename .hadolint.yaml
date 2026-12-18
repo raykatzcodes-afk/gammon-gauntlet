@@ -1,0 +1,7 @@
+# hadolint (Dockerfile lint) settings for CI: any finding fails, except these.
+failure-threshold: info
+ignored:
+  # Flags the HEALTHCHECK's shell-form CMD; shell form is fine for a health check.
+  - DL3025
+  # `USER node` is the official Node image's user; its uid (1000) is fixed there.
+  - DL3066

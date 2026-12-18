@@ -97,6 +97,8 @@ export function startApi({ port, store, host, runLog, staticDir, log = console.l
       const cmd = /^\/api\/tools\/(LINE-\d{2,5})\/(START|STOP)$/.exec(url.pathname);
       if (cmd && req.method === 'POST') {
         if (!host) return send(res, 503, { error: 'no_host' });
+        // An unknown or offline line is the caller's mistake (404), not a server error.
+        if (!host.tools().includes(cmd[1])) return send(res, 404, { error: 'not_connected' });
         const runs = Math.min(100, Math.max(1, Number(url.searchParams.get('runs') ?? 1) || 1));
         const hcack = await host.command(cmd[1], cmd[2] as 'START' | 'STOP', cmd[2] === 'START' ? { RUNS: runs } : {});
         return send(res, 200, { hcack });

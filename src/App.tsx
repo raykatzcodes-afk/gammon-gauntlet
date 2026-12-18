@@ -1,15 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { FactoryView } from './ui/FactoryView.tsx';
-import { DashboardView } from './ui/DashboardView.tsx';
 import { THEMES, useTheme, type ThemeId } from './ui/theme.ts';
 import { fitToWindow } from './ui/fit.ts';
 import './styles.css';
+
+// The dashboard's code is fetched the first time its tab is opened.
+const DashboardView = lazy(() => import('./ui/DashboardView.tsx').then((m) => ({ default: m.DashboardView })));
 
 type Tab = 'factory' | 'mes';
 
 export default function App() {
   // #mes opens the dashboard directly, handy for a wall screen.
   const [tab, setTab] = useState<Tab>(() => (location.hash === '#mes' ? 'mes' : 'factory'));
+  // Once opened, the dashboard stays mounted (it keeps refreshing behind the factory floor, as before).
+  const [openedMes, setOpenedMes] = useState(tab === 'mes');
   const [theme, setTheme] = useTheme();
   const appRef = useRef<HTMLElement>(null);
   useEffect(() => fitToWindow(appRef.current!), []);
@@ -24,7 +28,11 @@ export default function App() {
           <button role="tab" aria-selected={tab === 'factory'} className={tab === 'factory' ? 'active' : ''} onClick={() => setTab('factory')}>
             Factory floor
           </button>
-          <button role="tab" aria-selected={tab === 'mes'} className={tab === 'mes' ? 'active' : ''} onClick={() => setTab('mes')}>
+          <button role="tab" aria-selected={tab === 'mes'} className={tab === 'mes' ? 'active' : ''} onClick={() => {
+              setTab('mes');
+              setOpenedMes(true);
+            }}
+          >
             MES dashboard
           </button>
         </nav>
@@ -42,7 +50,11 @@ export default function App() {
 
       {/* Both stay mounted so a run keeps going while you look at the dashboard. */}
       <FactoryView active={tab === 'factory'} />
-      <DashboardView active={tab === 'mes'} />
+      {openedMes && (
+        <Suspense fallback={<section className="view">Loading the dashboard…</section>}>
+          <DashboardView active={tab === 'mes'} />
+        </Suspense>
+      )}
     </main>
   );
 }

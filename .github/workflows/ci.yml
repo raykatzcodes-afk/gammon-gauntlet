@@ -5,6 +5,51 @@ on:
   pull_request:
 
 jobs:
+  # The fast GitLab lint and security checks, run here so they gate a pull request
+  # before it merges (the GitLab pipeline only runs after a merge to main).
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # tracked-files checks the whole history; migrations compare to the base
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Lockfile consistency
+        run: git diff --exit-code -- package.json package-lock.json && npm ls --all > /dev/null
+      - name: Private files in git (paths only)
+        run: node ci/check-tracked-files.ts --history
+      - name: Git hygiene
+        run: |
+          git diff --check "$(git hash-object -t tree /dev/null)" HEAD
+          if git ls-files --eol | grep -E '^i/(crlf|mixed)'; then echo "files committed with CRLF"; exit 1; fi
+      - name: GitLab pipeline triggers
+        run: node ci/check-triggers.ts
+      - name: Node versions agree
+        run: node ci/check-versions.ts
+      - name: Runtime dependencies
+        run: node ci/check-runtime-deps.ts
+      - name: Migrations (never edit one already on main)
+        run: |
+          # A branch's first push has no "before" commit (all zeros): skip the comparison then.
+          if [ -n "$BASE" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ]; then export MIGRATIONS_BASE="$BASE"; fi
+          node ci/check-migrations.ts
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      - name: ESLint
+        run: npx eslint . --max-warnings 0
+      - name: Shellcheck
+        run: shellcheck ci/*.sh
+      - name: npm audit (shipped dependencies)
+        run: npm audit --omit=dev --audit-level=low
+      - name: Dependency licenses
+        run: node ci/check-licenses.ts
+      - name: Production build and bundle budget
+        run: npm run build && node ci/check-bundle.ts
+
   test:
     runs-on: ubuntu-latest
     services:

@@ -32,3 +32,14 @@ captures
 
 # Soak data kept in the repo (docs/soak/<run>/), logs included
 !docs/soak/**/*.log
+# Secrets (ci/check-tracked-files.ts fails if any is tracked)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# CI output
+coverage
+reports
+.npm

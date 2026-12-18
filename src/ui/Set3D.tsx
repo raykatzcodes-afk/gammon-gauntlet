@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { MATERIAL, OPTION, PRODUCT, STANDARD, type MaterialId, type ProductId, type SlotId, type Spec } from '../factory/content.ts';
 import { SetPreview } from './SetPreview.tsx';
+import { hasWebGL } from './webgl.ts';
 
 interface Look {
   colour: number;
@@ -356,7 +357,7 @@ class SetScene {
 export function Set3D({ product, material, spec, width = 260 }: { product: ProductId; material: MaterialId; spec: Spec; width?: number }) {
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const scene = useRef<SetScene | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed] = useState(() => !hasWebGL());
   const specKey = JSON.stringify(spec);
 
   useEffect(() => {
@@ -365,7 +366,7 @@ export function Set3D({ product, material, spec, width = 260 }: { product: Produ
     try {
       s = new SetScene(canvas.current);
     } catch {
-      setFailed(true);
+      // WebGL was there but the scene could not start: the canvas stays empty this once.
       return;
     }
     scene.current = s;
