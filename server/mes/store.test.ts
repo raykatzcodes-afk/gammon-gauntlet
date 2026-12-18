@@ -78,6 +78,19 @@ function suite(name: string, make: () => Promise<Store>) {
       const after = await store.dashboard();
       expect(after.equipment[0]).toMatchObject({ state: 'OFFLINE', activeAlarms: [] });
     });
+
+    // F-002: after swarm 2026-12-17 the MES still shows 33 runs as RUNNING
+    // (12 from lines stopped mid-run, 21 from closed bot windows), and they
+    // stay "active" forever. A line that goes offline mid-run must not leave its run open.
+    // Regression test pinning an open finding (docs/FINDINGS.md): change to `it` once fixed.
+    it.fails('F-002: closes a run left open when its line goes offline', async () => {
+      await store.toolOnline('LINE-02', 'GG-LINE', '0.2.0', T + 10_000);
+      await store.record({ type: 'RUN_STARTED', runId: 'run-orphan', seed: 3, source: 'tool', toolId: 'LINE-02', upgradeLevels: 0, at: T + 10_000 });
+      await store.record(lot('run-orphan', 1, T + 11_000, { good: 10 }));
+      await store.toolOffline('LINE-02', T + 12_000);
+      const d = await store.dashboard();
+      expect(d.recentRuns.find((r) => r.runId === 'run-orphan')?.status).not.toBe('RUNNING');
+    });
   });
 }
 

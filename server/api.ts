@@ -7,6 +7,7 @@ import { extname, join, normalize, sep } from 'node:path';
 import { parseEvent } from '../src/telemetry/events.ts';
 import type { Store } from './mes/store.ts';
 import type { Host } from './host.ts';
+import { parseLogPost, type RunLog } from './runLog.ts';
 
 const MAX_BODY = 64 * 1024;
 const TYPES: Record<string, string> = {
@@ -44,12 +45,14 @@ export interface ApiOptions {
   port: number;
   store: Store;
   host?: Host;
+  /** The running log that browsers and the soak harness add to (POST /api/log). */
+  runLog?: RunLog;
   /** Folder with the built front end; omitted in development (Vite serves it). */
   staticDir?: string;
   log?: (s: string) => void;
 }
 
-export function startApi({ port, store, host, staticDir, log = console.log }: ApiOptions): Promise<Server> {
+export function startApi({ port, store, host, runLog, staticDir, log = console.log }: ApiOptions): Promise<Server> {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://local');
     try {
@@ -69,6 +72,21 @@ export function startApi({ port, store, host, staticDir, log = console.log }: Ap
         // Browsers can only report web runs; line runs arrive over HSMS.
         for (const e of events) await store.record(e!.type === 'RUN_STARTED' ? { ...e!, source: 'web', toolId: undefined } : e!);
         return send(res, 200, { accepted: events.length });
+      }
+
+      // Entries for the running log from a browser or the soak harness.
+      if (url.pathname === '/api/log' && req.method === 'POST') {
+        if (!runLog) return send(res, 404, { error: 'no_run_log' });
+        let raw: unknown;
+        try {
+          raw = JSON.parse(await readBody(req));
+        } catch {
+          return send(res, 400, { error: 'bad_json' });
+        }
+        const entries = parseLogPost(raw, Date.now());
+        if (!entries) return send(res, 400, { error: 'bad_entry' });
+        for (const e of entries) runLog.write(e);
+        return send(res, 200, { accepted: entries.length });
       }
 
       if (url.pathname === '/api/dashboard' && req.method === 'GET') {

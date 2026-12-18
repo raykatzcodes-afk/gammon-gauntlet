@@ -17,7 +17,8 @@
 
 import { chromium, type BrowserContext, type Page } from 'playwright';
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
-import { mkdirSync, appendFileSync, writeFileSync } from 'node:fs';
+import { botLoop, desktopShot, HarnessForwarder, shootRound, sleep } from './swarmCore.ts';
+import { existsSync, mkdirSync, appendFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const URL = process.env.URL ?? 'http://localhost:8080';
@@ -32,12 +33,15 @@ const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const out = resolve('captures', stamp);
 mkdirSync(join(out, 'desktop'), { recursive: true });
 const logFile = join(out, 'swarm.log');
+// Every line also goes to the MES running log (logs/game-YYYY-MM-DD.jsonl), tagged with the finding it is a sign of.
+const forward = new HarnessForwarder(URL);
 const log = (s: string) => {
-  const line = `${new Date().toISOString()} ${s}`;
+  const at = Date.now();
+  const line = `${new Date(at).toISOString()} ${s}`;
   console.log(line);
   appendFileSync(logFile, line + '\n');
+  forward.line(s, at);
 };
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const pad = (n: number) => String(n).padStart(2, '0');
 
 type Bot = {
@@ -165,14 +169,6 @@ async function tick(bot: Bot) {
   if ((await auto.count()) && !(await auto.isChecked())) await auto.check();
 }
 
-async function desktopShot(file: string) {
-  if (process.platform !== 'win32') return;
-  const ps = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing
-$b = New-Object System.Drawing.Bitmap ${SW}, ${SH}; $g = [System.Drawing.Graphics]::FromImage($b)
-$g.CopyFromScreen(${SX}, ${SY}, 0, 0, $b.Size); $b.Save('${file}', [System.Drawing.Imaging.ImageFormat]::Jpeg)`;
-  await new Promise<void>((r) => spawn('powershell', ['-NoProfile', '-Command', ps], { stdio: 'ignore' }).on('exit', () => r()));
-}
-
 async function main() {
   await ensureMes();
   const awake = stayAwake();
@@ -204,29 +200,55 @@ async function main() {
       ),
     );
 
+  // Watchdog (F-004): the harness itself says when bots stop making progress or the soak overruns.
+  let lastProgress = Date.now();
+  let stallLogged = 0;
+  const watchdog = setInterval(() => {
+    const now = Date.now();
+    if (now - stallLogged < 10 * 60_000) return;
+    if (now - lastProgress > 5 * 60_000) {
+      stallLogged = now;
+      log(`stall: no bot step has finished for ${Math.round((now - lastProgress) / 60_000)} min`);
+    } else if (now > endAt + 5 * 60_000) {
+      stallLogged = now;
+      log(`stall: ${Math.round((now - endAt) / 60_000)} min past the ${DURATION_MIN} min soak limit`);
+    }
+  }, 30_000);
+  const forwarding = setInterval(() => void forward.flush(), 10_000);
+  let reopening = 0;
+  let desktopFails = 0;
+
   // Bot loops: one look per second each; a window that breaks is reopened in its slot.
-  const loops = bots.map(async (_, i) => {
-    while (!stopping && Date.now() < endAt) {
-      const bot = bots[i];
-      try {
-        bot.busy = true;
-        await tick(bot);
-      } catch (e) {
-        log(`bot ${pad(bot.id)} error: ${(e as Error).message.split('\n')[0]}; reopening`);
+  const loops = bots.map((_, i) =>
+    botLoop({
+      done: () => stopping || Date.now() >= endAt,
+      step: async () => {
+        bots[i].busy = true;
+        try {
+          await tick(bots[i]);
+          lastProgress = Date.now();
+        } finally {
+          bots[i].busy = false;
+        }
+      },
+      recover: async (e) => {
+        const bot = bots[i];
+        log(`bot ${pad(bot.id)} error: ${e.message.split('\n')[0]}; reopening`);
         await bot.ctx.close().catch(() => {});
+        // F-005: several windows relaunching at the same moment.
+        if (++reopening > 1) log(`reopen storm: ${reopening} windows relaunching at once (bot ${pad(bot.id)} joined)`);
         try {
           bots[i] = await openBot(bot.id, bot);
           bots[i].restarts++;
         } catch (e2) {
-          log(`bot ${pad(bot.id)} reopen failed: ${(e2 as Error).message}`);
+          log(`bot ${pad(bot.id)} reopen failed: ${(e2 as Error).message.split('\n')[0]}`);
           await sleep(5000);
+        } finally {
+          reopening--;
         }
-      } finally {
-        bots[i].busy = false;
-      }
-      await sleep(1000);
-    }
-  });
+      },
+    }),
+  );
 
   let n = 0;
   const shots = (async () => {
@@ -234,8 +256,16 @@ async function main() {
       const t = new Date().toISOString().replace(/[:.]/g, '-').slice(11, 19);
       const name = `${String(n).padStart(4, '0')}_${t}.jpg`;
       await Promise.all([
-        ...bots.map((b) => b.page.screenshot({ path: join(out, `bot-${pad(b.id)}`, name), type: 'jpeg', quality: 70, timeout: 10_000 }).catch((e) => log(`shot bot ${pad(b.id)} failed: ${e.message.split('\n')[0]}`))),
-        desktopShot(join(out, 'desktop', name)),
+        shootRound(
+          bots,
+          (b) => b.page.screenshot({ path: join(out, `bot-${pad(b.id)}`, name), type: 'jpeg', quality: 70, timeout: 10_000 }),
+          (b, e) => log(`shot bot ${pad(b.id)} failed: ${e.message.split('\n')[0]}`),
+        ),
+        desktopShot(join(out, 'desktop', name), { x: SX, y: SY, w: SW, h: SH }).then(() => {
+          // F-007: the capture fails silently (screen locked or off), so check for the file.
+          if (process.platform !== 'win32' || existsSync(join(out, 'desktop', name))) return;
+          if (desktopFails++ % 20 === 0) log(`desktop shot failed: no file written (${desktopFails} so far; screen locked or off?)`);
+        }),
       ]);
       n++;
       if (n % 2 === 0) writeSummary();
@@ -260,6 +290,9 @@ async function main() {
   for (const l of lines) l.kill();
   awake?.kill();
   log('finished; MES and database left running');
+  clearInterval(watchdog);
+  clearInterval(forwarding);
+  await forward.flush();
   process.exit(0);
 }
 

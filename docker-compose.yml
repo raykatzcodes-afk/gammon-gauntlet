@@ -23,6 +23,9 @@ services:
     build: .
     environment:
       DATABASE_URL: mysql://mes:mes-dev-password@db:3306/mes
+    volumes:
+      # The running log, readable on the host: logs/game-YYYY-MM-DD.jsonl
+      - ./logs:/app/logs
     ports:
       - "8080:8080"
       - "5000:5000"

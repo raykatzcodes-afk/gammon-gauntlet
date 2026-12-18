@@ -12,6 +12,7 @@
     "server": "node server/main.ts",
     "line": "node tools/line.ts",
     "swarm": "node tools/swarm.ts",
+    "trend": "node tools/trend.ts",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "test": "vitest run",

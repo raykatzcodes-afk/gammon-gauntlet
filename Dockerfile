@@ -19,7 +19,9 @@ COPY server ./server
 COPY tools ./tools
 COPY src/factory ./src/factory
 COPY src/telemetry ./src/telemetry
-ENV PORT=8080 HSMS_PORT=5000 STATIC_DIR=dist
+# The running log (game-YYYY-MM-DD.jsonl); docker-compose mounts ./logs here.
+RUN mkdir -p /app/logs && chown node:node /app/logs
+ENV PORT=8080 HSMS_PORT=5000 STATIC_DIR=dist LOG_DIR=/app/logs
 EXPOSE 8080 5000
 USER node
 HEALTHCHECK --interval=15s --timeout=3s --start-period=20s \
