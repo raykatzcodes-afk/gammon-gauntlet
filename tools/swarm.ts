@@ -144,8 +144,17 @@ async function tick(bot: Bot) {
     const summary = await p.locator('.summary b').first().textContent().catch(() => null);
     const shipped = summary ? parseInt(summary) : NaN;
     if (!Number.isNaN(shipped)) bot.bestShipped = Math.max(bot.bestShipped, shipped);
+    // The shop is a tab of the workbench: open it, and only press what is on show.
+    await p.locator('.workbench .dock-tabs button', { hasText: 'Shop' }).click().catch(() => {});
+    // The shop has tabs of its own (machines, test stations, staff...): look on each for something it can pay for.
+    const shopTabs = p.locator('.workbench .shop-tabs button');
+    const nTabs = await shopTabs.count();
     for (let guard = 0; guard < 50; guard++) {
-      const buttons = await p.locator('.shop button:not([disabled])').all();
+      let buttons: Awaited<ReturnType<ReturnType<typeof p.locator>['all']>> = [];
+      for (let t = 0; t < Math.max(1, nTabs) && buttons.length === 0; t++) {
+        if (nTabs) await shopTabs.nth((guard + t) % nTabs).click().catch(() => {});
+        buttons = await p.locator('.shop button:not([disabled]):visible').all();
+      }
       if (buttons.length === 0) break;
       let pick = buttons[0];
       if (bot.strategy === 'random') pick = buttons[Math.floor(Math.random() * buttons.length)];
