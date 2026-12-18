@@ -28,7 +28,7 @@ To improve:
 - [ ] 17 new unit areas were added in one go (30 now). Check the job count and minutes in the first GitLab run.
 - [ ] The bundle budgets were raised on purpose (first load 100 to 125 kB, 220 kB for on-demand code, CSS 6 to 9 kB):
       confirm them or trim.
-- [ ] Close PR #3 (`ci/gitlab`): `main` now contains it.
+- [x] PR #3 (`ci/gitlab`) is closed and PR #4 merged: `main` contains both (2026-12-18).
 
 ## From the CI review's plan, still open
 
@@ -51,4 +51,15 @@ To improve:
 
 ## GitHub runs on `main`
 
-(Updated after each push.)
+- 2026-12-18, `bb4600b` (the week-by-week game with the Mac's CI work): **CI passed**: `checks`, `test` and
+  `docker` all green. Nothing failed on `main`.
+
+Failures on the way there (pull request #4), both fixed, kept here so the pattern is known:
+
+- [x] `test` failed on `c8f3067`: the F-003 test timed out after 7.6 s against a 5 s limit on GitHub's runner
+      (finding F-016). The heavy simulation tests now have a 60 s limit.
+      To improve: these tests play 150 whole runs; consider fewer runs or a faster path so they do not need it.
+- [x] `checks` failed on `f54558a`: a new test group (`the terminal and the review say the same thing`) was in no
+      GitLab unit area. This is `ci/check-unit-areas.ts` working as intended, and it has now caught two new test
+      files in a row. To improve: let one area take a whole file by default, so adding a `describe` to a file
+      that already has an area cannot fail the check.
