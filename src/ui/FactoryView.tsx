@@ -532,6 +532,20 @@ export function FactoryView({ active }: { active: boolean }) {
               state={{ route: stageRoute.current ?? run.line.route, lot: phase === 'running' ? (anim?.lot ?? null) : null, beat: anim?.beat ?? -1, tickMs }}
               colours={AREA_COLOR}
               {...liveBins(totals, anim)}
+              action={
+                phase === 'week' && lastLot ? (
+                  offer.length > 0 ? (
+                    // An upgrade has to be picked first: the button takes you to the cards.
+                    <button className="primary s3-next" onClick={() => document.querySelector('.week-upgrade')?.scrollIntoView({ block: 'center', behavior: 'smooth' })}>
+                      ⬇ Pick an upgrade to start week {lastLot.lotNo + 1}
+                    </button>
+                  ) : (
+                    <button className="primary s3-next" onClick={nextWeek} title="Start the next week (the report stays below)">
+                      ▶ Start week {lastLot.lotNo + 1}
+                    </button>
+                  )
+                ) : null
+              }
               issues={issues}
               station={(id) => {
                 const h = health.get(id);

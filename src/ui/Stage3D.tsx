@@ -909,6 +909,8 @@ export function Stage3D(p: {
   shipped: number;
   scrapped: number;
   returns: number;
+  /** Shown at the top left, beside the streak: the one thing to press next (Start week N). */
+  action?: React.ReactNode;
   /** Shown in the bottom-left corner: the set being built. */
   preview?: React.ReactNode;
   /** Stations in trouble, by id. */
@@ -994,7 +996,10 @@ export function Stage3D(p: {
       <canvas ref={canvas} aria-label="The production line, in 3D" />
       <div className="s3-labels" ref={labels} />
       <div className="s3-overlay" ref={overlay} aria-hidden />
-      <div className="s3-streak" ref={streak} aria-hidden />
+      <div className="s3-top">
+        {p.action}
+        <div className="s3-streak" ref={streak} aria-hidden />
+      </div>
       <div className="s3-counts">
         <span className="good">
           <b>{p.shipped}</b> shipped

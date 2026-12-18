@@ -2462,3 +2462,23 @@ span.pocket.big {
 .failed-sets .mono {
   font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
 }
+
+/* The next-week button sits on the stage beside the streak, always in view. */
+.s3-top {
+  position: absolute;
+  left: 14px;
+  top: 10px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.s3-top .s3-streak {
+  position: static;
+}
+.s3-next {
+  font-size: 1rem;
+  font-weight: 700;
+  padding: 6px 16px;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.25);
+}
