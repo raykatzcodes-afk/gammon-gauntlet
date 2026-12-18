@@ -1,0 +1,134 @@
+
+> gammon-gauntlet@0.2.0 swarm
+> node tools/swarm.ts
+
+2026-12-17T20:17:46.216Z MES already up at http://localhost:8080
+2026-12-17T20:17:46.255Z started 12 headless lines
+2026-12-17T20:17:46.752Z bot 01 at 0,0 640x464
+2026-12-17T20:17:47.096Z bot 02 at 640,0 640x464
+2026-12-17T20:17:47.454Z bot 03 at 1280,0 640x464
+2026-12-17T20:17:47.815Z bot 04 at 1920,0 640x464
+2026-12-17T20:17:48.184Z bot 05 at 0,464 640x464
+2026-12-17T20:17:48.537Z bot 06 at 640,464 640x464
+2026-12-17T20:17:48.891Z bot 07 at 1280,464 640x464
+2026-12-17T20:17:49.264Z bot 08 at 1920,464 640x464
+2026-12-17T20:17:49.634Z bot 09 at 0,928 640x464
+2026-12-17T20:17:50.009Z bot 10 at 640,928 640x464
+2026-12-17T20:17:50.379Z bot 11 at 1280,928 640x464
+2026-12-17T20:17:50.800Z bot 12 at 1920,928 640x464
+2026-12-17T20:17:50.800Z 12 bots up; 120 min, shots every 30s -> C:\Users\REK\Projects\gammon-gauntlet\captures\2026-12-17T20-17-46
+2026-12-17T21:00:17.986Z bot 08 error: locator.getAttribute: Timeout 30000ms exceeded.; reopening
+2026-12-17T21:17:55.281Z bot 08 error: locator.isChecked: Timeout 30000ms exceeded.; reopening
+2026-12-17T21:22:16.007Z bot 07 error: locator.getAttribute: Timeout 30000ms exceeded.; reopening
+2026-12-17T21:23:26.870Z bot 06 error: locator.isChecked: Timeout 30000ms exceeded.; reopening
+2026-12-17T21:23:48.397Z shot bot 01 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:23:48.397Z shot bot 02 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:23:48.398Z shot bot 03 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:23:48.398Z shot bot 04 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:23:48.398Z shot bot 05 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:23:48.399Z shot bot 06 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:23:48.399Z shot bot 07 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:23:48.399Z shot bot 08 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:23:48.400Z shot bot 09 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:23:48.400Z shot bot 10 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:23:48.401Z shot bot 11 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:23:48.401Z shot bot 12 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:29:14.646Z bot 02 error: locator.isChecked: Timeout 30000ms exceeded.; reopening
+2026-12-17T21:30:25.387Z bot 07 error: locator.isChecked: Timeout 30000ms exceeded.; reopening
+2026-12-17T21:35:57.200Z bot 05 error: locator.isChecked: Timeout 30000ms exceeded.; reopening
+2026-12-17T21:43:12.597Z bot 02 error: locator.isChecked: Timeout 30000ms exceeded.; reopening
+2026-12-17T21:48:40.995Z bot 04 error: locator.getAttribute: Timeout 30000ms exceeded.; reopening
+2026-12-17T21:50:17.917Z shot bot 01 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:50:17.917Z shot bot 02 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:50:17.918Z shot bot 03 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:50:17.918Z shot bot 04 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:50:17.919Z shot bot 05 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:50:17.919Z shot bot 06 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:50:17.919Z shot bot 07 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:50:17.920Z shot bot 08 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:50:17.920Z shot bot 10 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:50:17.920Z shot bot 11 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:50:17.921Z shot bot 12 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:50:17.967Z shot bot 09 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:52:50.168Z bot 01 error: locator.getAttribute: Timeout 30000ms exceeded.; reopening
+2026-12-17T21:54:58.977Z shot bot 01 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:54:58.978Z shot bot 02 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:54:58.978Z shot bot 04 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:54:58.979Z shot bot 05 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:54:58.979Z shot bot 06 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:54:58.979Z shot bot 07 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:54:58.980Z shot bot 10 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:54:58.980Z shot bot 11 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:54:58.980Z shot bot 12 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:54:59.027Z shot bot 09 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:54:59.027Z shot bot 03 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:54:59.150Z shot bot 08 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T21:55:14.694Z bot 03 error: locator.getAttribute: Timeout 30000ms exceeded.; reopening
+2026-12-17T22:00:19.691Z bot 12 error: locator.getAttribute: Timeout 30000ms exceeded.; reopening
+2026-12-17T22:00:19.692Z bot 04 error: locator.getAttribute: Timeout 30000ms exceeded.; reopening
+2026-12-17T22:00:19.693Z bot 11 error: locator.getAttribute: Timeout 30000ms exceeded.; reopening
+2026-12-17T22:00:19.693Z bot 10 error: locator.getAttribute: Timeout 30000ms exceeded.; reopening
+2026-12-17T22:00:19.694Z bot 02 error: locator.getAttribute: Timeout 30000ms exceeded.; reopening
+2026-12-17T22:00:19.694Z bot 07 error: locator.getAttribute: Timeout 30000ms exceeded.; reopening
+2026-12-17T22:00:19.694Z bot 09 error: locator.getAttribute: Timeout 30000ms exceeded.; reopening
+2026-12-17T22:00:28.745Z shot bot 04 failed: page.screenshot: Target page, context or browser has been closed
+2026-12-17T22:00:28.746Z shot bot 09 failed: page.screenshot: Target page, context or browser has been closed
+2026-12-17T22:00:28.746Z shot bot 02 failed: page.screenshot: Target page, context or browser has been closed
+2026-12-17T22:00:28.747Z shot bot 10 failed: page.screenshot: Target page, context or browser has been closed
+2026-12-17T22:00:28.760Z shot bot 12 failed: page.screenshot: Target page, context or browser has been closed
+2026-12-17T22:00:28.760Z shot bot 07 failed: page.screenshot: Target page, context or browser has been closed
+2026-12-17T22:00:28.761Z shot bot 11 failed: page.screenshot: Target page, context or browser has been closed
+2026-12-17T22:00:30.752Z shot bot 01 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T22:00:30.752Z shot bot 03 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T22:00:30.753Z shot bot 05 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T22:00:30.753Z shot bot 06 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T22:00:30.753Z shot bot 08 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T23:24:01.110Z bot 03 error: locator.click: Timeout 30000ms exceeded.; reopening
+2026-12-17T23:24:01.118Z shot bot 02 failed: page.screenshot: Target page, context or browser has been closed
+2026-12-17T23:24:01.119Z shot bot 04 failed: page.screenshot: Target page, context or browser has been closed
+2026-12-17T23:24:01.120Z shot bot 07 failed: page.screenshot: Target page, context or browser has been closed
+2026-12-17T23:24:01.120Z shot bot 09 failed: page.screenshot: Target page, context or browser has been closed
+2026-12-17T23:24:01.120Z shot bot 10 failed: page.screenshot: Target page, context or browser has been closed
+2026-12-17T23:24:01.121Z shot bot 11 failed: page.screenshot: Target page, context or browser has been closed
+2026-12-17T23:24:01.121Z shot bot 12 failed: page.screenshot: Target page, context or browser has been closed
+2026-12-17T23:24:01.122Z bot 09 reopen failed: browserType.launchPersistentContext: Timeout 180000ms exceeded.
+Call log:
+[2m  - <launching> C:\Users\REK\AppData\Local\ms-playwright\chromium-1259\chrome-win64\chrome.exe --disable-field-trial-config --disable-background-networking --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-back-forward-cache --disable-breakpad --disable-component-extensions-with-background-pages --disable-component-update --no-default-browser-check --disable-default-apps --disable-dev-shm-usage --disable-edgeupdater --disable-extensions --disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,LensOverlay,MediaRouter,PaintHolding,SuppressFullscreenFromUnfocusedView,ThirdPartyStoragePartitioning,AvoidCorsURLLoaderRestartOnRedirect,TcpPortRandomizationWin,OptimizationHints,NetworkTimeServiceQuerying,AimEnabled,PreconnectToSearch,msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion --enable-features=CDPScreenshotNewSurface,SkipListAccountsWithoutGaiaCookies --allow-pre-commit-input --disable-hang-monitor --disable-ipc-flooding-protection --disable-popup-blocking --disable-prompt-on-repost --disable-renderer-backgrounding --disable-updater-scheduler --force-color-profile=srgb --metrics-recording-only --optimization-guide-performance-class=8 --no-first-run --password-store=basic --use-mock-keychain --no-service-autorun --disable-search-engine-choice-screen --unsafely-disable-devtools-self-xss-warnings --enable-unsafe-swiftshader --edge-skip-compat-layer-relaunch --disable-stack-profiler --disable-infobars --disable-sync --do-not-de-elevate --no-sandbox --window-position=0,928 --window-size=640,464 --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --user-data-dir=C:\Users\REK\Projects\gammon-gauntlet\captures\2026-12-17T20-17-46\profiles\bot-09 --remote-debugging-pipe about:blank[22m
+[2m  - <launched> pid=34040[22m
+
+2026-12-17T23:24:01.123Z bot 04 reopen failed: browserType.launchPersistentContext: Timeout 180000ms exceeded.
+Call log:
+[2m  - <launching> C:\Users\REK\AppData\Local\ms-playwright\chromium-1259\chrome-win64\chrome.exe --disable-field-trial-config --disable-background-networking --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-back-forward-cache --disable-breakpad --disable-component-extensions-with-background-pages --disable-component-update --no-default-browser-check --disable-default-apps --disable-dev-shm-usage --disable-edgeupdater --disable-extensions --disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,LensOverlay,MediaRouter,PaintHolding,SuppressFullscreenFromUnfocusedView,ThirdPartyStoragePartitioning,AvoidCorsURLLoaderRestartOnRedirect,TcpPortRandomizationWin,OptimizationHints,NetworkTimeServiceQuerying,AimEnabled,PreconnectToSearch,msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion --enable-features=CDPScreenshotNewSurface,SkipListAccountsWithoutGaiaCookies --allow-pre-commit-input --disable-hang-monitor --disable-ipc-flooding-protection --disable-popup-blocking --disable-prompt-on-repost --disable-renderer-backgrounding --disable-updater-scheduler --force-color-profile=srgb --metrics-recording-only --optimization-guide-performance-class=8 --no-first-run --password-store=basic --use-mock-keychain --no-service-autorun --disable-search-engine-choice-screen --unsafely-disable-devtools-self-xss-warnings --enable-unsafe-swiftshader --edge-skip-compat-layer-relaunch --disable-stack-profiler --disable-infobars --disable-sync --do-not-de-elevate --no-sandbox --window-position=1920,0 --window-size=640,464 --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --user-data-dir=C:\Users\REK\Projects\gammon-gauntlet\captures\2026-12-17T20-17-46\profiles\bot-04 --remote-debugging-pipe about:blank[22m
+[2m  - <launched> pid=2808[22m
+
+2026-12-17T23:24:01.123Z bot 12 reopen failed: browserType.launchPersistentContext: Timeout 180000ms exceeded.
+Call log:
+[2m  - <launching> C:\Users\REK\AppData\Local\ms-playwright\chromium-1259\chrome-win64\chrome.exe --disable-field-trial-config --disable-background-networking --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-back-forward-cache --disable-breakpad --disable-component-extensions-with-background-pages --disable-component-update --no-default-browser-check --disable-default-apps --disable-dev-shm-usage --disable-edgeupdater --disable-extensions --disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,LensOverlay,MediaRouter,PaintHolding,SuppressFullscreenFromUnfocusedView,ThirdPartyStoragePartitioning,AvoidCorsURLLoaderRestartOnRedirect,TcpPortRandomizationWin,OptimizationHints,NetworkTimeServiceQuerying,AimEnabled,PreconnectToSearch,msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion --enable-features=CDPScreenshotNewSurface,SkipListAccountsWithoutGaiaCookies --allow-pre-commit-input --disable-hang-monitor --disable-ipc-flooding-protection --disable-popup-blocking --disable-prompt-on-repost --disable-renderer-backgrounding --disable-updater-scheduler --force-color-profile=srgb --metrics-recording-only --optimization-guide-performance-class=8 --no-first-run --password-store=basic --use-mock-keychain --no-service-autorun --disable-search-engine-choice-screen --unsafely-disable-devtools-self-xss-warnings --enable-unsafe-swiftshader --edge-skip-compat-layer-relaunch --disable-stack-profiler --disable-infobars --disable-sync --do-not-de-elevate --no-sandbox --window-position=1920,928 --window-size=640,464 --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --user-data-dir=C:\Users\REK\Projects\gammon-gauntlet\captures\2026-12-17T20-17-46\profiles\bot-12 --remote-debugging-pipe about:blank[22m
+[2m  - <launched> pid=42396[22m
+
+2026-12-17T23:24:01.124Z bot 02 reopen failed: browserType.launchPersistentContext: Timeout 180000ms exceeded.
+Call log:
+[2m  - <launching> C:\Users\REK\AppData\Local\ms-playwright\chromium-1259\chrome-win64\chrome.exe --disable-field-trial-config --disable-background-networking --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-back-forward-cache --disable-breakpad --disable-component-extensions-with-background-pages --disable-component-update --no-default-browser-check --disable-default-apps --disable-dev-shm-usage --disable-edgeupdater --disable-extensions --disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,LensOverlay,MediaRouter,PaintHolding,SuppressFullscreenFromUnfocusedView,ThirdPartyStoragePartitioning,AvoidCorsURLLoaderRestartOnRedirect,TcpPortRandomizationWin,OptimizationHints,NetworkTimeServiceQuerying,AimEnabled,PreconnectToSearch,msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion --enable-features=CDPScreenshotNewSurface,SkipListAccountsWithoutGaiaCookies --allow-pre-commit-input --disable-hang-monitor --disable-ipc-flooding-protection --disable-popup-blocking --disable-prompt-on-repost --disable-renderer-backgrounding --disable-updater-scheduler --force-color-profile=srgb --metrics-recording-only --optimization-guide-performance-class=8 --no-first-run --password-store=basic --use-mock-keychain --no-service-autorun --disable-search-engine-choice-screen --unsafely-disable-devtools-self-xss-warnings --enable-unsafe-swiftshader --edge-skip-compat-layer-relaunch --disable-stack-profiler --disable-infobars --disable-sync --do-not-de-elevate --no-sandbox --window-position=640,0 --window-size=640,464 --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --user-data-dir=C:\Users\REK\Projects\gammon-gauntlet\captures\2026-12-17T20-17-46\profiles\bot-02 --remote-debugging-pipe about:blank[22m
+[2m  - <launched> pid=48536[22m
+
+2026-12-17T23:24:01.124Z bot 10 reopen failed: browserType.launchPersistentContext: Timeout 180000ms exceeded.
+Call log:
+[2m  - <launching> C:\Users\REK\AppData\Local\ms-playwright\chromium-1259\chrome-win64\chrome.exe --disable-field-trial-config --disable-background-networking --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-back-forward-cache --disable-breakpad --disable-component-extensions-with-background-pages --disable-component-update --no-default-browser-check --disable-default-apps --disable-dev-shm-usage --disable-edgeupdater --disable-extensions --disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,LensOverlay,MediaRouter,PaintHolding,SuppressFullscreenFromUnfocusedView,ThirdPartyStoragePartitioning,AvoidCorsURLLoaderRestartOnRedirect,TcpPortRandomizationWin,OptimizationHints,NetworkTimeServiceQuerying,AimEnabled,PreconnectToSearch,msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion --enable-features=CDPScreenshotNewSurface,SkipListAccountsWithoutGaiaCookies --allow-pre-commit-input --disable-hang-monitor --disable-ipc-flooding-protection --disable-popup-blocking --disable-prompt-on-repost --disable-renderer-backgrounding --disable-updater-scheduler --force-color-profile=srgb --metrics-recording-only --optimization-guide-performance-class=8 --no-first-run --password-store=basic --use-mock-keychain --no-service-autorun --disable-search-engine-choice-screen --unsafely-disable-devtools-self-xss-warnings --enable-unsafe-swiftshader --edge-skip-compat-layer-relaunch --disable-stack-profiler --disable-infobars --disable-sync --do-not-de-elevate --no-sandbox --window-position=640,928 --window-size=640,464 --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --user-data-dir=C:\Users\REK\Projects\gammon-gauntlet\captures\2026-12-17T20-17-46\profiles\bot-10 --remote-debugging-pipe about:blank[22m
+[2m  - <launched> pid=5248[22m
+
+2026-12-17T23:24:01.124Z bot 11 reopen failed: browserType.launchPersistentContext: Timeout 180000ms exceeded.
+Call log:
+[2m  - <launching> C:\Users\REK\AppData\Local\ms-playwright\chromium-1259\chrome-win64\chrome.exe --disable-field-trial-config --disable-background-networking --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-back-forward-cache --disable-breakpad --disable-component-extensions-with-background-pages --disable-component-update --no-default-browser-check --disable-default-apps --disable-dev-shm-usage --disable-edgeupdater --disable-extensions --disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,LensOverlay,MediaRouter,PaintHolding,SuppressFullscreenFromUnfocusedView,ThirdPartyStoragePartitioning,AvoidCorsURLLoaderRestartOnRedirect,TcpPortRandomizationWin,OptimizationHints,NetworkTimeServiceQuerying,AimEnabled,PreconnectToSearch,msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion --enable-features=CDPScreenshotNewSurface,SkipListAccountsWithoutGaiaCookies --allow-pre-commit-input --disable-hang-monitor --disable-ipc-flooding-protection --disable-popup-blocking --disable-prompt-on-repost --disable-renderer-backgrounding --disable-updater-scheduler --force-color-profile=srgb --metrics-recording-only --optimization-guide-performance-class=8 --no-first-run --password-store=basic --use-mock-keychain --no-service-autorun --disable-search-engine-choice-screen --unsafely-disable-devtools-self-xss-warnings --enable-unsafe-swiftshader --edge-skip-compat-layer-relaunch --disable-stack-profiler --disable-infobars --disable-sync --do-not-de-elevate --no-sandbox --window-position=1280,928 --window-size=640,464 --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --user-data-dir=C:\Users\REK\Projects\gammon-gauntlet\captures\2026-12-17T20-17-46\profiles\bot-11 --remote-debugging-pipe about:blank[22m
+[2m  - <launched> pid=39912[22m
+
+2026-12-17T23:24:01.125Z bot 07 reopen failed: browserType.launchPersistentContext: Timeout 180000ms exceeded.
+Call log:
+[2m  - <launching> C:\Users\REK\AppData\Local\ms-playwright\chromium-1259\chrome-win64\chrome.exe --disable-field-trial-config --disable-background-networking --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-back-forward-cache --disable-breakpad --disable-component-extensions-with-background-pages --disable-component-update --no-default-browser-check --disable-default-apps --disable-dev-shm-usage --disable-edgeupdater --disable-extensions --disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,LensOverlay,MediaRouter,PaintHolding,SuppressFullscreenFromUnfocusedView,ThirdPartyStoragePartitioning,AvoidCorsURLLoaderRestartOnRedirect,TcpPortRandomizationWin,OptimizationHints,NetworkTimeServiceQuerying,AimEnabled,PreconnectToSearch,msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion --enable-features=CDPScreenshotNewSurface,SkipListAccountsWithoutGaiaCookies --allow-pre-commit-input --disable-hang-monitor --disable-ipc-flooding-protection --disable-popup-blocking --disable-prompt-on-repost --disable-renderer-backgrounding --disable-updater-scheduler --force-color-profile=srgb --metrics-recording-only --optimization-guide-performance-class=8 --no-first-run --password-store=basic --use-mock-keychain --no-service-autorun --disable-search-engine-choice-screen --unsafely-disable-devtools-self-xss-warnings --enable-unsafe-swiftshader --edge-skip-compat-layer-relaunch --disable-stack-profiler --disable-infobars --disable-sync --do-not-de-elevate --no-sandbox --window-position=1280,464 --window-size=640,464 --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --user-data-dir=C:\Users\REK\Projects\gammon-gauntlet\captures\2026-12-17T20-17-46\profiles\bot-07 --remote-debugging-pipe about:blank[22m
+[2m  - <launched> pid=37744[22m
+
+2026-12-17T23:24:04.972Z shot bot 03 failed: page.screenshot: Target page, context or browser has been closed
+2026-12-17T23:24:11.119Z shot bot 05 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T23:24:11.120Z shot bot 06 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T23:24:11.120Z shot bot 08 failed: page.screenshot: Timeout 10000ms exceeded.
+2026-12-17T23:24:24.854Z done: 193 screenshot rounds
+2026-12-17T23:24:28.627Z finished; MES and database left running

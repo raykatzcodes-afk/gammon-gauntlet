@@ -3,7 +3,7 @@
 // live in the hover tooltips and in the tables, never in colour alone.
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { DEFECT_LABEL, KAIZEN, STATION, type KaizenId, type StationId } from '../factory/content.ts';
+import { AREA_LABEL, DEFECT_LABEL, KAIZEN, PRODUCT, STATION, type Area, type KaizenId, type ProductId, type StationId } from '../factory/content.ts';
 
 // Mirrors server/mes/store.ts (the API contract).
 interface RunRow {
@@ -11,6 +11,7 @@ interface RunRow {
   source: 'web' | 'tool';
   toolId: string | null;
   status: 'RUNNING' | 'QUALITY_HOLD' | 'STOPPED';
+  product: string;
   upgradeLevels: number;
   lots: number;
   shipped: number;
@@ -32,16 +33,30 @@ interface Dashboard {
     avgLotsPerRun: number;
   };
   stationYield: { station: string; sets: number; defects: number; yieldPct: number }[];
+  products: { product: string; runs: number; setsShipped: number; capital: number }[];
   defectPareto: { code: string; count: number; cumulativePct: number }[];
   spc: { points: { value: number; label: string }[]; mean: number; ucl: number; lcl: number };
   kaizens: { kaizen: string; runs: number; avgLots: number }[];
   equipment: { toolId: string; mdln: string; softrev: string; state: 'ONLINE' | 'OFFLINE'; lastSeen: number; runs: number; activeAlarms: string[] }[];
   recentRuns: RunRow[];
   highScores: RunRow[];
+  /** Absent from an MES older than this page. */
+  insights?: {
+    outcomes: { good: number; reworked: number; scrapped: number; escaped: number };
+    capital: number;
+    throughput: { minute: number; sets: number; shipped: number }[];
+    runLengths: { from: number; to: number; runs: number }[];
+    endReasons: { reason: 'QUALITY_HOLD' | 'STOPPED'; runs: number }[];
+    investment: { from: number; to: number; runs: number; avgShipped: number; avgLots: number }[];
+    lines: { toolId: string; runs: number; shipped: number; capital: number }[];
+  };
 }
 
 const REFRESH_MS = 3000;
 const stationName = (id: string) => STATION[id as StationId]?.name ?? id;
+const productName = (id: string) => (PRODUCT[id as ProductId] ? `${PRODUCT[id as ProductId].icon} ${PRODUCT[id as ProductId].name}` : id);
+/** The yield chart shows at most this many stations: the lowest yields, kept in process order. */
+const YIELD_BARS = 12;
 const STATUS: Record<RunRow['status'], string> = { RUNNING: 'Running', QUALITY_HOLD: 'Quality hold', STOPPED: 'Stopped' };
 
 export function DashboardView({ active }: { active: boolean }) {
@@ -100,6 +115,7 @@ function RunTable({ rows, empty }: { rows: RunRow[]; empty: string }) {
           <th>Run</th>
           <th>Where</th>
           <th>Status</th>
+          <th>Product</th>
           <th className="num">Upgrades</th>
           <th className="num">Lots</th>
           <th className="num">Sets shipped</th>
@@ -115,6 +131,7 @@ function RunTable({ rows, empty }: { rows: RunRow[]; empty: string }) {
             </td>
             <td>{r.source === 'tool' ? r.toolId : 'Browser'}</td>
             <td>{STATUS[r.status] ?? r.status}</td>
+            <td title={productName(r.product)}>{PRODUCT[r.product as ProductId]?.icon ?? r.product}</td>
             <td className="num">{r.upgradeLevels}</td>
             <td className="num">{r.lots}</td>
             <td className="num">{r.shipped}</td>
@@ -124,7 +141,7 @@ function RunTable({ rows, empty }: { rows: RunRow[]; empty: string }) {
         ))}
         {rows.length === 0 && (
           <tr>
-            <td colSpan={8} className="muted">
+            <td colSpan={9} className="muted">
               {empty}
             </td>
           </tr>
@@ -137,6 +154,10 @@ function RunTable({ rows, empty }: { rows: RunRow[]; empty: string }) {
 function Body({ d }: { d: Dashboard }) {
   const k = d.kpis;
   const worst = d.stationYield.length ? d.stationYield.reduce((a, b) => (b.yieldPct < a.yieldPct ? b : a)) : null;
+  // With dozens of stations, only the weakest are worth a bar; they stay in process order.
+  const lowest = new Set([...d.stationYield].sort((a, b) => a.yieldPct - b.yieldPct).slice(0, YIELD_BARS).map((r) => r.station));
+  const yieldRows = d.stationYield.filter((r) => lowest.has(r.station));
+  const totalCapital = d.products.reduce((s, p) => s + p.capital, 0);
   return (
     <>
       <div className="tiles">
@@ -145,15 +166,32 @@ function Body({ d }: { d: Dashboard }) {
         <Tile label="Rolled throughput yield" value={`${k.rtyPct}%`} sub="product of the station yields" />
         <Tile label="Escapes" value={`${k.escapePct}%`} sub="defective sets that reached customers" />
         <Tile label="Runs" value={String(k.runsStarted)} sub={`${k.runsActive} running · ${k.lotsCompleted} lots made`} />
-        <Tile label="Avg. lots per run" value={String(k.avgLotsPerRun)} sub="before the quality hold" />
+        <Tile label="Avg. weeks per run" value={String(k.avgLotsPerRun)} sub="before the quality hold" />
+        {d.insights && (
+          <>
+            <Tile label="Profit booked" value={dollars(d.insights.capital)} sub={`${dollars(k.setsShipped ? d.insights.capital / k.setsShipped : 0)} a set shipped`} />
+            <Tile
+              label="Output now"
+              value={`${ratePerMin(d.insights.throughput)}/min`}
+              sub={d.insights.throughput.length ? `sets shipped, last ${d.insights.throughput.length} min with production` : 'no production yet'}
+            />
+          </>
+        )}
       </div>
+
+      {d.insights && <Performance d={d} insights={d.insights} />}
 
       <div className="cards">
         <Card
           title="Yield by station"
-          subtitle={worst ? `Worst: ${stationName(worst.station)} (${worst.yieldPct}%, ${worst.defects} defects)` : 'No lots yet'}
+          subtitle={
+            worst
+              ? `Worst: ${stationName(worst.station)} (${worst.yieldPct}%, ${worst.defects} defects)` +
+                (d.stationYield.length > YIELD_BARS ? ` · the ${YIELD_BARS} lowest of ${d.stationYield.length} stations` : '')
+              : 'No lots yet'
+          }
         >
-          <YieldChart rows={d.stationYield} worst={worst?.station ?? null} />
+          <YieldChart rows={yieldRows} worst={worst?.station ?? null} />
         </Card>
         <Card title="Defect Pareto" subtitle="Defects by cause, biggest first, with the running share">
           <ParetoChart rows={d.defectPareto.slice(0, 8)} />
@@ -161,7 +199,7 @@ function Body({ d }: { d: Dashboard }) {
         <Card title="Lot failure rate (I-chart)" subtitle={`Last ${d.spc.points.length} lots · mean ${d.spc.mean}% · limits ±3σ`}>
           <ControlChart spc={d.spc} />
         </Card>
-        <Card title="Kaizen effect" subtitle="Average lots a run lasted when it picked the card">
+        <Card title="Kaizen effect" subtitle="Average lots a run lasted when it picked the card (top 10)">
           <table className="data">
             <thead>
               <tr>
@@ -171,7 +209,7 @@ function Body({ d }: { d: Dashboard }) {
               </tr>
             </thead>
             <tbody>
-              {d.kaizens.map((r) => {
+              {d.kaizens.slice(0, 10).map((r) => {
                 const max = Math.max(...d.kaizens.map((x) => x.avgLots), 1);
                 return (
                   <tr key={r.kaizen}>
@@ -197,6 +235,41 @@ function Body({ d }: { d: Dashboard }) {
           </table>
         </Card>
       </div>
+
+      <Card title="Output by product" subtitle="Every run, by what it built">
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Product</th>
+              <th className="num">Runs</th>
+              <th className="num">Sets shipped</th>
+              <th>Earned</th>
+            </tr>
+          </thead>
+          <tbody>
+            {d.products.map((p) => (
+              <tr key={p.product}>
+                <td>{productName(p.product)}</td>
+                <td className="num">{p.runs}</td>
+                <td className="num">{p.setsShipped.toLocaleString()}</td>
+                <td>
+                  <span className="inline-bar">
+                    <span style={{ width: `${totalCapital ? (100 * p.capital) / totalCapital : 0}%` }} />
+                  </span>{' '}
+                  ${p.capital.toLocaleString()}
+                </td>
+              </tr>
+            ))}
+            {d.products.length === 0 && (
+              <tr>
+                <td colSpan={4} className="muted">
+                  No runs yet
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </Card>
 
       <Card title="High scores" subtitle="Finished runs with the most sets shipped">
         <RunTable rows={d.highScores} empty="No finished runs yet" />
@@ -256,6 +329,221 @@ function Body({ d }: { d: Dashboard }) {
         <RunTable rows={d.recentRuns} empty="No runs yet" />
       </Card>
     </>
+  );
+}
+
+const dollars = (n: number) => `${n < 0 ? '−' : ''}$${Math.round(Math.abs(n)).toLocaleString()}`;
+const share = (n: number, of: number) => (of ? `${Math.round((1000 * n) / of) / 10}%` : '0%');
+/** Sets shipped per minute over the minutes shown. */
+const ratePerMin = (t: { shipped: number }[]) => (t.length ? Math.round(t.reduce((s, m) => s + m.shipped, 0) / t.length).toLocaleString() : '0');
+
+/** What the MES can say about the plant beyond yield: where sets went, the pace, the areas, how runs end, and whether investment pays. */
+function Performance({ d, insights }: { d: Dashboard; insights: NonNullable<Dashboard['insights']> }) {
+  const o = insights.outcomes;
+  const total = o.good + o.reworked + o.scrapped + o.escaped;
+  const parts = [
+    { key: 'good', label: '✓ Good first time', n: o.good },
+    { key: 'rework', label: '↻ Shipped after rework', n: o.reworked },
+    { key: 'scrap', label: '✗ Scrapped', n: o.scrapped },
+    { key: 'escape', label: '↩ Returned by customers', n: o.escaped },
+  ];
+  // An area's yield is the product of its stations' yields: what share of sets cross it clean.
+  const areas = new Map<Area, { yield: number; defects: number; stations: number }>();
+  for (const s of d.stationYield) {
+    const area = STATION[s.station as StationId]?.area;
+    if (!area) continue;
+    const a = areas.get(area) ?? { yield: 1, defects: 0, stations: 0 };
+    a.yield *= s.yieldPct / 100;
+    a.defects += s.defects;
+    a.stations++;
+    areas.set(area, a);
+  }
+  const areaRows = [...areas].map(([area, a]) => ({ area, ...a, pct: Math.round(a.yield * 1000) / 10 })).sort((a, b) => a.pct - b.pct);
+  const maxMinute = Math.max(1, ...insights.throughput.map((m) => m.sets));
+  const maxLen = Math.max(1, ...insights.runLengths.map((b) => b.runs));
+  const maxShip = Math.max(1, ...insights.investment.map((b) => b.avgShipped));
+  const maxLine = Math.max(1, ...insights.lines.map((l) => l.shipped));
+  const ended = insights.endReasons.reduce((s, r) => s + r.runs, 0);
+  return (
+    <div className="cards">
+      <Card title="Where every set went" subtitle={`${total.toLocaleString()} sets started`}>
+        <div className="seg-bar" role="img" aria-label={parts.map((p) => `${p.label}: ${share(p.n, total)}`).join(', ')}>
+          {parts.map((p) => p.n > 0 && <span key={p.key} className={p.key} style={{ flexGrow: p.n }} title={`${p.label}: ${p.n.toLocaleString()} (${share(p.n, total)})`} />)}
+        </div>
+        <table className="data seg-legend">
+          <tbody>
+            {parts.map((p) => (
+              <tr key={p.key}>
+                <td>
+                  <span className={`swatch ${p.key}`} /> {p.label}
+                </td>
+                <td className="num">{p.n.toLocaleString()}</td>
+                <td className="num">{share(p.n, total)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Card>
+
+      <Card title="Throughput" subtitle="Sets started each minute, last half hour of production (hover for the numbers)">
+        {insights.throughput.length === 0 ? (
+          <p className="muted">No production yet.</p>
+        ) : (
+          <div className="mini-bars" role="img" aria-label={`Sets per minute, ${insights.throughput.length} minutes`}>
+            {insights.throughput.map((m) => (
+              <span
+                key={m.minute}
+                style={{ height: `${Math.max(3, (100 * m.sets) / maxMinute)}%` }}
+                title={`${new Date(m.minute).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${m.sets.toLocaleString()} started, ${m.shipped.toLocaleString()} shipped`}
+              />
+            ))}
+          </div>
+        )}
+        <p className="card-sub">
+          Peak {maxMinute.toLocaleString()} sets a minute · average {ratePerMin(insights.throughput)} shipped a minute
+        </p>
+      </Card>
+
+      <Card title="Yield by plant area" subtitle="Share of sets that cross each area with no defect made there, weakest first">
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Area</th>
+              <th>Yield</th>
+              <th className="num">Defects</th>
+              <th className="num">Stations</th>
+            </tr>
+          </thead>
+          <tbody>
+            {areaRows.map((a) => (
+              <tr key={a.area}>
+                <td>{AREA_LABEL[a.area]}</td>
+                <td>
+                  <span className="inline-bar">
+                    <span style={{ width: `${a.pct}%` }} />
+                  </span>{' '}
+                  {a.pct}%
+                </td>
+                <td className="num">{a.defects.toLocaleString()}</td>
+                <td className="num">{a.stations}</td>
+              </tr>
+            ))}
+            {areaRows.length === 0 && (
+              <tr>
+                <td colSpan={4} className="muted">
+                  No lots yet
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </Card>
+
+      <Card
+        title="How long runs last"
+        subtitle={
+          ended
+            ? insights.endReasons.map((r) => `${share(r.runs, ended)} ${r.reason === 'QUALITY_HOLD' ? 'ended on a quality hold' : 'were stopped by hand'}`).join(' · ')
+            : 'No finished runs yet'
+        }
+      >
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Weeks</th>
+              <th>Runs</th>
+            </tr>
+          </thead>
+          <tbody>
+            {insights.runLengths.map((b) => (
+              <tr key={b.from}>
+                <td>
+                  {b.from}–{b.to}
+                </td>
+                <td>
+                  <span className="inline-bar">
+                    <span style={{ width: `${(100 * b.runs) / maxLen}%` }} />
+                  </span>{' '}
+                  {b.runs.toLocaleString()}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Card>
+
+      <Card title="Does investment pay?" subtitle="Finished runs by upgrade levels owned at the start">
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Levels</th>
+              <th className="num">Runs</th>
+              <th>Avg. sets shipped</th>
+              <th className="num">Avg. weeks</th>
+            </tr>
+          </thead>
+          <tbody>
+            {insights.investment.map((b) => (
+              <tr key={b.from}>
+                <td>
+                  {b.from}–{b.to}
+                </td>
+                <td className="num">{b.runs.toLocaleString()}</td>
+                <td>
+                  <span className="inline-bar">
+                    <span style={{ width: `${(100 * b.avgShipped) / maxShip}%` }} />
+                  </span>{' '}
+                  {b.avgShipped.toLocaleString()}
+                </td>
+                <td className="num">{b.avgLots}</td>
+              </tr>
+            ))}
+            {insights.investment.length === 0 && (
+              <tr>
+                <td colSpan={4} className="muted">
+                  No finished runs yet
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </Card>
+
+      <Card title="Output by line" subtitle="Headless production lines, by sets shipped (top 10)">
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Line</th>
+              <th className="num">Runs</th>
+              <th>Sets shipped</th>
+              <th className="num">Earned</th>
+            </tr>
+          </thead>
+          <tbody>
+            {insights.lines.slice(0, 10).map((l) => (
+              <tr key={l.toolId}>
+                <td>{l.toolId}</td>
+                <td className="num">{l.runs.toLocaleString()}</td>
+                <td>
+                  <span className="inline-bar">
+                    <span style={{ width: `${(100 * l.shipped) / maxLine}%` }} />
+                  </span>{' '}
+                  {l.shipped.toLocaleString()}
+                </td>
+                <td className="num">{dollars(l.capital)}</td>
+              </tr>
+            ))}
+            {insights.lines.length === 0 && (
+              <tr>
+                <td colSpan={4} className="muted">
+                  No lines yet. Run <code>npm run line</code> to connect one.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </Card>
+    </div>
   );
 }
 
@@ -360,7 +648,7 @@ function YieldChart({ rows, worst }: { rows: Dashboard['stationYield']; worst: s
               </text>
             )}
             <text x={cx} y={H - M.bottom + 16} textAnchor="middle" className="tick">
-              {STATION[r.station as StationId]?.icon ?? ''} {r.station}
+              {rows.length > 8 ? (STATION[r.station as StationId]?.icon ?? r.station) : `${STATION[r.station as StationId]?.icon ?? ''} ${r.station}`}
             </text>
             <rect
               x={cx - slot / 2}

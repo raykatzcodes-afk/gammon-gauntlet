@@ -1,28 +1,147 @@
-// The factory rules. A run makes lots of backgammon sets until quality gets so
+// The factory rules. A run makes lots of one product until quality gets so
 // bad the factory shuts down (a quality hold). Everything random comes from a
 // seeded RNG, so a run replays exactly from its seed: the tests, the browser
 // and the headless lines (tools/line.ts) all use this same code.
 //
-// How one set goes down the line:
-//   SOURCE..ASSY  each station may give it a defect (at most one per set)
-//   TEST          the fixture catches a defect with chance `detection`; caught
-//                 sets go to rework, which saves them or scraps them. The
-//                 fixture can also false-fail a good set (same path).
-//                 Defects it misses ESCAPE to a customer and come back as returns.
-//   PACK          a good set can still get a packing defect; the label scan
-//                 catches `packCheck` of those (repacked), the rest escape.
+// How one set goes down its route (content.ts routeFor), station by station:
+//   process  may give the set a defect of some class (at most one per set)
+//   test     catches the set's defect with its chance for that class (0 if it
+//            does not cover the class); a good set may be false-failed. A
+//            caught set goes to rework, which saves it or scraps it. Rework is
+//            easy when the test sits right after the step that made the fault,
+//            and rarely works on an electronics fault once it is potted. A
+//            false-failed set usually passes its retest.
+//   aid      nothing happens; it makes other stations better (see lineFor)
+//   PACK     the packing station's own label scan catches `packCheck` of its
+//            own defects (repacked)
+// A defect no test catches ESCAPES to a customer and comes back as a return.
 // Failures = scrapped + escaped. When the failure rate over the last three lots
 // reaches the shutdown limit, the run is over.
+//
+// Time goes week by week: one lot is one week. Each week the plant picks a
+// material (wood, polymer, aluminium, gem), pays wages and material, and may be
+// hit by an event (a tariff, a supplier going down, a breakdown, a rush order...)
+// that lasts a few weeks. How many sets a week makes depends on the material,
+// the workshops' Mk (automation) and whether the line has the staff it needs.
 
-import { BASE, KAIZEN_EVERY, KAIZENS, LOOKBACK_LOTS, STATION, STATIONS, type KaizenId, type Levels, type StationId } from './content.ts';
+import {
+  BASE, basePrice, CREW, EVENT, EVENT_CHANCE, EVENTS, GIGA, KAIZEN, KAIZEN_EVERY, KAIZENS, LOOKBACK_LOTS, MATERIAL, MATERIALS, MK_DEFECTS, MK_THROUGHPUT,
+  OPTION, OPTIONS, POTTED_CLASSES, PRODUCT, ROBOTS, ROLES, SERVICE, SLOTS, TIER_PRICE, STAFF, STANDARD, STATION, UPGRADES, WORKSHOPS, routeFor,
+  type Crew, type DefectClass, type EventId, type Fleet, type Giga, type GigaId, type KaizenId, type Levels, type Material, type MaterialId, type Mk, type OptionId, type PartOption, type Product, type ProductId, type SlotId, type Spec,
+  type Station, type StationId, type WorkshopId,
+} from './content.ts';
 import { pick, type Rng } from './rng.ts';
 import type { RunEvent } from '../telemetry/events.ts';
 
+/** What the plant owns going into a run: the product it builds, upgrade levels and stations bought. */
+export interface Plant {
+  product: ProductId;
+  levels: Levels;
+  installed: readonly StationId[];
+  /** Workshop Mk tiers (missing = Mk I). */
+  mk?: Mk;
+  /** Workers on the payroll (missing = exactly what the line needs). */
+  workers?: number;
+  /** Materials qualified (missing = walnut only). */
+  materials?: readonly MaterialId[];
+  /** Giga projects built. */
+  giga?: readonly GigaId[];
+  /** Part options qualified, beyond each slot's standard one. */
+  options?: readonly OptionId[];
+  /** Engineers, managers, technicians and inspectors on the payroll (operators are `workers`). */
+  crew?: Crew;
+  /** Robots owned, by kind. */
+  robots?: Fleet;
+}
+
+function copyPlant(p: Plant): Plant {
+  return {
+    product: p.product, levels: { ...p.levels }, installed: [...p.installed], mk: { ...p.mk }, workers: p.workers,
+    materials: p.materials ? [...p.materials] : undefined, giga: p.giga ? [...p.giga] : undefined,
+    options: p.options ? [...p.options] : undefined, crew: { ...p.crew }, robots: { ...p.robots },
+  };
+}
+
+const gigasOf = (plant: Plant): Giga[] => (plant.giga ?? []).map((g) => GIGA[g]);
+const gigaProd = (plant: Plant, f: (g: Giga) => number | undefined) => gigasOf(plant).reduce((p, g) => p * (f(g) ?? 1), 1);
+
+export const CLASSIC_PLANT: Plant = { product: 'classic', levels: {}, installed: [] };
+
+/** Something happening this week, and how many weeks it has left (this one included). */
+export interface ActiveEvent {
+  id: EventId;
+  weeksLeft: number;
+  material?: MaterialId;
+  station?: StationId;
+}
+
+/** What changes week to week: the board material, the part options in use and the events going on. */
+export interface Week {
+  material: MaterialId;
+  /** The option picked for each slot (missing = the standard one). */
+  spec?: Spec;
+  events: readonly ActiveEvent[];
+}
+
+export const NORMAL_WEEK: Week = { material: 'wood', events: [] };
+
+export const mkOf = (plant: Plant, w: WorkshopId) => plant.mk?.[w] ?? 1;
+
+/** A material the plant has qualified and has the machines for. */
+export function canUse(plant: Plant, id: MaterialId): boolean {
+  const owned = plant.materials ?? ['wood'];
+  return owned.includes(id) && MATERIAL[id].needs.every((n) => mkOf(plant, n.workshop) >= n.mk);
+}
+
+/** A part option the plant has qualified and has the tools for. */
+export function canUseOption(plant: Plant, id: OptionId): boolean {
+  const o = OPTION[id];
+  if (!o) return false;
+  const owned = o.unlockCost === 0 || (plant.options ?? []).includes(id);
+  return owned && o.needs.every((n) => mkOf(plant, n.workshop) >= n.mk);
+}
+
+/** Mk steps above I across the machines that stand on this route. */
+export function mkSteps(route: readonly Station[], plant: Plant): number {
+  const on = new Set(route.map((s) => s.id));
+  return WORKSHOPS.reduce((s, w) => s + (on.has(w.id) ? mkOf(plant, w.id) - 1 : 0), 0);
+}
+
+/** Operators the route needs; automation (Mk tiers, a lights-out factory) cuts it. */
+export function staffNeed(route: readonly Station[], plant: Plant): number {
+  const raw = route.reduce((s, st) => s + (st.kind === 'process' ? STAFF.perProcess : st.kind === 'test' ? STAFF.perTest : STAFF.perAid), 0);
+  const steps = mkSteps(route, plant);
+  // Each cobot arm takes over one operator's station.
+  return Math.max(1, Math.ceil(raw * Math.max(0.4, 1 - STAFF.mkSaving * steps) * gigaProd(plant, (g) => g.staffMult)) - (plant.robots?.cobot ?? 0));
+}
+
+/** One line of a set's cost: the board stock or the parts used at a station. */
+export interface CostLine {
+  station: StationId | null;
+  name: string;
+  cost: number;
+}
+
+/**
+ * Throughput and quality factors from staffing: short-handed lines make fewer
+ * sets and more defects; extra hands help, but less and less (log curve).
+ */
+export function staffEffect(workers: number, need: number): { throughput: number; defects: number } {
+  const r = workers / need;
+  if (r < 1) return { throughput: Math.max(0.2, r) ** 0.8, defects: 1 + 0.6 * (1 - r) };
+  return { throughput: 1 + STAFF.extraGain * Math.log2(Math.min(STAFF.maxExtra, r)), defects: 1 };
+}
+
 /** The line's settings once upgrades and kaizens are applied. */
 export interface Line {
-  /** Multiplier on each station's base defect rate. */
+  product: Product;
+  /** The stations every set goes through, in order. */
+  route: Station[];
+  /** Multiplier on each route station's base defect (or false-fail) rate. */
   defectMult: Record<StationId, number>;
-  detection: number;
+  /** Added to every test station's catch chance for the classes it covers. */
+  detectBoost: number;
+  classBoost: Partial<Record<DefectClass, number>>;
   reworkSuccess: number;
   packCheck: number;
   margin: number;
@@ -31,44 +150,155 @@ export interface Line {
   shutdownPct: number;
   warnPct: number;
   ramp: number;
+  material: Material;
+  /** Parts and materials of each set started (tariffs, deals and giga projects included), dollars. */
+  materialCost: number;
+  /** The same, line by line, dearest first. */
+  costs: CostLine[];
+  /** Wages for the week. */
+  wages: number;
+  /** Operators: needed by the line, on the payroll, and in this week (flu keeps some at home). */
+  staff: { need: number; workers: number; onSite: number };
+  /** Wages of everyone, and robot upkeep, inside `wages`. */
+  payroll: { operators: number; crew: number; robots: number };
+  /** Weeks of wear taken off a station by servicing it (see FactoryRun.service). */
+  serviced?: Partial<Record<StationId, number>>;
+  /** Where this week's sets per week come from, as factors on the base lot. */
+  throughput: { base: number; material: number; automation: number; staffing: number; events: number; giga: number };
 }
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 
-export function lineFor(levels: Levels, kaizens: readonly KaizenId[]): Line {
-  const lv = (id: keyof Levels) => levels[id] ?? 0;
-  const has = (id: KaizenId) => kaizens.includes(id);
-  const m: Record<StationId, number> = {
-    SOURCE: 0.85 ** lv('sourcing'),
-    CNC: 0.82 ** lv('cnc'),
-    CARVE: 0.82 ** lv('carving'),
-    FINISH: 0.82 ** lv('finishing'),
-    ASSY: 0.82 ** lv('assembly'),
-    TEST: 0.7 ** lv('firmware'),
-    PACK: 0.8 ** lv('packaging'),
+export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week = NORMAL_WEEK): Line {
+  const lv = (id: keyof Levels) => plant.levels[id] ?? 0;
+  const product = PRODUCT[plant.product];
+  const route = routeFor(plant.product, plant.installed, week.material);
+  const cards = kaizens.map((k) => KAIZEN[k]);
+  const onRoute = new Set(route.map((s) => s.id));
+  const material = MATERIAL[week.material];
+  const evs = week.events.map((e) => ({ ...e, def: EVENT[e.id] }));
+  // The option in use for each slot whose station is on the route.
+  const picks: PartOption[] = SLOTS.filter((sl) => onRoute.has(sl.station)).map((sl) => OPTION[week.spec?.[sl.id] ?? STANDARD[sl.id]] ?? OPTION[STANDARD[sl.id]]);
+  const pickAt = new Map(picks.map((o) => [SLOTS.find((sl) => sl.id === o.slot)!.station, o]));
+  const need = staffNeed(route, plant);
+  const workers = plant.workers ?? need;
+  const onSite = Math.max(0, Math.round(workers * evs.reduce((p, e) => p * (e.def.workerMult ?? 1), 1)));
+  const staff = staffEffect(onSite, need);
+  const crew = plant.crew ?? {};
+  const bots = plant.robots ?? {};
+  const n = (x: number | undefined) => x ?? 0;
+  // A manager with nobody to manage adds nothing.
+  const managers = Math.min(n(crew.manager), Math.floor(onSite / CREW.managerSpan));
+  const managerGain = 1 + CREW.managerGain * Math.log2(1 + managers);
+  const botThroughput = 1 + 0.03 * n(bots.agv);
+  const processCut = CREW.engineerDefects ** n(crew.engineer) * 0.97 ** n(bots.tender);
+  const dustCut = 0.95 ** n(bots.roomba);
+
+  const aidsOn = route.filter((a) => a.aids);
+  const m: Record<StationId, number> = {};
+  for (const s of route) {
+    let x = 1;
+    for (const u of UPGRADES) {
+      if (u.cut && (u.cut.stations?.includes(s.id) || u.cut.areas?.includes(s.area))) x *= u.cut.mult ** lv(u.id);
+    }
+    if (s.kind === 'test') x *= 0.7 ** lv('firmware');
+    for (const a of aidsOn) if (a.aids!.stations.includes(s.id)) x *= a.aids!.mult;
+    for (const k of cards) {
+      for (const c of k.cut ?? []) {
+        const hit = c.stations?.includes(s.id) || c.areas?.includes(s.area) || (c.all && s.kind === 'process') || (c.tests && s.kind === 'test');
+        if (hit) x *= c.mult;
+      }
+    }
+    const ws = WORKSHOPS.find((w) => w.id === s.id);
+    if (ws) x *= MK_DEFECTS ** (mkOf(plant, ws.id) - 1);
+    if (s.area === 'WOOD' && s.kind === 'process' && !pickAt.has(s.id)) x *= material.boardDefects;
+    x *= pickAt.get(s.id)?.defects ?? 1;
+    if (s.kind === 'process') x *= staff.defects * processCut;
+    if (s.id === 'SAND' || s.id === 'PAINT' || s.id === 'FINISH') x *= dustCut;
+    for (const e of evs) {
+      if (e.def.allDefects && s.kind === 'process') x *= e.def.allDefects;
+      if (e.def.stationDefects && e.station === s.id) x *= e.def.stationDefects;
+    }
+    for (const g of gigasOf(plant)) {
+      if (g.defectCut && s.kind === 'process' && (g.defectCut.stations?.includes(s.id) || g.defectCut.areas?.includes(s.area))) x *= g.defectCut.mult;
+    }
+    m[s.id] = x;
+  }
+  const evProd = (f: (d: (typeof evs)[number]['def']) => number | undefined) => evs.reduce((p, e) => p * (f(e.def) ?? 1), 1);
+  const automation = 1 + MK_THROUGHPUT * mkSteps(route, plant);
+  const specThroughput = picks.reduce((p, o) => p * o.throughput, 1);
+  const specPrice = picks.reduce((sum, o) => sum + o.price, 0);
+
+  // What each set costs to make: the board stock, then the parts used at each station.
+  const stockMult =
+    evs.reduce((p, e) => p * (e.material === week.material ? (e.def.costMult ?? 1) : 1), 1) *
+    gigaProd(plant, (g) => (g.stockCut?.material === week.material ? g.stockCut.mult : undefined));
+  const costs: CostLine[] = [{ station: null, name: `${material.name} stock`, cost: material.cost * stockMult }];
+  for (const s of route) {
+    const pick = pickAt.get(s.id);
+    const base = pick ? pick.cost : s.cost;
+    if (!base) continue;
+    const mult =
+      evs.reduce((p, e) => p * (e.def.target === 'part' && e.station === s.id ? (e.def.costMult ?? 1) : 1), 1) *
+      gigaProd(plant, (g) => (g.partCut && (g.partCut.all || g.partCut.stations?.includes(s.id)) ? g.partCut.mult : undefined)) *
+      0.98 ** n(bots.mule);
+    costs.push({ station: s.id, name: pick ? `${pick.name} (${SLOTS.find((sl) => sl.id === pick.slot)!.name.toLowerCase()})` : (s.parts ?? s.name), cost: base * mult });
+  }
+  costs.sort((a, b) => b.cost - a.cost);
+  const wageScale = (1 + product.tier / 2) * gigaProd(plant, (g) => g.wageMult);
+  const payroll = {
+    operators: Math.round(workers * STAFF.wage * wageScale),
+    crew: Math.round(ROLES.reduce((sum, r) => sum + n(crew[r.id]) * r.wage, 0) * wageScale),
+    robots: ROBOTS.reduce((sum, r) => sum + n(bots[r.id]) * r.upkeep, 0),
   };
-  if (has('supplier_audit')) m.SOURCE *= 0.5;
-  if (has('fresh_end_mills')) m.CNC *= 0.5;
-  if (has('inlay_gauge')) m.CARVE *= 0.5;
-  if (has('humidity_control')) m.FINISH *= 0.5;
-  if (has('checker_scale')) m.ASSY *= 0.4;
-  if (has('firmware_hotfix')) m.TEST *= 0.5;
-  if (has('label_lock')) m.PACK *= 0.4;
-  if (has('premium_walnut')) m.SOURCE *= 1.2;
-  const all = (has('gemba_walk') ? 0.9 : 1) * (has('overtime') ? 1.1 : 1);
-  for (const s of STATIONS) m[s.id] *= all;
+  const perSet = costs.reduce((sum, c) => sum + c.cost, 0);
+
+  const classBoost: Partial<Record<DefectClass, number>> = {};
+  for (const k of cards) for (const c of k.classDetect?.classes ?? []) classBoost[c] = (classBoost[c] ?? 0) + k.classDetect!.add;
+  const sum = (f: (k: (typeof cards)[number]) => number | undefined) => cards.reduce((s, k) => s + (f(k) ?? 0), 0);
+  const prod = (f: (k: (typeof cards)[number]) => number | undefined) => cards.reduce((p, k) => p * (f(k) ?? 1), 1);
 
   return {
+    product,
+    route,
     defectMult: m,
-    detection: clamp(BASE.detection + 0.06 * lv('firmware') + (has('firmware_hotfix') ? 0.1 : 0), 0, 0.85),
-    reworkSuccess: clamp(BASE.reworkSuccess + 0.08 * lv('quality') + (has('rework_cell') ? 0.15 : 0), 0, 0.8),
-    packCheck: clamp(BASE.packCheck + 0.15 * lv('packaging'), 0, 0.9),
-    margin: BASE.margin + 2 * lv('lean') + (has('premium_walnut') ? 8 : 0),
-    returnCost: BASE.returnCost,
-    lotSize: BASE.lotSize + lv('lean') + (has('overtime') ? 3 : 0),
-    shutdownPct: BASE.shutdownPct + (has('andon_cord') ? 3 : 0),
+    detectBoost:
+      0.06 * lv('firmware') + sum((k) => k.detect) + gigasOf(plant).reduce((d, g) => d + (g.detect ?? 0), 0) +
+      CREW.inspectorDetect * n(crew.inspector) + 0.01 * n(bots.drone),
+    classBoost,
+    reworkSuccess: clamp(BASE.reworkSuccess + 0.08 * lv('quality') + sum((k) => k.rework) + CREW.technicianRework * n(crew.technician), 0, 0.8),
+    packCheck: onRoute.has('PACK') ? clamp(BASE.packCheck + 0.15 * lv('packaging'), 0, 0.9) : 0,
+    // What a shipped set sells for (parts included: see basePrice).
+    margin: Math.round(
+      (basePrice(plant.product) + product.margin * 0.08 * lv('lean') + material.price + specPrice) *
+        prod((k) => k.marginMult) * evProd((d) => d.marginMult) * gigaProd(plant, (g) => g.priceMult),
+    ),
+    returnCost: Math.round(product.returnCost * prod((k) => k.returnMult) * evProd((d) => d.returnMult) * gigaProd(plant, (g) => g.returnMult)),
+    lotSize: Math.max(
+      2,
+      Math.round(
+        (BASE.lotSize + lv('lean') + sum((k) => k.lotSize)) * material.throughput * specThroughput * automation * staff.throughput *
+          managerGain * botThroughput *
+          evProd((d) => d.lotMult) * gigaProd(plant, (g) => g.lotMult),
+      ),
+    ),
+    shutdownPct: BASE.shutdownPct + sum((k) => k.shutdown),
     warnPct: BASE.warnPct,
-    ramp: BASE.ramp * 0.93 ** lv('quality'),
+    ramp: BASE.ramp * 0.96 ** lv('quality'),
+    material,
+    materialCost: Math.round(perSet * 100) / 100,
+    costs,
+    wages: payroll.operators + payroll.crew + payroll.robots,
+    staff: { need, workers, onSite },
+    payroll,
+    throughput: {
+      base: BASE.lotSize + lv('lean') + sum((k) => k.lotSize),
+      material: material.throughput * specThroughput,
+      automation,
+      staffing: staff.throughput * managerGain * botThroughput,
+      events: evProd((d) => d.lotMult),
+      giga: gigaProd(plant, (g) => g.lotMult),
+    },
   };
 }
 
@@ -80,20 +310,41 @@ export function pressure(line: Line, lotNo: number): number {
   return (1 + line.ramp) ** (lotNo - 1);
 }
 
-/** Chance a set picks up a defect at a station on a given lot (for TEST: chance of a false fail). */
+/** Chance a set picks up a defect at a station on a given lot (for a test station: chance of a false fail). */
 export function defectRate(line: Line, station: StationId, lotNo: number): number {
-  return Math.min(0.6, STATION[station].baseDefect * line.defectMult[station] * pressure(line, lotNo));
+  const mult = line.defectMult[station];
+  if (mult === undefined) return 0;
+  // A serviced station is as worn as it was that many weeks earlier.
+  const worn = Math.max(1, lotNo - (line.serviced?.[station] ?? 0));
+  return Math.min(0.6, STATION[station].baseDefect * mult * pressure(line, worn));
+}
+
+/** Chance a test station catches a defect of this class (0 when it does not test for it). */
+export function detectChance(line: Line, station: StationId, cls: DefectClass): number {
+  const base = STATION[station].covers?.[cls];
+  if (base === undefined) return 0;
+  return clamp(base + line.detectBoost + (line.classBoost[cls] ?? 0), 0, BASE.maxDetect);
+}
+
+/** Chance that a defect of this class is caught by some test station after `from` on the route. */
+export function coverage(line: Line, cls: DefectClass, from = -1): number {
+  let miss = 1;
+  line.route.forEach((s, i) => {
+    if (i > from && s.kind === 'test') miss *= 1 - detectChance(line, s.id, cls);
+  });
+  return 1 - miss;
 }
 
 export type Outcome = 'GOOD' | 'REWORKED' | 'SCRAPPED' | 'ESCAPED';
 
 export interface SetResult {
   serial: string;
-  /** Where the set picked up its defect (TEST = a fixture false fail), if it did. */
+  /** Where the set picked up its defect (a test station = a false fail there), if it did. */
   defectAt: StationId | null;
   code: string | null;
-  /** Station that caught it: TEST (fixture) or PACK (label scan). */
-  caughtAt: 'TEST' | 'PACK' | null;
+  cls: DefectClass | null;
+  /** Station that caught it: a test station, or PACK (its own label scan). */
+  caughtAt: StationId | null;
   outcome: Outcome;
 }
 
@@ -108,8 +359,19 @@ export interface LotResult {
   failurePct: number;
   /** The same over the last LOOKBACK_LOTS lots: what the shutdown rule watches. */
   rollingPct: number;
-  /** Profit from this lot: margin on shipped sets minus warranty cost of escapes. */
+  /** Profit from this week: sales minus warranty, material and wages. */
   capital: number;
+  money: { sales: number; warranty: number; materials: number; wages: number };
+  /** Per set this week: what a shipped one sold for, what each one started cost in parts and materials, what a return costs. */
+  price: number;
+  unitCost: number;
+  returnCost: number;
+  material: MaterialId;
+  /** Events that were going on this week. */
+  events: ActiveEvent[];
+  /** What starts next week, if anything. */
+  news: ActiveEvent | null;
+  staff: Line['staff'];
   warning: boolean;
   shutdown: boolean;
 }
@@ -117,35 +379,49 @@ export interface LotResult {
 const round1 = (x: number) => Math.round(x * 10) / 10;
 
 function makeSet(line: Line, lotNo: number, serial: string, rng: Rng): SetResult {
-  const roll = (p: number) => rng() < p;
-  const codeAt = (s: StationId) => {
-    const d = STATION[s].defects;
-    return d[Math.floor(rng() * d.length)].code;
-  };
+  const roll = (p: number) => p > 0 && rng() < p;
   let defectAt: StationId | null = null;
   let code: string | null = null;
-  for (const s of ['SOURCE', 'CNC', 'CARVE', 'FINISH', 'ASSY'] as const) {
-    if (roll(defectRate(line, s, lotNo))) {
-      defectAt = s;
-      code = codeAt(s);
-      break;
+  let cls: DefectClass | null = null;
+  let sealed = false;
+  /** Build steps the set has been through since it picked up its defect. */
+  let stepsSince = 0;
+
+  const caught = (at: StationId, falseFail = false): SetResult => {
+    let save = line.reworkSuccess;
+    if (falseFail) save = Math.max(save, BASE.retestPass);
+    else {
+      // A long run wears the plant out: past a point, rework saves fewer sets every week, so no run lasts for ever.
+      save *= BASE.fatigue ** Math.max(0, lotNo - BASE.fatigueFrom);
+      if (stepsSince === 0) save = Math.min(0.85, save + BASE.earlyCatch);
+      if (sealed && cls !== null && POTTED_CLASSES.includes(cls)) save *= BASE.pottedRework;
+    }
+    return { serial, defectAt, code, cls, caughtAt: at, outcome: roll(save) ? 'REWORKED' : 'SCRAPPED' };
+  };
+
+  for (const s of line.route) {
+    if (s.kind === 'process') {
+      if (defectAt) stepsSince++;
+      else if (roll(defectRate(line, s.id, lotNo))) {
+        const d = s.defects[Math.floor(rng() * s.defects.length)];
+        defectAt = s.id;
+        code = d.code;
+        cls = d.cls ?? null;
+        // The pack station scans its own labels: a caught packing fault is simply repacked.
+        if (s.id === 'PACK' && roll(line.packCheck)) return { serial, defectAt, code, cls, caughtAt: 'PACK', outcome: 'REWORKED' };
+      }
+      if (s.seals) sealed = true;
+    } else if (s.kind === 'test') {
+      if (defectAt && cls) {
+        if (roll(detectChance(line, s.id, cls))) return caught(s.id);
+      } else if (!defectAt && roll(defectRate(line, s.id, lotNo))) {
+        defectAt = s.id;
+        code = s.defects[0].code;
+        return caught(s.id, true);
+      }
     }
   }
-  // Test fixture: catches real defects, and now and then fails a good set.
-  if (defectAt ? roll(line.detection) : roll(defectRate(line, 'TEST', lotNo))) {
-    if (!defectAt) {
-      defectAt = 'TEST';
-      code = 'FIXTURE_FALSE_FAIL';
-    }
-    return { serial, defectAt, code, caughtAt: 'TEST', outcome: roll(line.reworkSuccess) ? 'REWORKED' : 'SCRAPPED' };
-  }
-  if (defectAt) return { serial, defectAt, code, caughtAt: null, outcome: 'ESCAPED' };
-  // Pack & label.
-  if (roll(defectRate(line, 'PACK', lotNo))) {
-    const caught = roll(line.packCheck);
-    return { serial, defectAt: 'PACK', code: codeAt('PACK'), caughtAt: caught ? 'PACK' : null, outcome: caught ? 'REWORKED' : 'ESCAPED' };
-  }
-  return { serial, defectAt: null, code: null, caughtAt: null, outcome: 'GOOD' };
+  return { serial, defectAt, code, cls, caughtAt: null, outcome: defectAt ? 'ESCAPED' : 'GOOD' };
 }
 
 /** Counts of each defect a lot picked up, by station and code (what the MES Pareto uses). */
@@ -171,7 +447,7 @@ export type RunEndReason = 'QUALITY_HOLD' | 'STOPPED';
 export class FactoryRun {
   readonly runId: string;
   readonly seed: number;
-  readonly levels: Levels;
+  plant: Plant;
   private readonly rng: Rng;
   private readonly source: 'web' | 'tool';
   private readonly toolId: string | undefined;
@@ -180,16 +456,108 @@ export class FactoryRun {
   private ended: RunEndReason | null = null;
   private shippedTotal = 0;
   private capitalTotal = 0;
+  private lineCache: Line | null = null;
+  /** The route the MES was last told about. */
+  private reportedRoute = '';
+  private current: MaterialId;
+  private spec: Spec = {};
+  private going: ActiveEvent[] = [];
 
-  constructor(opts: { runId: string; seed: number; levels: Levels; rng: Rng; source: 'web' | 'tool'; toolId?: string }) {
+  constructor(opts: { runId: string; seed: number; plant: Plant; rng: Rng; source: 'web' | 'tool'; toolId?: string; material?: MaterialId; spec?: Spec }) {
     this.runId = opts.runId;
     this.seed = opts.seed;
-    this.levels = { ...opts.levels };
+    this.plant = copyPlant(opts.plant);
     this.rng = opts.rng;
     this.source = opts.source;
     this.toolId = opts.toolId;
+    this.current = opts.material && canUse(this.plant, opts.material) ? opts.material : 'wood';
+    for (const sl of SLOTS) {
+      const id = opts.spec?.[sl.id];
+      if (id && OPTION[id]?.slot === sl.id && canUseOption(this.plant, id)) this.spec[sl.id] = id;
+    }
   }
 
+  /** The option in use for a slot. */
+  optionOf(slot: SlotId): OptionId {
+    return this.spec[slot] ?? STANDARD[slot];
+  }
+  get buildSpec(): Spec {
+    return { ...this.spec };
+  }
+  /** Picks a part option from next week on. */
+  setOption(id: OptionId): void {
+    if (!canUseOption(this.plant, id)) throw new Error(`cannot use ${id}`);
+    this.spec[OPTION[id].slot] = id;
+    this.lineCache = null;
+  }
+  /** What a week on this material and spec is worth: sets made times what each one clears. */
+  private worth(material: MaterialId, spec: Spec): number {
+    const l = lineFor(this.plant, this.picked, { material, spec, events: this.going });
+    return l.lotSize * (l.margin - l.materialCost);
+  }
+  /** For each slot, the usable option that earns the most next week (each judged on its own). */
+  bestSpec(): Spec {
+    const spec: Spec = { ...this.spec };
+    for (const sl of SLOTS) {
+      let best = this.optionOf(sl.id);
+      let bestValue = this.worth(this.current, { ...spec, [sl.id]: best });
+      for (const o of OPTIONS) {
+        if (o.slot !== sl.id || !canUseOption(this.plant, o.id)) continue;
+        const v = this.worth(this.current, { ...spec, [sl.id]: o.id });
+        if (v > bestValue) [best, bestValue] = [o.id, v];
+      }
+      spec[sl.id] = best;
+    }
+    return spec;
+  }
+
+  /**
+   * Swaps in what the plant owns now (bought mid-run): levels, stations, Mk,
+   * staff, materials. The product stays: a run builds one product. Takes
+   * effect from the next week.
+   */
+  refit(plant: Plant): void {
+    this.plant = { ...copyPlant(plant), product: this.plant.product, giga: this.plant.giga };
+    if (!canUse(this.plant, this.current)) this.current = this.bestMaterial();
+    for (const sl of SLOTS) if (!canUseOption(this.plant, this.optionOf(sl.id))) delete this.spec[sl.id];
+    this.lineCache = null;
+  }
+
+  /** The material this week uses. */
+  get material(): MaterialId {
+    return this.current;
+  }
+  /** Events going on in the coming week. */
+  get events(): readonly ActiveEvent[] {
+    return this.going;
+  }
+  get week(): Week {
+    return { material: this.current, spec: this.spec, events: this.going };
+  }
+  /** Whether a material can be picked for the coming week (owned, machines there, supplier up). */
+  materialOk(id: MaterialId): boolean {
+    return canUse(this.plant, id) && !this.going.some((e) => EVENT[e.id].blocksMaterial && e.material === id);
+  }
+  setMaterial(id: MaterialId): void {
+    if (!this.materialOk(id)) throw new Error(`cannot use ${id} this week`);
+    this.current = id;
+    this.lineCache = null;
+  }
+  /** The usable material that would earn the most next week (by sets a week times profit per set). */
+  bestMaterial(): MaterialId {
+    let best: MaterialId = this.current;
+    let bestValue = -Infinity;
+    for (const m of MATERIALS) {
+      if (!this.materialOk(m.id)) continue;
+      const v = this.worth(m.id, this.spec);
+      if (v > bestValue) [best, bestValue] = [m.id, v];
+    }
+    return best;
+  }
+
+  get levels(): Levels {
+    return this.plant.levels;
+  }
   get kaizens(): readonly KaizenId[] {
     return this.picked;
   }
@@ -210,17 +578,63 @@ export class FactoryRun {
     return this.ended;
   }
   get line(): Line {
-    return lineFor(this.levels, this.picked);
+    return (this.lineCache ??= { ...lineFor(this.plant, this.picked, this.week), serviced: this.servicedWeeks });
+  }
+
+  // ---- maintenance: what the plant manager can do about a station in trouble ----
+
+  private servicedWeeks: Partial<Record<StationId, number>> = {};
+
+  /** Weeks of wear a station carries into the coming week. */
+  wearOf(station: StationId): number {
+    return Math.max(0, this.lots.length - (this.servicedWeeks[station] ?? 0));
+  }
+  /** What a service of the station costs now: more the more worn it is, and more for dearer equipment. Null when there is nothing to service. */
+  serviceCost(station: StationId): number | null {
+    const st = STATION[station];
+    const wear = this.wearOf(station);
+    if (!st || st.kind === 'aid' || wear < 2 || !this.line.route.some((s) => s.id === station)) return null;
+    return Math.round((SERVICE.perWeek * TIER_PRICE[st.tier] * wear) / 10) * 10;
+  }
+  /** Services a station: half its wear is gone from next week. Returns what it cost, or null. */
+  service(station: StationId): number | null {
+    const cost = this.serviceCost(station);
+    if (cost === null) return null;
+    this.servicedWeeks = { ...this.servicedWeeks, [station]: (this.servicedWeeks[station] ?? 0) + Math.ceil(this.wearOf(station) / 2) };
+    this.lineCache = null;
+    return cost;
+  }
+  /** The breakdown at a station, if one is on. */
+  breakdownAt(station: StationId): ActiveEvent | undefined {
+    return this.going.find((e) => e.id === 'breakdown' && e.station === station);
+  }
+  repairCost(station: StationId): number | null {
+    return this.breakdownAt(station) ? SERVICE.repair * TIER_PRICE[STATION[station].tier] : null;
+  }
+  /** Calls the repair crew in: the breakdown at the station is over. Returns what it cost, or null. */
+  repair(station: StationId): number | null {
+    const cost = this.repairCost(station);
+    if (cost === null) return null;
+    this.going = this.going.filter((e) => !(e.id === 'breakdown' && e.station === station));
+    this.lineCache = null;
+    return cost;
   }
 
   start(at: number): RunEvent {
-    const upgradeLevels = Object.values(this.levels).reduce((s, n) => s + (n ?? 0), 0);
-    return { type: 'RUN_STARTED', runId: this.runId, seed: this.seed, source: this.source, toolId: this.toolId, upgradeLevels, at };
+    const upgradeLevels = Object.values(this.plant.levels).reduce((s, n) => s + (n ?? 0), 0);
+    const route = this.line.route.map((s) => s.id);
+    this.reportedRoute = route.join();
+    return {
+      type: 'RUN_STARTED', runId: this.runId, seed: this.seed, source: this.source, toolId: this.toolId, upgradeLevels,
+      product: this.plant.product, route, at,
+    };
   }
 
   /** Builds the next lot. Ends the run (and says so in the events) when quality is too poor. */
   nextLot(at: number, cycleMs = 0): { lot: LotResult; events: RunEvent[] } {
     if (this.ended) throw new Error('run is over');
+    // A supplier went down on the material in use and nobody picked another: take the best one left.
+    if (!this.materialOk(this.current)) this.setMaterial(this.bestMaterial());
     const line = this.line;
     const lotNo = this.lots.length + 1;
     const sets: SetResult[] = [];
@@ -237,13 +651,27 @@ export class FactoryRun {
     const recentSets = recent.reduce((s, l) => s + l.sets.length, 0);
     const recentFails = recent.reduce((s, l) => s + l.scrapped + l.escaped, 0);
     const rollingPct = round1((100 * recentFails) / recentSets);
-    const capital = (good + reworked) * line.margin - escaped * line.returnCost;
+    const money = {
+      sales: (good + reworked) * line.margin,
+      warranty: escaped * line.returnCost,
+      materials: Math.round(sets.length * line.materialCost),
+      wages: line.wages,
+    };
+    const capital = money.sales - money.warranty - money.materials - money.wages;
 
     const lot: LotResult = {
       lotNo, sets, good, reworked, scrapped, escaped,
       failurePct: round1((100 * (scrapped + escaped)) / sets.length),
       rollingPct,
       capital,
+      money,
+      price: line.margin,
+      unitCost: line.materialCost,
+      returnCost: line.returnCost,
+      material: this.current,
+      events: this.going.map((e) => ({ ...e })),
+      news: null,
+      staff: line.staff,
       warning: rollingPct >= line.warnPct,
       // Judged only on a full window: one unlucky first lot is not a trend.
       shutdown: lotNo >= LOOKBACK_LOTS && rollingPct >= line.shutdownPct,
@@ -251,15 +679,52 @@ export class FactoryRun {
     this.lots.push(lot);
     this.shippedTotal += good + reworked;
     this.capitalTotal += capital;
+    if (!lot.shutdown) lot.news = this.nextWeek(line.route);
 
+    // A new material or a station bought mid-run changes the route: tell the MES which stations this lot saw.
+    const route = line.route.map((s) => s.id);
+    const changed = route.join() !== this.reportedRoute;
+    this.reportedRoute = route.join();
     const events: RunEvent[] = [
       {
         type: 'LOT_COMPLETED', runId: this.runId, lotNo, sets: sets.length, good, reworked, scrapped, escaped,
-        capital, defects: defectCounts(sets), cycleMs, at,
+        capital, defects: defectCounts(sets), cycleMs, at, ...(changed ? { route } : {}),
       },
     ];
     if (lot.shutdown) events.push(this.end('QUALITY_HOLD', at));
     return { lot, events };
+  }
+
+  /** Ages this week's events and maybe starts a new one for next week. */
+  private nextWeek(route: readonly Station[]): ActiveEvent | null {
+    this.going = this.going.map((e) => ({ ...e, weeksLeft: e.weeksLeft - 1 })).filter((e) => e.weeksLeft > 0);
+    this.lineCache = null;
+    if (this.rng() >= EVENT_CHANCE) return null;
+    const usable = MATERIALS.filter((m) => canUse(this.plant, m.id)).map((m) => m.id);
+    const process = route.filter((s) => s.kind === 'process');
+    const parts = route.filter((s) => (s.cost ?? 0) > 0);
+    const choices = EVENTS.filter((d) => {
+      if (this.going.some((e) => e.id === d.id)) return false;
+      // A supplier only goes down when there is something to switch to.
+      if (d.blocksMaterial) return usable.length >= 2;
+      if (d.target === 'part') return parts.length > 0;
+      return d.target !== 'station' || process.length > 0;
+    });
+    // An automated warehouse keeps buffer stock: shortages are rarer.
+    const weight = (d: (typeof choices)[number]) => d.weight * (d.id === 'part_shortage' ? gigaProd(this.plant, (g) => g.shortageMult) : 1);
+    const total = choices.reduce((s, d) => s + weight(d), 0);
+    let r = this.rng() * total;
+    const def = choices.find((d) => (r -= weight(d)) < 0) ?? choices[choices.length - 1];
+    if (!def) return null;
+    const e: ActiveEvent = { id: def.id, weeksLeft: def.weeks };
+    if (def.target === 'material') {
+      // Bad news hits the material in use; a deal can be on any of them.
+      e.material = def.good ? usable[Math.floor(this.rng() * usable.length)] : this.current;
+    }
+    if (def.target === 'station') e.station = process[Math.floor(this.rng() * process.length)].id;
+    if (def.target === 'part') e.station = parts[Math.floor(this.rng() * parts.length)].id;
+    this.going.push(e);
+    return e;
   }
 
   /** A kaizen card is offered after every KAIZEN_EVERY lots while the factory runs. */
@@ -267,8 +732,10 @@ export class FactoryRun {
     return !this.ended && this.lots.length > 0 && this.lots.length % KAIZEN_EVERY === 0 && this.offerable().length > 0;
   }
 
+  /** Cards this run does not have yet that suit its product. */
   private offerable(): KaizenId[] {
-    return KAIZENS.map((k) => k.id).filter((id) => !this.picked.includes(id));
+    const tier = PRODUCT[this.plant.product].tier;
+    return KAIZENS.filter((k) => (k.tier ?? 0) <= tier && !this.picked.includes(k.id)).map((k) => k.id);
   }
 
   /** Three cards the run does not have yet, in random order. */
@@ -279,6 +746,8 @@ export class FactoryRun {
   pickKaizen(id: KaizenId, at: number): RunEvent {
     if (this.picked.includes(id)) throw new Error(`already have ${id}`);
     this.picked.push(id);
+    this.lineCache = null;
+    this.lineCache = null;
     return { type: 'KAIZEN_PICKED', runId: this.runId, lotNo: this.lots.length, kaizen: id, at };
   }
 
@@ -296,7 +765,7 @@ export class FactoryRun {
   }
 }
 
-/** Plays a whole run with no one watching (headless lines, tests): random kaizen picks. */
+/** Plays a whole run with no one watching (headless lines, tests): random kaizen picks, the best material each week. */
 export function simulateRun(
   run: FactoryRun,
   emit: (e: RunEvent) => void,
@@ -305,6 +774,9 @@ export function simulateRun(
 ): void {
   emit(run.start(clock()));
   while (!run.over) {
+    run.setMaterial(run.bestMaterial());
+    // The part options are settled once, before the first week.
+    if (run.lotsDone === 0) for (const id of Object.values(run.bestSpec())) run.setOption(id);
     if (run.lotsDone >= maxLots) {
       const e = run.stop(clock());
       if (e) emit(e);
@@ -317,3 +789,65 @@ export function simulateRun(
     }
   }
 }
+
+export interface StationHealth {
+  level: 'ok' | 'warn' | 'bad';
+  /** One line for the label, when something is wrong. */
+  issue: string | null;
+  /** Chance of a defect (or a false fail) per set next week, and how many times its week-1 rate that is. */
+  rate: number;
+  timesNew: number;
+  wearWeeks: number;
+  /** Defects it caused (or good sets it failed) last week and over the run. */
+  lastWeek: number;
+  thisRun: number;
+  /** Its most common fault this run. */
+  topFault: { code: string; count: number } | null;
+  breakdown: boolean;
+  repairCost: number | null;
+  serviceCost: number | null;
+}
+
+/** How every station on the line is doing going into the coming week, and what can be done about it (one pass over the run). */
+export function plantHealth(run: FactoryRun): Map<StationId, StationHealth> {
+  const line = run.line;
+  const week = run.lotsDone + 1;
+  const tally = new Map<StationId, { thisRun: number; lastWeek: number; faults: Map<string, number> }>();
+  run.history.forEach((lot, i) => {
+    for (const s of lot.sets) {
+      if (!s.defectAt || !s.code) continue;
+      const t = tally.get(s.defectAt) ?? { thisRun: 0, lastWeek: 0, faults: new Map<string, number>() };
+      t.thisRun++;
+      if (i === run.history.length - 1) t.lastWeek++;
+      t.faults.set(s.code, (t.faults.get(s.code) ?? 0) + 1);
+      tally.set(s.defectAt, t);
+    }
+  });
+  const lastSets = run.history[run.history.length - 1]?.sets.length ?? 0;
+  const fresh = { ...line, serviced: undefined };
+  const out = new Map<StationId, StationHealth>();
+  for (const st of line.route) {
+    const rate = defectRate(line, st.id, week);
+    const base = defectRate(fresh, st.id, 1);
+    const timesNew = base > 0 ? rate / base : 1;
+    const t = tally.get(st.id);
+    const lastWeek = t?.lastWeek ?? 0;
+    const top = t ? [...t.faults].sort((a, b) => b[1] - a[1])[0] : undefined;
+    const breakdown = !!run.breakdownAt(st.id);
+    const hot = lastSets > 0 && lastWeek >= 2 && lastWeek / lastSets >= 0.15;
+    let level: StationHealth['level'] = 'ok';
+    let issue: string | null = null;
+    if (breakdown) [level, issue] = ['bad', 'Broken down: three times its usual defects until it is repaired'];
+    else if (rate >= 0.1) [level, issue] = ['bad', `Failing: ${Math.round(rate * 100)}% of sets ${st.kind === 'test' ? 'are wrongly failed' : 'pick up a defect'} here`];
+    else if (hot) [level, issue] = ['warn', `Trouble last week: ${lastWeek} of ${lastSets} sets`];
+    else if (timesNew >= 3 && rate >= 0.03) [level, issue] = ['warn', `Worn: ${timesNew.toFixed(1)}× its week-1 rate`];
+    out.set(st.id, {
+      level, issue, rate, timesNew, wearWeeks: run.wearOf(st.id), lastWeek, thisRun: t?.thisRun ?? 0,
+      topFault: top ? { code: top[0], count: top[1] } : null,
+      breakdown, repairCost: run.repairCost(st.id), serviceCost: run.serviceCost(st.id),
+    });
+  }
+  return out;
+}
+
+export const stationHealth = (run: FactoryRun, station: StationId): StationHealth | undefined => plantHealth(run).get(station);

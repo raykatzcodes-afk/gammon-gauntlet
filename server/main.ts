@@ -5,8 +5,10 @@
 //   PORT          HTTP port, default 8080
 //   HSMS_PORT     HSMS port, default 5000
 //   STATIC_DIR    built front end to serve, e.g. dist (optional)
+//   LOG_DIR       folder for the running log, game-YYYY-MM-DD.jsonl (default logs; "off" = no log)
 
 import { MemoryStore } from './mes/memoryStore.ts';
+import { RunLog, withRunLog } from './runLog.ts';
 import { MariaDbStore } from './mes/mariaDbStore.ts';
 import { startHost } from './host.ts';
 import { startApi } from './api.ts';
@@ -35,13 +37,23 @@ async function connectStore(): Promise<Store> {
   }
 }
 
-const store = await connectStore();
+const logDir = process.env.LOG_DIR ?? 'logs';
+const runLog = logDir === 'off' ? undefined : new RunLog({ dir: logDir, echo: console.log });
+const base = await connectStore();
+const logged = runLog ? withRunLog(base, runLog) : undefined;
+const store: Store = logged ?? base;
+if (runLog) {
+  runLog.add('mes', 'session', { pid: process.pid, database: url ? 'mariadb' : 'memory' });
+  setInterval(() => logged!.tick(), 60_000).unref();
+  console.log(`running log in ${logDir}/`);
+}
 const host = await startHost({ port: hsmsPort, store });
-const api = await startApi({ port, store, host, staticDir: process.env.STATIC_DIR });
+const api = await startApi({ port, store, host, runLog, staticDir: process.env.STATIC_DIR });
 console.log(`HTTP on ${port}`);
 
 async function shutdown() {
   console.log('shutting down');
+  logged?.tick();
   api.close();
   await host.close();
   await store.close();

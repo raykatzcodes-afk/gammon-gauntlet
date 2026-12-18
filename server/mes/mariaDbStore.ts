@@ -3,21 +3,19 @@
 // lot's defects and run totals are only added when the lot itself is new.
 
 import mysql, { type Pool, type PoolOptions, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
-import type { RunEvent } from '../../src/telemetry/events.ts';
+import { withRoute, type RunEvent } from '../../src/telemetry/events.ts';
 import { migrate } from '../db/migrate.ts';
 import {
   controlChart,
   HIGH_SCORES,
   pareto,
-  pct,
   RECENT_RUNS,
   rty,
   SPC_WINDOW,
-  STATION_ORDER,
+  stationYields,
   type Dashboard,
   type RunRow,
-  type Store,
-} from './store.ts';
+  type Store, LEVEL_BAND, RUN_BAND, THROUGHPUT_MINUTES } from './store.ts';
 
 const time = (ms: number) => new Date(ms);
 const num = (v: unknown) => Number(v ?? 0);
@@ -28,6 +26,7 @@ function runRow(r: RowDataPacket): RunRow {
     source: r.source === 'tool' ? 'tool' : 'web',
     toolId: r.tool_id ? String(r.tool_id) : null,
     status: r.status,
+    product: String(r.product ?? 'classic'),
     upgradeLevels: num(r.upgrade_levels),
     lots: num(r.lots),
     shipped: num(r.shipped),
@@ -51,7 +50,7 @@ export function poolOptions(url: string): PoolOptions {
   };
 }
 
-const RUN_COLUMNS = 'run_id, source, tool_id, status, upgrade_levels, lots, shipped, capital, started_at';
+const RUN_COLUMNS = 'run_id, source, tool_id, status, product, upgrade_levels, lots, shipped, capital, started_at';
 
 export class MariaDbStore implements Store {
   private readonly pool: Pool;
@@ -72,23 +71,41 @@ export class MariaDbStore implements Store {
 
   async record(e: RunEvent): Promise<void> {
     switch (e.type) {
-      case 'RUN_STARTED':
+      case 'RUN_STARTED': {
+        const { product, route } = withRoute(e);
         await this.pool.execute(
-          `INSERT IGNORE INTO runs (run_id, source, tool_id, seed, upgrade_levels, started_at) VALUES (?, ?, ?, ?, ?, ?)`,
-          [e.runId, e.source, e.toolId ?? null, e.seed, e.upgradeLevels, time(e.at)],
+          `INSERT IGNORE INTO runs (run_id, source, tool_id, seed, upgrade_levels, product, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [e.runId, e.source, e.toolId ?? null, e.seed, e.upgradeLevels, product, time(e.at)],
         );
+        if (route.length) {
+          await this.pool.query(
+            `INSERT IGNORE INTO run_stations (run_id, seq, station) VALUES ${route.map(() => '(?, ?, ?)').join(', ')}`,
+            route.flatMap((station, i) => [e.runId, i + 1, station]),
+          );
+        }
         return;
+      }
       case 'LOT_COMPLETED': {
         await this.ensureRun(e.runId, e.at);
         const conn = await this.pool.getConnection();
         try {
           await conn.beginTransaction();
+          // The lot went down the run's latest route, or a new one if it sent one.
+          const [last] = await conn.execute<RowDataPacket[]>(`SELECT COALESCE(MAX(route_no), 0) AS no FROM run_stations WHERE run_id = ?`, [e.runId]);
+          const lastNo = Number(last[0]?.no ?? 0);
+          const routeNo = e.route ? lastNo + 1 : Math.max(1, lastNo);
           const [res] = await conn.execute<ResultSetHeader>(
-            `INSERT IGNORE INTO lots (run_id, lot_no, sets, good, reworked, scrapped, escapes, capital, cycle_ms, completed_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [e.runId, e.lotNo, e.sets, e.good, e.reworked, e.scrapped, e.escaped, e.capital, e.cycleMs, time(e.at)],
+            `INSERT IGNORE INTO lots (run_id, lot_no, route_no, sets, good, reworked, scrapped, escapes, capital, cycle_ms, completed_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [e.runId, e.lotNo, routeNo, e.sets, e.good, e.reworked, e.scrapped, e.escaped, e.capital, e.cycleMs, time(e.at)],
           );
           if (res.affectedRows === 1) {
+            if (e.route?.length) {
+              await conn.query(
+                `INSERT IGNORE INTO run_stations (run_id, route_no, seq, station) VALUES ${e.route.map(() => '(?, ?, ?, ?)').join(', ')}`,
+                e.route.flatMap((station, i) => [e.runId, routeNo, i + 1, station]),
+              );
+            }
             for (const d of e.defects) {
               await conn.execute(`INSERT INTO lot_defects (run_id, lot_no, station, code, count) VALUES (?, ?, ?, ?, ?)`, [
                 e.runId, e.lotNo, d.station, d.code, d.count,
@@ -164,7 +181,8 @@ export class MariaDbStore implements Store {
        FROM runs`,
     );
     const [y] = await this.rows(`SELECT * FROM v_line_yield`);
-    const stations = await this.rows(`SELECT station, defects FROM v_station_yield`);
+    const stations = await this.rows(`SELECT station, sets, defects FROM v_station_yield`);
+    const products = await this.rows(`SELECT * FROM v_product_output ORDER BY capital DESC, product`);
     const codes = await this.rows(`SELECT code, SUM(defects) AS defects FROM v_defect_pareto GROUP BY code`);
     const spc = await this.rows(
       `SELECT run_id, lot_no, failure_pct FROM
@@ -182,12 +200,39 @@ export class MariaDbStore implements Store {
     const recent = await this.rows(`SELECT ${RUN_COLUMNS} FROM runs ORDER BY started_at DESC LIMIT ?`, [RECENT_RUNS]);
     const best = await this.rows(`SELECT ${RUN_COLUMNS} FROM v_high_scores ORDER BY shipped DESC, started_at LIMIT ?`, [HIGH_SCORES]);
 
+    // Insights: all aggregated in the database (a long soak has millions of lots).
+    const [out] = await this.rows(
+      `SELECT COALESCE(SUM(good), 0) AS good, COALESCE(SUM(reworked), 0) AS reworked, COALESCE(SUM(scrapped), 0) AS scrapped,
+              COALESCE(SUM(escapes), 0) AS escapes, COALESCE(SUM(capital), 0) AS capital FROM lots`,
+    );
+    // The last half hour of production, counted back from the newest lot.
+    const perMinute = await this.rows(
+      `SELECT FLOOR(UNIX_TIMESTAMP(completed_at) / 60) AS m, SUM(sets) AS sets, SUM(good + reworked) AS shipped
+       FROM lots
+       WHERE completed_at > (SELECT MAX(completed_at) FROM lots) - INTERVAL ? MINUTE
+       GROUP BY m ORDER BY m`,
+      [THROUGHPUT_MINUTES],
+    );
+    const lengths = await this.rows(
+      `SELECT FLOOR(GREATEST(lots - 1, 0) / ?) * ? + 1 AS band, COUNT(*) AS runs FROM runs WHERE status <> 'RUNNING' GROUP BY band ORDER BY band`,
+      [RUN_BAND, RUN_BAND],
+    );
+    const reasons = await this.rows(`SELECT status, COUNT(*) AS runs FROM runs WHERE status <> 'RUNNING' GROUP BY status ORDER BY status`);
+    const invest = await this.rows(
+      `SELECT FLOOR(upgrade_levels / ?) * ? AS band, COUNT(*) AS runs, AVG(shipped) AS shipped, AVG(lots) AS lots
+       FROM runs WHERE status <> 'RUNNING' GROUP BY band ORDER BY band`,
+      [LEVEL_BAND, LEVEL_BAND],
+    );
+    const lines = await this.rows(
+      `SELECT tool_id, COUNT(*) AS runs, SUM(shipped) AS shipped, SUM(capital) AS capital
+       FROM runs WHERE tool_id IS NOT NULL GROUP BY tool_id ORDER BY shipped DESC, tool_id`,
+    );
+
     const sets = num(y?.sets_started);
-    const defectsAt = new Map(stations.map((s) => [String(s.station), num(s.defects)]));
-    const stationYield = sets === 0 ? [] : STATION_ORDER.map((station) => {
-      const defects = defectsAt.get(station) ?? 0;
-      return { station, sets, defects, yieldPct: pct(sets - defects, sets) };
-    });
+    const stationYield = stationYields(
+      new Map(stations.map((s) => [String(s.station), num(s.sets)])),
+      new Map(stations.map((s) => [String(s.station), num(s.defects)])),
+    );
 
     return {
       kpis: {
@@ -203,6 +248,7 @@ export class MariaDbStore implements Store {
         avgLotsPerRun: Math.round(num(r.avg_lots) * 10) / 10,
       },
       stationYield,
+      products: products.map((p) => ({ product: String(p.product), runs: num(p.runs), setsShipped: num(p.sets_shipped), capital: num(p.capital) })),
       defectPareto: pareto(new Map(codes.map((c) => [String(c.code), num(c.defects)]))),
       spc: controlChart(spc.map((l) => ({ value: num(l.failure_pct), label: `${String(l.run_id).slice(0, 8)} lot ${num(l.lot_no)}` }))),
       kaizens: kaizens.map((k) => ({ kaizen: String(k.kaizen), runs: num(k.runs), avgLots: num(k.avg_lots) })),
@@ -217,6 +263,17 @@ export class MariaDbStore implements Store {
       })),
       recentRuns: recent.map(runRow),
       highScores: best.map(runRow),
+      insights: {
+        outcomes: { good: num(out?.good), reworked: num(out?.reworked), scrapped: num(out?.scrapped), escaped: num(out?.escapes) },
+        capital: num(out?.capital),
+        throughput: perMinute.map((p) => ({ minute: num(p.m) * 60_000, sets: num(p.sets), shipped: num(p.shipped) })),
+        runLengths: lengths.map((l) => ({ from: num(l.band), to: num(l.band) + RUN_BAND - 1, runs: num(l.runs) })),
+        endReasons: reasons.map((x) => ({ reason: x.status === 'STOPPED' ? ('STOPPED' as const) : ('QUALITY_HOLD' as const), runs: num(x.runs) })),
+        investment: invest.map((b) => ({
+          from: num(b.band), to: num(b.band) + LEVEL_BAND - 1, runs: num(b.runs), avgShipped: Math.round(num(b.shipped)), avgLots: Math.round(num(b.lots) * 10) / 10,
+        })),
+        lines: lines.map((l) => ({ toolId: String(l.tool_id), runs: num(l.runs), shipped: num(l.shipped), capital: num(l.capital) })),
+      },
     };
   }
 

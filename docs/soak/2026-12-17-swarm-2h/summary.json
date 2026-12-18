@@ -1,0 +1,102 @@
+{
+  "startedAt": "2026-12-17T20-17-46",
+  "minutesLeft": 0,
+  "bots": [
+    {
+      "id": 1,
+      "strategy": "cheapest",
+      "runs": 57,
+      "bestShipped": 999,
+      "upgradesBought": 45,
+      "restarts": 1
+    },
+    {
+      "id": 2,
+      "strategy": "random",
+      "runs": 55,
+      "bestShipped": 1030,
+      "upgradesBought": 45,
+      "restarts": 2
+    },
+    {
+      "id": 3,
+      "strategy": "cheapest",
+      "runs": 56,
+      "bestShipped": 1043,
+      "upgradesBought": 45,
+      "restarts": 2
+    },
+    {
+      "id": 4,
+      "strategy": "random",
+      "runs": 53,
+      "bestShipped": 1011,
+      "upgradesBought": 45,
+      "restarts": 1
+    },
+    {
+      "id": 5,
+      "strategy": "cheapest",
+      "runs": 57,
+      "bestShipped": 983,
+      "upgradesBought": 45,
+      "restarts": 1
+    },
+    {
+      "id": 6,
+      "strategy": "random",
+      "runs": 55,
+      "bestShipped": 1048,
+      "upgradesBought": 45,
+      "restarts": 1
+    },
+    {
+      "id": 7,
+      "strategy": "cheapest",
+      "runs": 54,
+      "bestShipped": 1086,
+      "upgradesBought": 45,
+      "restarts": 2
+    },
+    {
+      "id": 8,
+      "strategy": "random",
+      "runs": 55,
+      "bestShipped": 1033,
+      "upgradesBought": 45,
+      "restarts": 2
+    },
+    {
+      "id": 9,
+      "strategy": "cheapest",
+      "runs": 54,
+      "bestShipped": 1011,
+      "upgradesBought": 45,
+      "restarts": 0
+    },
+    {
+      "id": 10,
+      "strategy": "random",
+      "runs": 56,
+      "bestShipped": 1037,
+      "upgradesBought": 45,
+      "restarts": 0
+    },
+    {
+      "id": 11,
+      "strategy": "cheapest",
+      "runs": 54,
+      "bestShipped": 997,
+      "upgradesBought": 45,
+      "restarts": 0
+    },
+    {
+      "id": 12,
+      "strategy": "random",
+      "runs": 55,
+      "bestShipped": 1004,
+      "upgradesBought": 45,
+      "restarts": 0
+    }
+  ]
+}

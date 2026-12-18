@@ -1,0 +1,780 @@
+// The line in 3D (three.js): stations on a conveyor that snakes across the
+// floor, sets hopping from one to the next in time with the sim's clock. The
+// sim decides everything (src/factory/sim.ts); this only draws it, with the
+// feedback that makes it satisfying to watch: a squash on every landing, test
+// gates that flash, scrap flung off the belt, shipped sets dropping into the
+// crate with a "+$" pop, a streak counter and a note that climbs with it.
+//
+// three.js draws the shapes; text (station labels, pops, counters) is DOM on
+// top of the canvas, so it stays sharp at any size.
+
+import { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import type { Area, MaterialId, Station } from '../factory/content.ts';
+import type { LotResult, SetResult } from '../factory/sim.ts';
+import { soundOn, useSound } from './sound.ts';
+
+export interface StageState {
+  route: readonly Station[];
+  /** The week being built, or null between weeks. */
+  lot: LotResult | null;
+  /** The sim clock: set j is at station (beat - j). */
+  beat: number;
+  /** How long the sim waits between clock updates, so motion can be drawn smoothly between them. */
+  tickMs: number;
+}
+
+const DX = 1.7;
+const DZ = 3.1;
+const BOARD: Record<MaterialId, number> = {
+  wood: 0x8a5a2b, bamboo: 0xd8c27a, mahogany: 0x6b2e1e, plastic: 0xe9e4d8, metal: 0xb9c2cc, carbon: 0x2a2d33, gemstone: 0x1f8f6a,
+};
+const GOLD = 0xf5c542;
+const RED = 0xe2574a;
+const GREEN = 0x4cb05b;
+const AMBER = 0xe0a531;
+/** A pentatonic scale: every streak note sounds good after the last. */
+const SCALE = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28];
+const STREAK_SHOWN = 3;
+const STREAK_PARTY = 10;
+
+/** Where the camera looks from: a three-quarter view, so every block shows its top, front and side. */
+const VIEW = new THREE.Vector3(0.16, 0.82, 1).normalize();
+
+const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+const smooth = (t: number) => t * t * (3 - 2 * t);
+
+/** Stations per row and rows, for a route this long: one row while it fits, then a snake. */
+export function gridFor(n: number): { cols: number; rows: number } {
+  const cols = n <= 16 ? Math.max(1, n) : Math.max(12, Math.ceil(Math.sqrt(n * 3.4)));
+  return { cols, rows: Math.max(1, Math.ceil(n / cols)) };
+}
+
+/** Height of the stage for a route, in px: it only changes when the number of rows does. */
+export const stageHeight = (n: number) => Math.min(620, 230 + gridFor(n).rows * 80);
+
+class Sfx {
+  muted = false;
+  private ctx: AudioContext | null = null;
+  private last = 0;
+
+  private tone(freq: number, dur: number, type: OscillatorType, vol: number, delay = 0) {
+    if (this.muted) return;
+    try {
+      this.ctx ??= new AudioContext();
+      const t = this.ctx.currentTime + delay;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(vol, t);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    } catch {
+      // No audio device, or the browser has not allowed sound yet.
+    }
+  }
+  /** At 8x many things happen in one frame: one sound per 40 ms is plenty. */
+  private ready(now: number) {
+    if (now - this.last < 40) return false;
+    this.last = now;
+    return true;
+  }
+  ship(streak: number, now: number) {
+    if (!this.ready(now)) return;
+    const step = SCALE[Math.min(streak, SCALE.length - 1)];
+    this.tone(392 * 2 ** (step / 12), 0.12, 'triangle', 0.09);
+  }
+  party() {
+    [0, 4, 7, 12].forEach((s, i) => this.tone(523 * 2 ** (s / 12), 0.25, 'triangle', 0.08, i * 0.06));
+  }
+  fail(now: number) {
+    if (this.ready(now)) this.tone(196, 0.1, 'square', 0.04);
+  }
+  scrap(now: number) {
+    if (this.ready(now)) this.tone(98, 0.22, 'sawtooth', 0.07);
+  }
+  weekDone(good: boolean) {
+    (good ? [0, 7, 12] : [0, -3]).forEach((s, i) => this.tone(330 * 2 ** (s / 12), 0.3, 'sine', 0.09, i * 0.09));
+  }
+}
+
+export type Issues = Record<string, 'warn' | 'bad'>;
+
+interface StationView {
+  group: THREE.Group;
+  base: THREE.MeshStandardMaterial;
+  gate: THREE.MeshStandardMaterial | null;
+  pulse: number;
+  flash: number;
+  flashColour: number;
+}
+
+class LineScene {
+  private renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
+  private centre = new THREE.Vector3();
+  private stationsGroup = new THREE.Group();
+  private stations: StationView[] = [];
+  private path: THREE.Vector3[] = [];
+  private sets: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>[] = [];
+  private crate = new THREE.Group();
+  private cratePulse = 0;
+  private points: THREE.Points;
+  private pPos: Float32Array;
+  private pCol: Float32Array;
+  private pVel: Float32Array;
+  private pLife: Float32Array;
+  private pNext = 0;
+  private routeKey = '';
+  private route: readonly Station[] = [];
+  private lot: LotResult | null = null;
+  private exits: number[] = [];
+  private lastIdx: number[] = [];
+  private beat = -1;
+  private fromBeat = -1;
+  private beatAt = 0;
+  private shown = -1;
+  private shake = 0;
+  private streak = 0;
+  private bestStreak = 0;
+  private lastFrame = 0;
+  private pops = 0;
+  private calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  readonly sfx = new Sfx();
+
+  private canvas: HTMLCanvasElement;
+  private overlay: HTMLElement;
+  private labels: HTMLElement;
+  private streakEl: HTMLElement;
+  private colours: Record<Area, string>;
+
+  constructor(canvas: HTMLCanvasElement, overlay: HTMLElement, labels: HTMLElement, streakEl: HTMLElement, colours: Record<Area, string>) {
+    this.canvas = canvas;
+    this.overlay = overlay;
+    this.labels = labels;
+    this.streakEl = streakEl;
+    this.colours = colours;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x6f6a61, 0.75));
+    const sun = new THREE.DirectionalLight(0xfff4e0, 2.6);
+    sun.position.set(-6, 14, 8);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.left = -40;
+    sun.shadow.camera.right = 40;
+    sun.shadow.camera.top = 30;
+    sun.shadow.camera.bottom = -30;
+    sun.shadow.bias = -0.0005;
+    this.scene.add(sun, sun.target);
+    this.sun = sun;
+
+    // The floor shows only the shadows, so the stage sits on the page in light or dark.
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.ShadowMaterial({ opacity: 0.22 }));
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    this.scene.add(floor, this.stationsGroup, this.crate);
+
+    // A set is a closed backgammon case: a slab with a paler lid line round it.
+    const box = new THREE.BoxGeometry(0.7, 0.2, 0.5);
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.04, 0.52), new THREE.MeshStandardMaterial({ color: 0xf3ead8, roughness: 0.4 }));
+    for (let i = 0; i < 72; i++) {
+      const m = new THREE.Mesh(box, new THREE.MeshStandardMaterial({ roughness: 0.45 }));
+      m.castShadow = true;
+      m.add(trim.clone());
+      m.visible = false;
+      this.sets.push(m);
+      this.scene.add(m);
+    }
+
+    const crateMat = new THREE.MeshStandardMaterial({ color: 0xb98a4a, roughness: 0.8 });
+    const wall = (w: number, d: number, x: number, z: number) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.6, d), crateMat);
+      m.position.set(x, 0.3, z);
+      m.castShadow = true;
+      this.crate.add(m);
+    };
+    wall(1.1, 0.08, 0, 0.5);
+    wall(1.1, 0.08, 0, -0.5);
+    wall(0.08, 1.0, 0.55, 0);
+    wall(0.08, 1.0, -0.55, 0);
+
+    const N = 360;
+    this.pPos = new Float32Array(N * 3).fill(-999);
+    this.pCol = new Float32Array(N * 3);
+    this.pVel = new Float32Array(N * 3);
+    this.pLife = new Float32Array(N);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(this.pPos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(this.pCol, 3));
+    this.points = new THREE.Points(geo, new THREE.PointsMaterial({ size: 5 * this.renderer.getPixelRatio(), vertexColors: true, sizeAttenuation: false }));
+    this.points.frustumCulled = false;
+    this.scene.add(this.points);
+  }
+
+  private sun: THREE.DirectionalLight;
+
+  private stationPos(i: number, cols: number): THREE.Vector3 {
+    const row = Math.floor(i / cols);
+    const c = i % cols;
+    return new THREE.Vector3((row % 2 === 0 ? c : cols - 1 - c) * DX, 0, row * DZ);
+  }
+
+  /** Builds the stations, the belt and the crate for a route. */
+  setRoute(route: readonly Station[]) {
+    const key = route.map((s) => s.id).join();
+    if (key === this.routeKey) return;
+    this.routeKey = key;
+    this.route = route;
+    this.stationsGroup.clear();
+    this.stations = [];
+    const n = route.length;
+    const { cols, rows } = gridFor(n);
+    const pos = route.map((_, i) => this.stationPos(i, cols));
+    const lastRowReversed = (rows - 1) % 2 === 1;
+    const entrance = pos[0].clone().add(new THREE.Vector3(-DX, 0, 0));
+    const exit = pos[n - 1].clone().add(new THREE.Vector3(lastRowReversed ? -DX : DX, 0, 0));
+    this.path = [entrance, ...pos, exit];
+    this.crate.position.copy(exit);
+
+    const beltMat = new THREE.MeshStandardMaterial({ color: 0x33363d, roughness: 0.85 });
+    for (let i = 0; i < this.path.length - 1; i++) {
+      const a = this.path[i];
+      const b = this.path[i + 1];
+      const len = a.distanceTo(b);
+      const belt = new THREE.Mesh(new THREE.BoxGeometry(len, 0.06, 0.5), beltMat);
+      belt.position.copy(a).lerp(b, 0.5).setY(0.03);
+      belt.rotation.y = -Math.atan2(b.z - a.z, b.x - a.x);
+      belt.receiveShadow = true;
+      this.stationsGroup.add(belt);
+    }
+
+    route.forEach((st, i) => {
+      const group = new THREE.Group();
+      group.position.copy(pos[i]);
+      // Process stations wear their area's colour; test stations are dark with a bright gate; aids are small and grey.
+      const area = new THREE.Color(this.colours[st.area]);
+      const colour = st.kind === 'test' ? new THREE.Color(0x2f3640) : st.kind === 'aid' ? area.clone().lerp(new THREE.Color(0x9a9a9a), 0.6) : area;
+      const size = st.kind === 'aid' ? 0.62 : 1.02;
+      const height = st.kind === 'aid' ? 0.22 : 0.34;
+      const baseMat = new THREE.MeshStandardMaterial({ color: colour, roughness: 0.55 });
+      const base = new THREE.Mesh(new THREE.BoxGeometry(size, height, size), baseMat);
+      base.position.y = height / 2;
+      base.castShadow = true;
+      base.receiveShadow = true;
+      group.add(base);
+      // A paler top plate, so the block reads as a machine bed.
+      const top = new THREE.Mesh(
+        new THREE.BoxGeometry(size * 0.86, 0.04, size * 0.86),
+        new THREE.MeshStandardMaterial({ color: (st.kind === 'test' ? area : colour).clone().lerp(new THREE.Color(0xffffff), st.kind === 'test' ? 0.15 : 0.45), roughness: 0.4 }),
+      );
+      top.position.y = height + 0.02;
+      top.receiveShadow = true;
+      group.add(top);
+      let gate: THREE.MeshStandardMaterial | null = null;
+      if (st.kind === 'test') {
+        // A test station is a gate the set passes under; it lights up with the verdict.
+        gate = new THREE.MeshStandardMaterial({ color: 0xe8eef5, emissive: 0x000000, roughness: 0.3 });
+        const post = new THREE.BoxGeometry(0.1, 1.0, 0.1);
+        for (const z of [-0.46, 0.46]) {
+          const p = new THREE.Mesh(post, gate);
+          p.position.set(0, 0.84, z);
+          p.castShadow = true;
+          group.add(p);
+        }
+        const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 1.02), gate);
+        lintel.position.set(0, 1.38, 0);
+        lintel.castShadow = true;
+        group.add(lintel);
+      }
+      this.stationsGroup.add(group);
+      this.stations.push({ group, base: baseMat, gate, pulse: 0, flash: 0, flashColour: GREEN });
+    });
+
+    const min = new THREE.Vector3(Infinity, 0, Infinity);
+    const max = new THREE.Vector3(-Infinity, 0, -Infinity);
+    for (const p of this.path) {
+      min.min(p);
+      max.max(p);
+    }
+    this.bounds = { min, max };
+    this.centre.set((min.x + max.x) / 2, 0, (min.z + max.z) / 2);
+    this.sun.target.position.copy(this.centre);
+    this.sun.position.copy(this.centre).add(new THREE.Vector3(-6, 14, 8));
+    this.resize();
+  }
+
+  private bounds = { min: new THREE.Vector3(), max: new THREE.Vector3(1, 0, 1) };
+
+  resize() {
+    const w = this.canvas.clientWidth || 1;
+    const h = this.canvas.clientHeight || 1;
+    this.renderer.setSize(w, h, false);
+    const aspect = w / h;
+    this.camera.position.copy(this.centre).addScaledVector(VIEW, 60);
+    this.camera.lookAt(this.centre);
+    this.camera.updateMatrixWorld();
+    // Fit the frustum to the line as the camera sees it: the corners of its box, gates and hops included.
+    const inv = this.camera.matrixWorld.clone().invert();
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    const { min, max } = this.bounds;
+    for (const x of [min.x - 1, max.x + 1]) {
+      for (const z of [min.z - 1, max.z + 2.4]) {
+        for (const y of [0, 1.9]) {
+          const v = new THREE.Vector3(x, y, z).applyMatrix4(inv);
+          x0 = Math.min(x0, v.x);
+          x1 = Math.max(x1, v.x);
+          y0 = Math.min(y0, v.y);
+          y1 = Math.max(y1, v.y);
+        }
+      }
+    }
+    let halfW = (x1 - x0) / 2;
+    let halfH = (y1 - y0) / 2;
+    if (halfW / halfH < aspect) halfW = halfH * aspect;
+    else halfH = halfW / aspect;
+    const cx = (x0 + x1) / 2;
+    const cy = (y0 + y1) / 2;
+    this.camera.left = cx - halfW;
+    this.camera.right = cx + halfW;
+    this.camera.top = cy + halfH;
+    this.camera.bottom = cy - halfH;
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
+    this.layoutLabels();
+  }
+
+  private toScreen(p: THREE.Vector3): { x: number; y: number } {
+    const v = p.clone().project(this.camera);
+    return { x: (v.x * 0.5 + 0.5) * this.canvas.clientWidth, y: (-v.y * 0.5 + 0.5) * this.canvas.clientHeight };
+  }
+
+  private layoutLabels() {
+    this.labels.replaceChildren();
+    const names = this.route.length <= 30;
+    this.route.forEach((st, i) => {
+      const at = this.toScreen(this.path[i + 1].clone().add(new THREE.Vector3(0.1, 0, 0.95)));
+      const el = document.createElement('span');
+      el.className = `s3-label ${st.kind}`;
+      el.style.left = `${at.x}px`;
+      el.style.top = `${at.y}px`;
+      el.dataset.id = st.id;
+      el.tabIndex = 0;
+      el.textContent = names ? `${st.icon} ${st.name}` : st.icon;
+      const open = () => this.onHover?.(st.id, at.x, at.y);
+      el.addEventListener('mouseenter', open);
+      el.addEventListener('focus', open);
+      el.addEventListener('mouseleave', () => this.onHover?.(null, 0, 0));
+      el.addEventListener('blur', () => this.onHover?.(null, 0, 0));
+      this.labels.append(el);
+    });
+    this.paintIssues();
+    const crate = this.toScreen(this.path[this.path.length - 1].clone().add(new THREE.Vector3(0, 0, 0.9)));
+    const el = document.createElement('span');
+    el.className = 's3-label crate';
+    el.style.left = `${crate.x}px`;
+    el.style.top = `${crate.y}px`;
+    el.textContent = '📦 Shipping';
+    this.labels.append(el);
+  }
+
+  /** Called when the pointer or the keyboard lands on a station's label, or leaves it. */
+  onHover: ((id: string | null, x: number, y: number) => void) | null = null;
+  private issues: Issues = {};
+
+  /** Marks the stations in trouble: on their labels, and with a glow on their blocks. */
+  setIssues(issues: Issues) {
+    this.issues = issues;
+    this.paintIssues();
+  }
+  private paintIssues() {
+    for (const el of this.labels.querySelectorAll<HTMLElement>('[data-id]')) {
+      const level = this.issues[el.dataset.id!];
+      el.classList.toggle('warn', level === 'warn');
+      el.classList.toggle('bad', level === 'bad');
+    }
+  }
+
+  private pop(at: THREE.Vector3, text: string, cls: string) {
+    if (this.pops > 28) return;
+    const p = this.toScreen(at);
+    const el = document.createElement('span');
+    el.className = `s3-pop ${cls}`;
+    el.style.left = `${p.x}px`;
+    el.style.top = `${p.y}px`;
+    el.textContent = text;
+    this.pops++;
+    el.addEventListener('animationend', () => {
+      el.remove();
+      this.pops--;
+    });
+    this.overlay.append(el);
+  }
+
+  private burst(at: THREE.Vector3, colour: number, count: number, power = 1) {
+    if (this.calm) return;
+    const c = new THREE.Color(colour);
+    for (let k = 0; k < count; k++) {
+      const i = this.pNext;
+      this.pNext = (this.pNext + 1) % this.pLife.length;
+      const a = Math.random() * Math.PI * 2;
+      const r = (0.6 + Math.random()) * power;
+      this.pPos.set([at.x, at.y + 0.3, at.z], i * 3);
+      this.pVel.set([Math.cos(a) * r, 2.4 + Math.random() * 2 * power, Math.sin(a) * r], i * 3);
+      // Confetti: every few sparks take another colour.
+      const tint = colour === GOLD && k % 4 === 0 ? new THREE.Color().setHSL(Math.random(), 0.8, 0.6) : c;
+      this.pCol.set([tint.r, tint.g, tint.b], i * 3);
+      this.pLife[i] = 0.7 + Math.random() * 0.4;
+    }
+  }
+
+  private setStreak(n: number) {
+    this.streak = n;
+    this.bestStreak = Math.max(this.bestStreak, n);
+    if (n < STREAK_SHOWN) {
+      this.streakEl.classList.remove('on');
+      return;
+    }
+    this.streakEl.textContent = `×${n} streak`;
+    this.streakEl.classList.add('on');
+    // Restart the punch animation.
+    this.streakEl.classList.remove('punch');
+    void this.streakEl.offsetWidth;
+    this.streakEl.classList.add('punch');
+  }
+
+  /** A set reached a station: the station answers. */
+  private land(set: SetResult, k: number, now: number) {
+    const st = this.route[k];
+    const view = this.stations[k];
+    if (!st || !view) return;
+    view.pulse = 1;
+    const here = this.path[k + 1];
+    if (st.kind === 'test') {
+      const caught = set.caughtAt === st.id;
+      view.flash = 1;
+      view.flashColour = caught ? RED : GREEN;
+      if (caught) {
+        this.sfx.fail(now);
+        if (set.outcome === 'REWORKED') {
+          this.pop(here, set.defectAt === st.id ? 'retest ✓' : 'reworked', 'amber');
+          this.burst(here, AMBER, 8, 0.6);
+        }
+      }
+    } else if (set.defectAt === st.id) {
+      this.burst(here, RED, 5, 0.5);
+    }
+  }
+
+  private leave(set: SetResult, lot: LotResult, at: THREE.Vector3, now: number) {
+    if (set.outcome === 'SCRAPPED') {
+      this.pop(at, `SCRAP −$${lot.unitCost.toFixed(0)}`, 'red');
+      this.burst(at, RED, 16);
+      this.sfx.scrap(now);
+      this.shake = this.calm ? 0 : 0.22;
+      this.setStreak(0);
+      return;
+    }
+    const crate = this.path[this.path.length - 1];
+    this.cratePulse = 1;
+    this.setStreak(this.streak + 1);
+    this.pop(crate, `+$${lot.price}`, 'gold');
+    this.burst(crate, GOLD, 10 + Math.min(14, this.streak));
+    this.sfx.ship(this.streak, now);
+    if (this.streak > 0 && this.streak % STREAK_PARTY === 0) {
+      this.pop(crate.clone().add(new THREE.Vector3(0, 1.2, 0)), `${this.streak} IN A ROW!`, 'party');
+      this.burst(crate, GOLD, 60, 1.6);
+      this.sfx.party();
+    }
+  }
+
+  private startLot(lot: LotResult) {
+    this.lot = lot;
+    const index = new Map(this.route.map((s, i) => [s.id, i]));
+    const n = this.route.length;
+    // Where each set leaves the belt: the end, or the test that scrapped it.
+    this.exits = lot.sets.map((s) => (s.outcome === 'SCRAPPED' && s.caughtAt ? (index.get(s.caughtAt) ?? n - 1) : n - 1));
+    this.lastIdx = lot.sets.map(() => -2);
+    this.beat = -1;
+    this.fromBeat = -1;
+    this.shown = -1;
+  }
+
+  private endLot(lot: LotResult) {
+    this.lot = null;
+    for (const m of this.sets) m.visible = false;
+    const mid = this.centre.clone().setY(1.5);
+    this.pop(mid, `Week ${lot.lotNo}: ${lot.capital < 0 ? '−' : '+'}$${Math.abs(lot.capital).toLocaleString()}`, lot.capital < 0 ? 'week bad' : 'week');
+    if (lot.escaped > 0) this.pop(this.path[this.path.length - 1], `↩ ${lot.escaped} returned −$${(lot.escaped * lot.returnCost).toLocaleString()}`, 'red');
+    this.sfx.weekDone(lot.capital >= 0);
+    if (lot.capital >= 0) this.burst(mid, GOLD, 40, 1.8);
+  }
+
+  frame(now: number, state: StageState) {
+    const dt = Math.min(0.05, (now - this.lastFrame) / 1000 || 0.016);
+    this.lastFrame = now;
+    this.setRoute(state.route);
+
+    if (state.lot !== this.lot) {
+      if (this.lot) this.endLot(this.lot);
+      if (state.lot) this.startLot(state.lot);
+    }
+    const lot = this.lot;
+    if (lot) {
+      // Glide from the last clock value to the new one over one sim tick.
+      if (state.beat !== this.beat) {
+        this.fromBeat = this.shown;
+        this.beat = state.beat;
+        this.beatAt = now;
+      }
+      this.shown = this.fromBeat + (this.beat - this.fromBeat) * clamp01((now - this.beatAt) / Math.max(16, state.tickMs));
+      // A touch brighter than the raw material, so sets stand out from the stations.
+      const board = new THREE.Color(BOARD[lot.material]).lerp(new THREE.Color(0xffffff), 0.18);
+      const n = this.route.length;
+      lot.sets.forEach((set, j) => {
+        const mesh = this.sets[j];
+        if (!mesh) return;
+        const p = this.shown - j;
+        const last = this.exits[j];
+        const scrapped = set.outcome === 'SCRAPPED';
+        const end = scrapped ? last + 1.1 : n;
+        // What the set passed since the last frame.
+        const idx = Math.min(Math.floor(p), last);
+        if (idx > this.lastIdx[j]) {
+          for (let k = Math.max(this.lastIdx[j] + 1, idx - 2, 0); k <= idx; k++) this.land(set, k, now);
+          this.lastIdx[j] = idx;
+        }
+        if (p >= end && this.lastIdx[j] < 9999) {
+          this.lastIdx[j] = 9999;
+          this.leave(set, lot, this.path[last + 1], now);
+        }
+        if (p <= -1 || p >= end) {
+          mesh.visible = false;
+          return;
+        }
+        mesh.visible = true;
+        const hop = this.calm ? 0 : 1;
+        if (scrapped && p > last) {
+          // Flung off the belt, tumbling.
+          const q = p - last;
+          const from = this.path[last + 1];
+          mesh.position.set(from.x + q * 0.6, 0.45 + Math.sin(Math.min(1, q) * Math.PI) * 1.4 * hop - q * q * 0.5, from.z - q * 2.4);
+          mesh.rotation.set(q * 7, q * 4, q * 5);
+          mesh.scale.setScalar(Math.max(0.2, 1 - q * 0.6));
+        } else {
+          const i = Math.floor(p);
+          const f = p - i;
+          const a = this.path[i + 1];
+          const b = this.path[Math.min(i + 2, this.path.length - 1)];
+          const shipping = i >= n - 1;
+          const t = smooth(f);
+          const arc = Math.sin(f * Math.PI) * (shipping ? 1.1 : 0.42) * hop;
+          mesh.position.set(a.x + (b.x - a.x) * t, 0.5 + arc - (shipping ? t * 0.25 : 0), a.z + (b.z - a.z) * t);
+          // Squash on landing, stretch at the top of the hop.
+          const squash = hop * (f < 0.18 ? 0.3 * (1 - f / 0.18) : 0);
+          const stretch = hop * Math.sin(f * Math.PI) * 0.12;
+          mesh.scale.set(1 + squash * 0.5 - stretch * 0.3, 1 - squash + stretch, 1 + squash * 0.5 - stretch * 0.3);
+          if (shipping) mesh.scale.multiplyScalar(1 - Math.max(0, f - 0.6) * 1.6);
+          mesh.rotation.set(0, shipping ? f * 3 : 0, Math.sin(f * Math.PI * 2) * 0.08 * hop);
+        }
+        // A set carrying a defect shows it; a reworked one turns amber.
+        const defectAt = set.defectAt ? this.route.findIndex((s) => s.id === set.defectAt) : -1;
+        const caughtAt = set.caughtAt ? this.route.findIndex((s) => s.id === set.caughtAt) : -1;
+        const col = mesh.material.color;
+        col.copy(board);
+        if (caughtAt >= 0 && p >= caughtAt && set.outcome === 'REWORKED') col.lerp(new THREE.Color(AMBER), 0.55);
+        else if (defectAt >= 0 && p >= defectAt) col.lerp(new THREE.Color(RED), 0.6);
+      });
+    }
+
+    // A station in trouble glows: red and pulsing when it is failing, a steady amber when it is worn.
+    this.stations.forEach((s, i) => {
+      const level = this.issues[this.route[i]?.id];
+      if (level === 'bad') s.base.emissive.setHex(RED).multiplyScalar(this.calm ? 0.45 : 0.3 + 0.3 * Math.sin(now / 160));
+      else if (level === 'warn') s.base.emissive.setHex(AMBER).multiplyScalar(0.28);
+      else s.base.emissive.setHex(0x000000);
+    });
+    // Everything springs back to rest.
+    for (const s of this.stations) {
+      if (s.pulse > 0.001) {
+        s.pulse *= Math.exp(-dt * 12);
+        const k = this.calm ? 0 : s.pulse;
+        s.group.scale.set(1 + k * 0.1, 1 - k * 0.22, 1 + k * 0.1);
+      }
+      if (s.gate && s.flash > 0.001) {
+        s.flash *= Math.exp(-dt * 6);
+        s.gate.emissive.setHex(s.flashColour).multiplyScalar(s.flash * 1.6);
+      }
+    }
+    if (this.cratePulse > 0.001) {
+      this.cratePulse *= Math.exp(-dt * 10);
+      const k = this.calm ? 0 : this.cratePulse;
+      this.crate.scale.set(1 + k * 0.18, 1 - k * 0.2, 1 + k * 0.18);
+    }
+    let alive = false;
+    for (let i = 0; i < this.pLife.length; i++) {
+      if (this.pLife[i] <= 0) continue;
+      alive = true;
+      this.pLife[i] -= dt;
+      this.pVel[i * 3 + 1] -= 9 * dt;
+      for (let a = 0; a < 3; a++) this.pPos[i * 3 + a] += this.pVel[i * 3 + a] * dt;
+      if (this.pLife[i] <= 0 || this.pPos[i * 3 + 1] < 0) {
+        this.pLife[i] = 0;
+        this.pPos[i * 3 + 1] = -999;
+      }
+    }
+    if (alive || this.pDirty) {
+      this.points.geometry.attributes.position.needsUpdate = true;
+      this.points.geometry.attributes.color.needsUpdate = true;
+      this.pDirty = alive;
+    }
+    // A short, small shake when a set is scrapped.
+    this.camera.position.copy(this.centre).addScaledVector(VIEW, 60);
+    if (this.shake > 0.002) {
+      this.shake *= Math.exp(-dt * 14);
+      this.camera.position.x += (Math.random() - 0.5) * this.shake;
+      this.camera.position.y += (Math.random() - 0.5) * this.shake;
+    }
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private pDirty = false;
+
+  /** Longest run of shipped sets with nothing scrapped, this run. */
+  get best() {
+    return this.bestStreak;
+  }
+
+  dispose() {
+    this.renderer.dispose();
+    this.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      m.geometry?.dispose?.();
+      const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+      else mat?.dispose?.();
+    });
+  }
+}
+
+/** The 3D line. `state` is read every frame; the counters and buttons are ordinary DOM on top. */
+export function Stage3D(p: {
+  state: StageState;
+  colours: Record<Area, string>;
+  shipped: number;
+  scrapped: number;
+  returns: number;
+  /** Shown in the bottom-left corner: the set being built. */
+  preview?: React.ReactNode;
+  /** Stations in trouble, by id. */
+  issues?: Issues;
+  /** What to show in the card that opens when a station is pointed at. */
+  station?: (id: string) => React.ReactNode;
+  children?: React.ReactNode;
+}) {
+  const canvas = useRef<HTMLCanvasElement | null>(null);
+  const overlay = useRef<HTMLDivElement | null>(null);
+  const labels = useRef<HTMLDivElement | null>(null);
+  const streak = useRef<HTMLDivElement | null>(null);
+  const scene = useRef<LineScene | null>(null);
+  const state = useRef(p.state);
+  state.current = p.state;
+  const [sound, toggle] = useSound();
+  const [failed, setFailed] = useState(false);
+  // The station card: opens when a label is pointed at, and stays until another station is pointed at,
+  // the pointer leaves the stage, or Escape is pressed. (Nothing closes it under the pointer after a repair.)
+  const [card, setCard] = useState<{ id: string; x: number; y: number } | null>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setCard(null);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  useEffect(() => {
+    if (!canvas.current || !overlay.current || !labels.current || !streak.current) return;
+    let s: LineScene;
+    try {
+      s = new LineScene(canvas.current, overlay.current, labels.current, streak.current, p.colours);
+    } catch {
+      // No WebGL (an old machine, a locked-down browser): the station grid below still shows the line.
+      setFailed(true);
+      return;
+    }
+    scene.current = s;
+    s.sfx.muted = !soundOn();
+    s.onHover = (id, x, y) => {
+      if (id !== null) setCard({ id, x, y });
+    };
+    let raf = 0;
+    const loop = (now: number) => {
+      raf = requestAnimationFrame(loop);
+      // Not drawn while the tab or the factory view is hidden.
+      if (canvas.current?.offsetParent) s.frame(now, state.current);
+    };
+    raf = requestAnimationFrame(loop);
+    const ro = new ResizeObserver(() => s.resize());
+    ro.observe(canvas.current);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      s.dispose();
+      scene.current = null;
+    };
+    // The scene is built once; it reads everything else from `state` each frame.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (scene.current) scene.current.sfx.muted = !sound;
+  }, [sound]);
+
+  const issueKey = JSON.stringify(p.issues ?? {});
+  useEffect(() => {
+    scene.current?.setIssues(JSON.parse(issueKey) as Issues);
+  }, [issueKey]);
+
+  return (
+    <div className="stage3d" style={{ height: stageHeight(p.state.route.length) }} onMouseLeave={() => setCard(null)}>
+      <canvas ref={canvas} aria-label="The production line, in 3D" />
+      <div className="s3-labels" ref={labels} />
+      <div className="s3-overlay" ref={overlay} aria-hidden />
+      <div className="s3-streak" ref={streak} aria-hidden />
+      <div className="s3-counts">
+        <span className="good">
+          <b>{p.shipped}</b> shipped
+        </span>
+        <span className="scrap">
+          <b>{p.scrapped}</b> scrapped
+        </span>
+        <span className="bad">
+          <b>{p.returns}</b> returned
+        </span>
+      </div>
+      {card && p.station && (
+        <div
+          className={`s3-card ${card.y > 190 ? 'above' : 'below'}`}
+          style={{ left: `clamp(150px, ${card.x}px, calc(100% - 150px))`, top: card.y }}
+          role="dialog"
+          aria-label="Station status"
+        >
+          {p.station(card.id)}
+        </div>
+      )}
+      {p.preview && <div className="s3-preview">{p.preview}</div>}
+      <div className="s3-tools">
+        <button onClick={toggle} aria-pressed={!sound} title="Mute or unmute the game's sound (M)">
+          {sound ? '🔊 Mute' : '🔇 Unmute'}
+        </button>
+        {p.children}
+      </div>
+      {failed && <p className="s3-failed">3D is not available in this browser: use “Station details” for the line.</p>}
+    </div>
+  );
+}

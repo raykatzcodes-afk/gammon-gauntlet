@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createServer, connect, type AddressInfo } from 'node:net';
 import { A, B, BOOLEAN, decode, encode, I2, L, toSml, U1, U2, U4, type Item } from './secs2.ts';
 import { decodeFrames, encodeFrame, HsmsConnection, SType } from './hsms.ts';
-import { alarmReport, eventReport, fromClock, hostCommand, parseAlarm, parseEventReport, parseHostCommand, toClock } from './gem.ts';
+import { alarmReport, CEID, eventReport, fromClock, hostCommand, parseAlarm, parseEventReport, parseHostCommand, toClock } from './gem.ts';
 import type { RunEvent } from '../../src/telemetry/events.ts';
 
 describe('SECS-II items', () => {
@@ -88,7 +88,10 @@ describe('GEM reports', () => {
 
   it('round-trips every run event through S6F11', () => {
     const events: RunEvent[] = [
-      { type: 'RUN_STARTED', runId: 'r-1', seed: 4000000000, source: 'tool', toolId: 'LINE-03', upgradeLevels: 7, at },
+      {
+        type: 'RUN_STARTED', runId: 'r-1', seed: 4000000000, source: 'tool', toolId: 'LINE-03', upgradeLevels: 7,
+        product: 'milspec', route: ['SOURCE', 'PASTE', 'SPI', 'GASKET', 'PRESS', 'IPTEST', 'TEST', 'PACK'], at,
+      },
       {
         type: 'LOT_COMPLETED', runId: 'r-1', lotNo: 4, sets: 10, good: 6, reworked: 2, scrapped: 1, escaped: 1,
         capital: -15, cycleMs: 5600,
@@ -103,6 +106,13 @@ describe('GEM reports', () => {
       const wire = decode(encode(eventReport(9, e)));
       expect(parseEventReport(wire, 'LINE-03')).toEqual(e);
     }
+  });
+
+  it('reads a run start from a line older than 0.3.0 as a classic run', () => {
+    const old = L(U4(1), U4(CEID.RUN_STARTED), L(L(U4(101), L(A(toClock(at)), A('r-2'), U4(5), U2(0)))));
+    expect(parseEventReport(decode(encode(old)), 'LINE-01')).toMatchObject({
+      type: 'RUN_STARTED', product: 'classic', route: ['SOURCE', 'CNC', 'CARVE', 'FINISH', 'ASSY', 'TEST', 'PACK'],
+    });
   });
 
   it('encodes alarms and host commands', () => {

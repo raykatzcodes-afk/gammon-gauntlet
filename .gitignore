@@ -38,3 +38,9 @@ docs/study-guide.html
 coverage
 reports
 .npm
+
+# Swarm soak-test output
+captures
+
+# Soak data kept in the repo (docs/soak/<run>/), logs included
+!docs/soak/**/*.log
