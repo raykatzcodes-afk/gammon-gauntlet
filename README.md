@@ -3,7 +3,87 @@
 A manufacturing shop-floor simulation for a small factory that makes **backgammon sets**, with a roguelike
 upgrade loop and high scores on top. You do not play much: press **Go** and watch the line run.
 
-## The game
+**Contents:** [Quick start](#quick-start) · [Player's guide](#players-guide) · [The rules in full](#the-rules-in-full) ·
+[The plant systems](#the-plant-systems-around-it) · [Install](#install) · [Run it](#run-it) · [Tests](#tests) ·
+[Database](#database) · [Where things are](#where-things-are)
+
+## Quick start
+
+Three ways to run it, from least to most. All need the code and, for the first two, Node 24 (see [Install](#install)).
+
+| You want | Commands | Then open |
+|---|---|---|
+| **Just to play** | `npm install` then `npm run dev` | http://localhost:5173 |
+| **To play with the MES dashboard** (data kept in memory) | `npm run server` in one terminal, `npm run dev` in another | http://localhost:5173, dashboard tab |
+| **The whole factory in Docker**: front end, backend, a MariaDB cluster with failover, analytics, two automatic lines | `docker compose up --build` (needs only Docker; the first build takes a few minutes) | http://localhost:8080 |
+
+In Docker, everything you play is stored in MariaDB and survives restarts. To get a stack of your own with an
+empty database and no automatic lines: `npm run stack -- up play --lines 0`, then open the address it prints
+(http://localhost:18000 for the first one). More in [Run it](#run-it) and [docs/DATABASE.md](docs/DATABASE.md).
+
+## Player's guide
+
+**In one sentence:** you manage a factory that makes backgammon sets; each week the line builds a batch, some
+sets come out wrong, and you spend what you earn on a better line before bad quality shuts the plant down.
+**Your score is the sets shipped in one run.**
+
+### Your first run
+
+1. Press **▶ Go**. Week 1 runs by itself: about 10 sets travel down the line, station by station.
+2. Read the **weekly report** when the line stops: sets made, money in and out, what went wrong and at which
+   station, and what is coming next week.
+3. Press **▶ Start week 2** (on the stage and under the report). Tick **Auto-continue weeks** if you would rather
+   watch; the **1× 2× 4× 8×** buttons set the speed, and **M** turns the sound on and off.
+4. Every 2 weeks you must **pick 1 of 3 upgrade cards** before the next week starts. A card lasts until the run ends.
+5. Open the **shop** whenever you like, also in the middle of a run. What you buy is on the line from next week.
+6. The run ends in a **quality hold** (below). You get a **run review** saying why, keep your bank, and press
+   **▶ Start next run** with a stronger plant.
+
+### What happens to a set
+
+| A set is | Meaning | Money |
+|---|---|---|
+| **Good** | Right first time | You are paid its margin |
+| **Reworked** | A test caught a fault and it was fixed | Paid, after the rework |
+| **Scrapped** | A test caught a fault that could not be fixed | You lose the parts |
+| **Escape** | No test caught the fault: a customer gets it and sends it back | You pay the return, the costliest outcome |
+
+**Quality hold:** when scrapped sets plus escapes reach **20% of the last 3 weeks' sets**, the plant is shut
+down and the run is over. The gauge above the line shows where you stand. Defect rates climb a little every
+week, so a line that is fine in week 3 is not fine in week 15 unless you improve it.
+
+### What to spend on
+
+| Shop tab | What it does for you |
+|---|---|
+| **Test stations** | Catch a class of defect (solder, seal, RF...) before it ships. The cure for escapes |
+| **Process aids** | Cut the defects other stations make (nitrogen reflow, ESD floor...) |
+| **Tools & machines** | Each step's machine has three tiers: more sets, fewer defects, fewer people, new options |
+| **Plant improvements** | 13 improvements, 5 levels each, that last from run to run |
+| **Board materials**, **Parts & finishes** | The build spec: what a set costs to make, what it sells for, how hard it is to build |
+| **Staff**, **Robots** | A short-handed line makes fewer sets and more defects |
+| **Giga projects** (between runs only) | Big permanent projects: own sawmill, second shift, clean room, lights-out factory |
+
+Between runs you can also tool up for the next **product**: classic hardwood, then smart LED, tracked travel,
+mil-spec sealed and autonomous magnetic. Each is harder to make and worth more.
+
+### Things worth knowing
+
+- **Escapes hurt most.** The **coverage panel** between runs shows how much of each defect class your tests
+  catch and which test would close a gap. Buy that test first.
+- **Put a test right after the step that makes the fault.** Rework is easy there, and rarely works on an
+  electronics fault once the set has been potted.
+- **Tests can fail a good set.** Such a set usually passes its retest; it is the price of testing.
+- **Stations wear.** Click **Station details** to see a station's readings and health; **Service** takes off
+  half its wear, **Repair** ends a breakdown at once.
+- **Events** start in about 4 weeks out of 10 and last 1-4 weeks: part shortage, tariff, supplier down,
+  breakdown, flu; also bulk deals, rush orders and a visiting master. During a **company holiday** the
+  🎰 roulette table opens in the shop: up to 10 spins with your own bank.
+- **A few shop items are on sale** after each run (a dot marks the tab).
+- **Your progress is saved in the browser** (bank, upgrades, high scores). The **MES dashboard** tab shows the
+  plant's record: yield by station, the defect Pareto, a control chart and the high scores, when a server is running.
+
+## The rules in full
 
 The factory builds one of five products a run, each harder to make and worth more:
 
@@ -153,9 +233,39 @@ npm run stack -- up soak-1            # a stack of its own for a run: own ports,
 npm run stack -- down soak-1
 ```
 
-Then open http://localhost:8080 (game) or http://localhost:8080/#mes. The API is also on 8081, the database nodes
-on 3311-3314 and the analytics node on 3315 (this PC only). Logs and database backups land in `shared/<stack>/`.
-What each container does, how failover works and how to try it: [docs/DATABASE.md](docs/DATABASE.md).
+Then open http://localhost:8080 (game) or http://localhost:8080/#mes.
+
+| In Docker | Default stack | A stack from `npm run stack -- up <name>` |
+|---|---|---|
+| Game and dashboard (front end) | http://localhost:8080 | the address it prints, from 18000 |
+| MES API (backend) | http://localhost:8081/api/health | next port up (18001) |
+| HSMS, where lines connect | localhost:5000 | 18002 |
+| Database nodes `db-1` .. `db-4` | localhost:3311-3314 | 18011-18014 |
+| Analytics node (ColumnStore) | localhost:3315 | 18015 |
+| Logs and database backups | `shared/default/` | `shared/<name>/` |
+
+Everyday commands:
+
+```bash
+docker compose ps                         # every container, its state and ports
+docker compose logs -f backend            # follow one service (db-failover shows the cluster's decisions)
+docker compose down                       # stop; the data stays in Docker's volumes
+docker compose down -v                    # stop and delete the data: a fresh database next time
+npm run stack -- list                     # every stack started with npm run stack, and its ports
+npm run stack -- up play --lines 0        # a stack with an empty database and no automatic lines, to play in
+```
+
+See what the database collected (account `mes`, password `mes-dev-password`, database `mes`; the same settings
+work in a GUI such as DBeaver or HeidiSQL on host `127.0.0.1` and the port above):
+
+```bash
+docker compose exec db-1 mariadb -umes -pmes-dev-password mes -e "SELECT run_id, stack, product, outcome, lots, shipped, line_yield_pct FROM run_results ORDER BY result_id DESC LIMIT 10"
+```
+
+Try the failover: `docker kill gammon-gauntlet-db-1-1` while a run is going. The game pauses for a few seconds
+and carries on with a backup as the new primary; `docker start gammon-gauntlet-db-1-1` brings the old one back as
+a backup. What each container does, how failover and backups work, and the limits:
+[docs/DATABASE.md](docs/DATABASE.md). The database passwords in `docker-compose.yml` are for development.
 
 ## Tests
 
