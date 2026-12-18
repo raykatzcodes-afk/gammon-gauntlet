@@ -1,24 +1,32 @@
 # CI: the GitLab pipeline
 
-`.gitlab-ci.yml` runs **72 jobs** on every merge request and on the default branch (67 must pass; 5 are
-report-only or early warnings and are marked `allow_failure`). Each job group exists because it can fail for a
-reason the others would not catch. The GitHub Actions workflow (`.github/workflows/ci.yml`) is unchanged and
-still runs on GitHub.
+`.gitlab-ci.yml` runs **78 jobs** (73 must pass; 5 are report-only or early warnings and are marked
+`allow_failure`). Each job group exists because it can fail for a reason the others would not catch. The
+GitHub Actions workflow (`.github/workflows/ci.yml`) is unchanged and still runs on GitHub.
+
+**When it runs:** only when something lands on the default branch (`main`): a merge, or a direct push. The
+"Run pipeline" button (Build > Pipelines) starts one by hand. Nothing else does: no merge request pipelines,
+no branch or tag pipelines, no schedules. Every run is the whole pipeline, soak and Docker included, and a
+later merge does not cancel an earlier merge's pipeline. `pipeline-triggers` fails if that ever changes.
+Because it runs after the merge, a red pipeline means `main` is broken and needs a fix-forward or a revert;
+GitHub Actions on the PR is what checks a change before it merges.
 
 Jobs use `needs:` so the pipeline is a DAG: nearly everything starts at once, and only the Docker jobs wait
 (for `hadolint`, then for the image). npm downloads are cached per `package-lock.json` (filled by `npm-cache`,
-pulled by everything else), all jobs are `interruptible`, and a new push cancels the old pipeline.
+pulled by everything else).
 
 ## What each job catches
 
-### lint (9 jobs)
+### lint (11 jobs)
 
 | Job | Fails when |
 |---|---|
 | `npm-cache` | `npm ci` would change `package.json` / `package-lock.json`, the installed tree is invalid (`npm ls`), or the lockfile is not v3. Also fills the npm cache. |
 | `eslint` | typescript-eslint and react-hooks rules (bugs, not style; `eslint.config.js`). No Prettier: it would reformat most files, so formatting is not checked. |
-| `git-hygiene` | Conflict markers or trailing whitespace in any tracked file, CRLF line endings (the repo is edited on Windows; `.gitattributes` says LF), tracked files over 512 KiB, `.env`/key files. |
-| `node-versions` | The Node major in `engines`, the Dockerfile stages, `@types/node`, GitHub Actions and this file disagree. |
+| `git-hygiene` | Conflict markers or trailing whitespace in any tracked file, CRLF line endings (the repo is edited on Windows; `.gitattributes` says LF), tracked files over 512 KiB. |
+| `tracked-files` | Git tracks a private or secret file, now or anywhere in the history: anything `.gitignore` ignores (the private interview-prep docs), interview or study-guide docs anywhere, `.env` files, keys. Paths only; contents are never read or printed. |
+| `pipeline-triggers` | The pipeline gains any trigger besides merges to the default branch and the manual button (MR, schedule, API, job-level `rules`, auto-cancel). |
+| `node-versions` | The Node major in `engines`, the Dockerfile stages, `@types/node`, `.nvmrc`, GitHub Actions and this file disagree, or a required GitLab job runs a Node below `engines` (Node 22 may only be tested as allowed-to-fail). |
 | `runtime-deps` | Code the production image runs imports a devDependency (the image installs with `--omit=dev`), an undeclared package, or a file the Dockerfile's runtime stage does not copy; or a dependency nothing imports. Catches "works in dev, crashes in the image" without building it. |
 | `migrations-lint` | Migration files are misnamed, misnumbered (two branches both adding `003_`), not newline-terminated, destructive without an `-- allow-destructive:` note, or an **already-merged migration was edited or deleted** (it would never reach existing databases: `migrate.ts` applies each file once by name). |
 | `hadolint` | Dockerfile lint (`.hadolint.yaml`). |
@@ -30,7 +38,7 @@ pulled by everything else), all jobs are `interruptible`, and a new push cancels
 `typecheck: [app | node | server | test]`, one per tsconfig, so the failing project is obvious. `test`
 (`tsconfig.test.json`, new) covers the server tests and `ci/` scripts, which no tsconfig checked before.
 
-### unit (15 jobs), Node 24, UTC, each with its own JUnit report
+### unit (19 jobs), Node 24, UTC, each with its own JUnit report
 
 | Job | Area |
 |---|---|
@@ -42,13 +50,17 @@ pulled by everything else), all jobs are `interruptible`, and a new push cancels
 | `unit: [gem-reports]` | CLOCK, S6F11 round trip of every event, alarms, host commands |
 | `unit: [telemetry-validation]` | `parseEvent`: what the MES accepts and rejects |
 | `unit: [mes-memory-store]` | Memory store KPIs, Pareto, I-chart |
-| `unit: [http-api]` | `/api/events` validation and limits, dashboard, 503 without a host, static serving, path traversal |
+| `unit: [http-api]` | `/api/events` validation and limits, dashboard, 503 without a host, 404 for a line that is not connected, static serving, path traversal |
+| `unit: [line-ids]` | Scaled lines picking the same device id (collision odds for 6 lines, seeded start-ups, valid MES tool ids) |
+| `unit: [hsms-host]` | A stale HSMS link taking a reconnected tool offline |
+| `unit: [db-connection]` | `DATABASE_URL` options (TLS for MySQL 8, multi-statements, UTC) not reaching mysql2; no database needed |
+| `unit: [migration-sql]` | Reserved words as unquoted identifiers in migrations; `v_*` views not matching the reporting contract or missing a column the store reads; no database needed |
 | `unit-node26` | The whole suite on Node 26 (next LTS line) |
 | `unit-node22` | The whole suite on Node 22 (**allowed to fail**: works today, but `engines` promises only >=24). Node 20 cannot strip types and is not tested. |
 | `unit-timezone: [America/Los_Angeles / Asia/Kolkata / Pacific/Kiritimati]` | Local-time bugs (negative, half-hour and +14 h offsets) |
-| `coverage` | Coverage of `src/factory`, `src/telemetry`, `server` below 65 % lines/functions/statements or 60 % branches (today about 73 %). Cobertura report feeds the MR diff view. |
+| `coverage` | Coverage of `src/factory`, `src/telemetry`, `server` below 65 % lines/functions/statements or 60 % branches (today about 73 %). Cobertura report attached to the pipeline. |
 
-Each area job also fails if its test-name filter matches fewer than 2 tests (`ci/assert-junit.ts`), so renaming a
+Each area job also fails if its test-name filter matches no test (`ci/assert-junit.ts`), so renaming a
 `describe` cannot silently turn a job into a no-op.
 
 ### soak (12 jobs)
@@ -64,7 +76,7 @@ a mid-upgraded and a maxed factory. About 10-25 s each.
 | Job | Fails when |
 |---|---|
 | `db-store: [mariadb:10.6 / 10.11 / 11.4 / 11.8, mysql:8.0 / 8.4]` | The MES store (idempotent writes, dashboard SQL) misbehaves on that server |
-| `db-migrations: [same six]` | A fresh database does not migrate, a re-run is not a no-op, a half-applied deploy cannot finish, the view migration cannot be re-run, a `v_*` view loses or renames a column BI tools import (`server/db/migrate.test.ts`) |
+| `db-migrations: [same six]` | A fresh database does not migrate, a re-run is not a no-op, a half-applied deploy cannot finish, the view migration cannot be re-run, two MES instances migrating at once collide, a `v_*` view loses or renames a column BI tools import (`server/db/migrate.test.ts`) |
 | `db-strict-sql` | SQL that only works because MariaDB is lenient: `ONLY_FULL_GROUP_BY`, `STRICT_ALL_TABLES`, `ANSI_QUOTES` |
 | `db-lts-canary` | `mariadb:lts` (floating): early warning, **allowed to fail** |
 | `hsms-e2e: [1 / 4 lines]` | The MES and N real `tools/line.ts` processes over HSMS (no Docker): every line online with its own id, runs finished, lots in the dashboard, hold alarms, an S2F41 START reaching a line, a dropped line going OFFLINE, no S9Fx or rejected reports in the logs |
@@ -96,18 +108,29 @@ image does: types, immutable caching of hashed assets, SPA fallback, API alongsi
 | `npm-audit-prod` | Any known vulnerability in production dependencies |
 | `npm-audit-dev` | Moderate+ vulnerability in dev tooling (**report only**) |
 | `licenses` | A production dependency is not permissively licensed (MIT, ISC, Apache-2.0, BSD...), or a dev one is not permissive/MPL-2.0, or a package has no license |
-| `semgrep-sast` | GitLab SAST template (Free tier: report artifact; the MR security widget needs Ultimate). Report only. |
+| `semgrep-sast` | GitLab SAST template (Free tier: report artifact; the security dashboards need Ultimate). Report only. |
 | `secret_detection` | GitLab Secret Detection template. Report only on Free. |
 
 GitLab's Dependency Scanning template is Ultimate-only, so it is not included; `npm-audit-prod` covers
 dependencies.
 
-## Bug found while building this
+## Findings and their regression tests
 
-`compose-smoke: [6]` would have been flaky, and it was the code, not the test: each scaled line picked a random
-HSMS session id from 1-99, and that id becomes the tool id, so with five lines two collided about 10 % of the
-time and the MES merged them into one tool. Lines now draw from 1-65534, and the host no longer lets a stale
-link mark a reconnected tool offline (separate commit).
+Everything that failed or was flagged while building the pipeline has a test that fails if it comes back
+(each was proved by planting the bug and watching the test fail):
+
+| Finding | Test | Job |
+|---|---|---|
+| Scaled lines drew device ids from 1-99: with 5 lines two collided ~10 % of the time and merged in the MES (fixed) | `tools/device.test.ts` | `unit: [line-ids]` |
+| A stale HSMS link marked a reconnected tool OFFLINE (fixed) | `server/host.test.ts` | `unit: [hsms-host]` |
+| MySQL 8 refuses a plain `mysql://` login on a fresh server (`caching_sha2_password`); TLS in the URL is the fix (documented) | `server/mes/connection.test.ts` | `unit: [db-connection]`, plus `db-*: [mysql:8.0 / 8.4]` connecting over TLS |
+| Column `escaped` is a reserved word and broke MariaDB (fixed in PR #1) | `server/db/schema.test.ts` (reserved words) | `unit: [migration-sql]` |
+| `v_high_scores` lacked `status`, which the store reads (fixed in PR #1) | `server/db/schema.test.ts` (view columns) | `unit: [migration-sql]`, `db-migrations` |
+| Private files (interview prep, study guide) must stay out of git; `.env` and keys too | `ci/check-tracked-files.ts` | `tracked-files` |
+| Node 22 works but is not promised by `engines` | `ci/check-versions.ts` | `node-versions` |
+| Commands to a line that is not connected answered 500 instead of 404 (fixed) | `server/api.test.ts` | `unit: [http-api]` |
+| Two MES instances on a fresh database both ran migration 001; the second crashed (fixed with a migration lock) | `server/db/migrate.test.ts` | `db-migrations` (all six servers) |
+| A test-name filter that stops matching would turn a unit job into a silent no-op | `ci/assert-junit.ts` | every `unit` job |
 
 ## Run it locally
 
@@ -129,7 +152,7 @@ Or run the jobs themselves with [gitlab-ci-local](https://github.com/firecow/git
 (`npm i -g gitlab-ci-local`):
 
 ```bash
-gitlab-ci-local --list                                  # validates the YAML and lists the 72 jobs
+gitlab-ci-local --list                                  # validates the YAML and lists the 78 jobs
 gitlab-ci-local --force-shell-executor --concurrency 1 --state-dir ../glcl-state eslint 'unit: [secs2-codec]'
 ```
 
@@ -152,51 +175,48 @@ The code stays on GitHub; GitLab only runs the pipeline.
 
    ```bash
    git remote add gitlab git@gitlab.com:<you>/gammon-gauntlet.git
-   git push gitlab main
-   git push gitlab ci/gitlab          # or any branch, then open a merge request on GitLab to get an MR pipeline
+   git push gitlab main               # runs the pipeline on the current main
    ```
 
-   After that, `git push gitlab <branch>` whenever you want a pipeline. Pushing a branch with no open MR runs
-   nothing (workflow rules); open the MR, or use Build > Pipelines > Run pipeline.
-4. Optional: Build > Pipeline schedules > New schedule (e.g. nightly on `main`).
+4. After each merge on GitHub, send `main` to GitLab; that push is what runs the pipeline:
 
-**Option B: "Run CI/CD for external repository"** connects the GitHub repo and mirrors it, and reports
-pipeline status back to GitHub commits and PRs. On gitlab.com this needs **Premium** (pull mirroring); on the
-Free tier use option A.
+   ```bash
+   git checkout main && git pull && git push gitlab main
+   ```
+
+   Pushing any other branch to GitLab, or opening a merge request there, runs nothing. To re-run without a new
+   merge (for example after a runner hiccup), use Build > Pipelines > Run pipeline on `main`.
+
+**Option B: "Run CI/CD for external repository"** connects the GitHub repo and mirrors it, so a merge on GitHub
+reaches GitLab's `main` without step 4 and runs the pipeline, with status reported back to GitHub. On gitlab.com
+this needs **Premium** (pull mirroring); on the Free tier use option A.
 
 ## Runner minutes
 
 GitLab.com Free includes **400 compute minutes a month** on instance runners (small Linux runners count 1:1).
-Rough cost of one full pipeline:
+The pipeline runs once per merge to `main`, always in full. Rough cost of one run:
 
 | Group | Jobs | Minutes |
 |---|---|---|
-| lint + typecheck + security | 18 | ~15 |
-| unit | 15 | ~15 |
+| lint + typecheck + security | 20 | ~16 |
+| unit | 19 | ~19 |
 | soak | 12 | ~15 |
 | integration (database images, e2e) | 17 | ~25 |
 | build | 3 | ~4 |
 | Docker (build, smoke, restart) | 7 | ~25 |
-| **Total** | **72** | **~100** |
+| **Total** | **78** | **~105 per merge** |
 
-Wall-clock time is much lower (about 8-10 minutes) because jobs run in parallel, but minutes add up per job, so
-the free quota covers about **four full pipelines a month**. Big matrices are what burn them. If that is too
-many:
+Wall-clock time is about 8-10 minutes because jobs run in parallel, but minutes add up per job: the free quota
+covers about **three merges a month** (3 x ~105 = ~315 minutes; a fourth would go over). Big matrices are what
+cost the most: the database matrix (14 jobs, ~20 minutes), the seed soak (12 jobs, ~15) and the Docker jobs
+(7 jobs, ~25). If you merge more often than that:
 
-- Run the soak, the full database matrix, the Compose matrix and `compose-restart` only on the default branch
-  and on a nightly schedule. Add to those jobs:
-
-  ```yaml
-  rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_PIPELINE_SOURCE == "schedule"
-  ```
-
-  and keep one representative per group on MRs (e.g. `db-store: [mariadb:11.8]`, `compose-smoke: [3]`, one
-  soak shard). That brings an MR pipeline to roughly 35 jobs / 40 minutes.
-- Or run database and Docker jobs only when their files change (`rules: changes: [server/**, Dockerfile,
-  docker-compose.yml, package-lock.json]`).
-- Or register your own runner (`gitlab-runner` with the Docker executor, privileged for the dind jobs) on a
-  machine you have; its minutes are free.
+- Merge in batches: one merge with several changes costs one pipeline.
+- Register your own runner (`gitlab-runner` with the Docker executor, privileged for the dind jobs) on a
+  machine you have; its minutes are free and nothing else in the pipeline changes.
+- Or buy extra compute minutes on gitlab.com.
+- Shrinking a matrix (fewer database versions or soak shards) also saves minutes, at the cost of what it would
+  have caught; edit the `parallel: matrix` lists rather than adding `rules`, which `pipeline-triggers` rejects.
 
 ## Pinned versions
 

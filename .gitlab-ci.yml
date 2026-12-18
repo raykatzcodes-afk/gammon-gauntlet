@@ -7,18 +7,14 @@
 workflow:
   name: "$CI_COMMIT_REF_NAME: $CI_COMMIT_TITLE"
   rules:
-    # Merge requests get an MR pipeline; their branch does not also get a branch pipeline.
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
-      when: never
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - if: $CI_COMMIT_TAG
-    - if: $CI_PIPELINE_SOURCE == "schedule"
+    # Only when something lands on the default branch (a merge or a direct push),
+    # plus the "Run pipeline" button for a manual run. No merge request, branch,
+    # tag, schedule or API pipelines: nothing else ever starts one.
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "web"
-    - if: $CI_PIPELINE_SOURCE == "api"
   auto_cancel:
-    # A new push cancels the older pipeline's interruptible jobs.
-    on_new_commit: interruptible
+    # Every merge gets its whole pipeline: a later merge does not cancel it.
+    on_new_commit: none
 
 stages:
   - lint
@@ -63,14 +59,12 @@ variables:
   DB_HOST: db
   DB_PORT: "3306"
   DB_URL_PARAMS: ""
-  # Let the SAST / secret detection templates run in merge request pipelines too.
-  AST_ENABLE_MR_PIPELINES: "true"
   SAST_EXCLUDED_PATHS: "spec, test, tests, tmp, node_modules, dist, coverage, .npm"
   FF_USE_FASTZIP: "true"
 
 default:
   image: $NODE_IMAGE
-  interruptible: true
+  interruptible: false
   timeout: 20 minutes
   retry:
     max: 1
@@ -183,6 +177,13 @@ tracked-files:
   script:
     - node ci/check-tracked-files.ts --history
 
+pipeline-triggers:
+  # This pipeline runs only on merges to the default branch (and the manual button).
+  stage: lint
+  needs: []
+  script:
+    - node ci/check-triggers.ts
+
 node-versions:
   stage: lint
   needs: []
@@ -203,8 +204,8 @@ migrations-lint:
     GIT_DEPTH: "0"
   script:
     - |
-      if [ -n "$CI_MERGE_REQUEST_DIFF_BASE_SHA" ]; then export MIGRATIONS_BASE="$CI_MERGE_REQUEST_DIFF_BASE_SHA"
-      elif [ -n "$CI_COMMIT_BEFORE_SHA" ] && [ "$CI_COMMIT_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then export MIGRATIONS_BASE="$CI_COMMIT_BEFORE_SHA"
+      # What the merge changed: the default branch before this push.
+      if [ -n "$CI_COMMIT_BEFORE_SHA" ] && [ "$CI_COMMIT_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then export MIGRATIONS_BASE="$CI_COMMIT_BEFORE_SHA"
       fi
     - node ci/check-migrations.ts
 

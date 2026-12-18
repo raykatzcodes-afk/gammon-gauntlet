@@ -89,7 +89,7 @@ TEST_MIGRATE_DATABASE_URL=mysql://user:pass@localhost:3306/scratch2 npx vitest r
 CI (`.github/workflows/ci.yml`) runs the type check and every test, including the MariaDB store against a real
 MariaDB 11 service container, then builds the Docker image and smoke-tests the Compose stack: lines must reach
 the MES over HSMS and their lots must show up in the dashboard. `.gitlab-ci.yml` is a larger GitLab pipeline
-(MariaDB 10.6-11.8 and MySQL 8.0/8.4, Node 22/24/26, seed soak, Docker smoke tests, security scans); see
+that runs on every merge to `main` (MariaDB 10.6-11.8 and MySQL 8.0/8.4, Node 22/24/26, seed soak, Docker smoke tests, security scans); see
 [docs/CI.md](docs/CI.md).
 
 ## Database
