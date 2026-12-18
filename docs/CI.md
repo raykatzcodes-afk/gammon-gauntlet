@@ -2,7 +2,8 @@
 
 `.gitlab-ci.yml` runs **78 jobs** (73 must pass; 5 are report-only or early warnings and are marked
 `allow_failure`). Each job group exists because it can fail for a reason the others would not catch. The
-GitHub Actions workflow (`.github/workflows/ci.yml`) is unchanged and still runs on GitHub.
+GitHub Actions workflow (`.github/workflows/ci.yml`) runs on every push and pull request, before a merge (see
+below).
 
 **When it runs:** only when something lands on the default branch (`main`): a merge, or a direct push. The
 "Run pipeline" button (Build > Pipelines) starts one by hand. Nothing else does: no merge request pipelines,
@@ -10,6 +11,13 @@ no branch or tag pipelines, no schedules. Every run is the whole pipeline, soak 
 later merge does not cancel an earlier merge's pipeline. `pipeline-triggers` fails if that ever changes.
 Because it runs after the merge, a red pipeline means `main` is broken and needs a fix-forward or a revert;
 GitHub Actions on the PR is what checks a change before it merges.
+
+**Before a merge (GitHub Actions):** the `checks` job runs the fast GitLab checks on every pull request, in
+about a minute: lockfile consistency, `tracked-files` (private files, whole history), git hygiene,
+`pipeline-triggers`, `node-versions`, `runtime-deps`, `migrations-lint` (against the PR's base), ESLint,
+shellcheck, `npm-audit-prod`, `licenses`, and the production build with `bundle-budget`. The `test` job runs
+typecheck and every unit test plus the MariaDB integration tests, and `docker` runs the compose smoke test.
+Make `checks`, `test` and `docker` required in GitHub branch protection so a red PR can't merge.
 
 Jobs use `needs:` so the pipeline is a DAG: nearly everything starts at once, and only the Docker jobs wait
 (for `hadolint`, then for the image). npm downloads are cached per `package-lock.json` (filled by `npm-cache`,
