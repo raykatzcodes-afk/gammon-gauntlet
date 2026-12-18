@@ -14,7 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
-import { allPorts, chooseSlot, composeArgs, DEFAULT_STACK, describeStack, portsFor, stackEnv, stackFor, stackName, upArgs, type Stack, type UpOptions } from './stackCore.ts';
+import { sharedFolders, allPorts, chooseSlot, composeArgs, DEFAULT_STACK, describeStack, portsFor, stackEnv, stackFor, stackName, upArgs, type Stack, type UpOptions } from './stackCore.ts';
 
 const ROOT = join(import.meta.dirname, '..');
 const SHARED = join(ROOT, 'shared');
@@ -60,6 +60,8 @@ export function docker(s: Stack, args: string[], quiet = false): { code: number;
 
 export async function up(run: string, o: UpOptions = {}, quiet = false): Promise<Stack> {
   const s = await resolveStack(run);
+  // Ours before Docker can make them root's (F-021).
+  for (const dir of sharedFolders(s)) mkdirSync(join(ROOT, dir), { recursive: true });
   const r = docker(s, upArgs(s, o), quiet);
   if (r.code !== 0) throw new Error(`docker compose up failed for stack ${s.name}\n${r.out}`);
   return s;
@@ -69,8 +71,20 @@ export async function up(run: string, o: UpOptions = {}, quiet = false): Promise
 export async function down(run: string, purge = false, quiet = false): Promise<void> {
   const s = await resolveStack(run);
   docker(s, composeArgs(s, 'down', '-v', '--remove-orphans'), quiet);
-  if (purge) rmSync(join(SHARED, s.name), { recursive: true, force: true });
+  if (purge) purgeShared(s);
   else rmSync(fileOf(s.name), { force: true }); // the ports are free again; the logs and backups are kept
+}
+
+/** Deletes a stack's shared folder. On Linux the containers' files in it are root's: then a container deletes them. */
+function purgeShared(s: Stack) {
+  const dir = join(SHARED, s.name);
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch (e) {
+    if (!['EACCES', 'EPERM', 'ENOTEMPTY'].includes((e as { code?: string }).code ?? '')) throw e;
+    spawnSync('docker', ['run', '--rm', '--user', 'root', '--entrypoint', 'sh', '-v', `${SHARED}:/shared`, 'gammon-gauntlet:local', '-c', `rm -rf '/shared/${s.name}'`], { stdio: 'ignore' });
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /** Waits until the stack's API answers (through the front end, so both are up). */

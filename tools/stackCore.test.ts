@@ -2,9 +2,9 @@
 // (the arithmetic of tools/stack.ts, no Docker needed).
 
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { allPorts, chooseSlot, composeArgs, containerOf, describeStack, portsFor, projectOf, stackEnv, stackFor, stackName, upArgs } from './stackCore.ts';
+import { sharedFolders, allPorts, chooseSlot, composeArgs, containerOf, describeStack, portsFor, projectOf, stackEnv, stackFor, stackName, upArgs } from './stackCore.ts';
 
 const compose = readFileSync(join(import.meta.dirname, '..', 'docker-compose.yml'), 'utf8');
 
@@ -70,6 +70,26 @@ describe('a stack for each run', () => {
     expect(upArgs(s, { lines: 5, analytics: false, build: true }).slice(7)).toEqual(['--build', '--scale', 'line=5', '--scale', 'db-analytics=0', '--scale', 'db-analytics-loader=0']);
     // The services it scales away are in the compose file under those names.
     for (const service of ['line', 'db-analytics', 'db-analytics-loader']) expect(compose).toMatch(new RegExp(`^  ${service}:$`, 'm'));
+  });
+
+  it('F-021: the shared folder and its parts are made by us, never left for Docker to make as root', () => {
+    // On Linux, Docker makes a missing bind-mount folder itself, owned by root. GitHub's runner ran
+    // `docker compose up` first, so shared/ and shared/default were root's, and the failover drill could not
+    // make shared/failover-drill (EACCES, PR #7). Windows hides this: Docker Desktop's folders are the user's.
+    const root = join(import.meta.dirname, '..');
+    // shared/ itself comes with the checkout...
+    expect(existsSync(join(root, 'shared', '.gitkeep'))).toBe(true);
+    const ignore = readFileSync(join(root, '.gitignore'), 'utf8');
+    expect(ignore).toMatch(/^shared\/\*$/m);
+    expect(ignore).toMatch(/^!shared\/\.gitkeep$/m);
+    // ...a stack's folders are made before Docker is started...
+    expect(sharedFolders(stackFor('soak-1', 1))).toEqual(['./shared/soak-1', './shared/soak-1/logs', './shared/soak-1/backups']);
+    const tool = readFileSync(join(root, 'tools', 'stack.ts'), 'utf8');
+    expect(tool).toMatch(/sharedFolders\(/);
+    // ...and CI makes the default stack's before plain `docker compose up`.
+    const ci = readFileSync(join(root, '.github', 'workflows', 'ci.yml'), 'utf8');
+    expect(ci.indexOf('mkdir -p shared/default/logs shared/default/backups')).toBeGreaterThan(0);
+    expect(ci.indexOf('mkdir -p shared/default/logs shared/default/backups')).toBeLessThan(ci.indexOf('docker compose up -d --build'));
   });
 
   it('says where everything is', () => {

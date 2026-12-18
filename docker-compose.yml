@@ -271,12 +271,12 @@ services:
       - backend
 
   # ---------------------------------------------------------------- shared folder
-  # Makes the shared folder's parts before anything writes to them, and gives the
-  # logs to the user the Node services run as. Runs once and exits.
+  # Makes the shared folder's parts if they are not there and lets every service write to
+  # them (the Node services are not root; the folder stays the host user's). Runs once and exits.
   shared-init:
     <<: *backend-image
     user: root
-    command: ["sh", "-c", "mkdir -p /shared/logs /shared/backups && chown node:node /shared/logs && chmod 0775 /shared/logs /shared/backups"]
+    command: ["sh", "-c", "mkdir -p /shared/logs /shared/backups && chmod 0777 /shared/logs /shared/backups"]
     volumes:
       - ${GG_SHARED:-./shared/default}:/shared
     healthcheck:

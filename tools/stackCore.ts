@@ -120,3 +120,10 @@ export function describeStack(s: Stack): string[] {
     `  shared     ${s.shared}/logs, ${s.shared}/backups`,
   ];
 }
+
+/**
+ * The folders of a stack's shared folder, parents first. They are made before Docker starts: a bind-mount folder
+ * that is missing is made by Docker itself, and on Linux that makes it root's, where the user who started the
+ * stack can then neither write nor clean up (finding F-021).
+ */
+export const sharedFolders = (s: Stack): string[] => [s.shared, `${s.shared}/logs`, `${s.shared}/backups`];

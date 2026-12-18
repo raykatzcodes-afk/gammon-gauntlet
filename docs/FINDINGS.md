@@ -55,6 +55,7 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-018 | Database failover | After the primary database was killed, writes waited 20-36 s instead of about 8 s: looking up the dead node's name again on every retry starved the lookups of the healthy nodes | Fixed (on `feature/db-cluster`) | `server/db/cluster/failover.test.ts`, `failover.docker.test.ts` |
 | F-019 | Tests | `store.test.ts` and `routes.test.ts` emptied and filled the same test database at the same time: 3 MariaDB tests failed whenever both ran together on a fast machine | Fixed (on `feature/db-cluster`) | `server/mes/connection.test.ts` |
 | F-020 | CI | The restart smoke test expected the log to say `migrated` exactly twice; with 5 migration files it could only fail (the GitLab job had never run) | Fixed (on `feature/db-cluster`) | `ci/checks.test.ts` |
+| F-021 | CI / Docker | On Linux the shared folder was made by Docker as root, so the failover drill could not make its own folder in it (EACCES on GitHub, PR #7) | Fixed (on `feature/db-cluster`) | `tools/stackCore.test.ts` |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -388,3 +389,16 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
 - **Test:** `F-020: the restart check does not assume how many migrations there are`.
 - **Fix:** the script counts the lines before the restart and requires the same count after.
   `LINES=2 sh ci/compose-smoke.sh restart` passes here (48 lots kept, S2F41 accepted after the restart).
+
+### F-021: Docker made the shared folder as root
+- **Seen:** PR #7, GitHub run 50373875685, job `docker`, 2026-12-18 19:44 UTC. The smoke test passed (1 min 28 s);
+  the failover drill then failed in 285 ms, before starting anything:
+  `EACCES: permission denied, mkdir '.../shared/failover-drill'` at `tools/stack.ts` `resolveStack`.
+- **Defect pinned:** a bind-mount folder that does not exist is made by the Docker daemon, on Linux as root. The
+  smoke step's `docker compose up` made `shared/` and `shared/default` that way, and the runner's user could
+  not make a folder beside them. On Windows Docker Desktop's folders belong to the user, so it never showed here.
+- **Test:** `F-021: the shared folder and its parts are made by us, never left for Docker to make as root`.
+- **Fix:** `shared/` is in the repository (`shared/.gitkeep`); `npm run stack` makes a stack's `logs/` and
+  `backups/` before it starts Docker; CI and `ci/compose-smoke.sh` make the default stack's before
+  `docker compose up`; `shared-init` opens the folders to every service instead of handing them to another
+  user; deleting a stack's folder falls back to a container when the files in it are root's.

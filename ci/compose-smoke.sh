@@ -83,6 +83,8 @@ EOF
 }
 
 dc config --quiet
+# The shared folder is ours before Docker can make it root's (finding F-021).
+mkdir -p shared/default/logs shared/default/backups
 if [ -n "$OVERRIDE" ]; then
   dc build frontend db-1 db-analytics
   dc up -d --no-build --scale line="$LINES"

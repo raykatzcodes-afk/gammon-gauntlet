@@ -90,6 +90,8 @@ jobs:
         run: docker build -t gammon-gauntlet:ci .
       - name: Smoke test the whole stack
         run: |
+          # The shared folder is ours before Docker can make it root's (finding F-021).
+          mkdir -p shared/default/logs shared/default/backups
           docker compose up -d --build
           for i in $(seq 1 30); do curl -fs localhost:8080/api/health && break; sleep 2; done
           sleep 20
