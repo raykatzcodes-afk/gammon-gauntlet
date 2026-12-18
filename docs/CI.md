@@ -1,6 +1,6 @@
 # CI: the GitLab pipeline
 
-`.gitlab-ci.yml` runs **95 jobs** (90 must pass; 5 are report-only or early warnings and are marked
+`.gitlab-ci.yml` runs **96 jobs** (91 must pass; 5 are report-only or early warnings and are marked
 `allow_failure`). Each job group exists because it can fail for a reason the others would not catch. The
 GitHub Actions workflow (`.github/workflows/ci.yml`) runs on every push and pull request, before a merge (see
 below).
@@ -54,7 +54,7 @@ pulled by everything else).
 | `unit: [factory-sim]` | Factory rules: replay, accounting, shutdown rule, kaizens, upgrade effect |
 | `unit: [catalogue, upgrade-shop, weekly-play, build-spec, run-review, roulette]` | The week-by-week game: stations and routes, the shop, materials, machines, staff, events, deals, the cost of a set, giga projects, buying mid-run, robots, carry-over, station service, the run review and its advice, roulette |
 | `unit: [telemetry-client, game-log, run-watch, mes-routes, mes-run-log, swarm-harness, trend-report]` | The running log and the soak findings F-001 to F-007, routes that change mid-run, the dashboard's insights and history |
-| `unit: [game-ui-text, lazy-chunks, stylesheet, ci-checks]` | Staff wording (F-009), a part that cannot be fetched (F-014), the card class clash (F-011), and the unit-areas check itself (F-015) |
+| `unit: [game-ui-text, stage-forms, lazy-chunks, stylesheet, ci-checks]` | Staff wording (F-009), the ten shapes a set takes along the line, a part that cannot be fetched (F-014), the card class clash (F-011), and the unit-areas check itself (F-015) |
 | `unit: [upgrade-shop]` | Upgrade prices and buying |
 | `unit: [golden-replay]` | Fixed seeds still play exactly as before (snapshot); a rules/balance change shows up here |
 | `unit: [secs2-codec]` | SECS-II item bytes against SEMI E5 |
@@ -170,7 +170,7 @@ Or run the jobs themselves with [gitlab-ci-local](https://github.com/firecow/git
 (`npm i -g gitlab-ci-local`):
 
 ```bash
-gitlab-ci-local --list                                  # validates the YAML and lists the 95 jobs
+gitlab-ci-local --list                                  # validates the YAML and lists the 96 jobs
 gitlab-ci-local --force-shell-executor --concurrency 1 --state-dir ../glcl-state eslint 'unit: [secs2-codec]'
 ```
 

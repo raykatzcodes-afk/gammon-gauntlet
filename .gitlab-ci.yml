@@ -263,7 +263,7 @@ unit:
   parallel:
     matrix:
       # Every test group must be in one of these (ci/check-unit-areas.ts fails the pipeline if one is not).
-      - AREA: [factory-sim, catalogue, upgrade-shop, weekly-play, build-spec, run-review, roulette, golden-replay, secs2-codec, hsms-framing, gem-reports, telemetry-validation, telemetry-client, game-log, run-watch, game-ui-text, lazy-chunks, stylesheet, mes-memory-store, mes-routes, mes-run-log, http-api, line-ids, hsms-host, db-connection, migration-sql, swarm-harness, trend-report, ci-checks]
+      - AREA: [factory-sim, catalogue, upgrade-shop, weekly-play, build-spec, run-review, roulette, golden-replay, secs2-codec, hsms-framing, gem-reports, telemetry-validation, telemetry-client, game-log, run-watch, game-ui-text, stage-forms, lazy-chunks, stylesheet, mes-memory-store, mes-routes, mes-run-log, http-api, line-ids, hsms-host, db-connection, migration-sql, swarm-harness, trend-report, ci-checks]
   variables:
     TZ: UTC
   script:
@@ -285,6 +285,7 @@ unit:
         game-log)             TESTS=src/telemetry/gameLog.test.ts; FILTER='game log' ;;
         run-watch)            TESTS=src/telemetry/runLog.test.ts; FILTER='run watch' ;;
         game-ui-text)         TESTS=src/ui/staffText.test.ts;     FILTER='staff in words' ;;
+        stage-forms)          TESTS=src/ui/stageSize.test.ts;     FILTER='the set taking shape|stage size' ;;
         lazy-chunks)          TESTS=src/ui/lazyChunk.test.ts;     FILTER='a part of the game' ;;
         stylesheet)           TESTS=tools/styles.test.ts;         FILTER='class names on the stage' ;;
         mes-memory-store)     TESTS=server/mes/store.test.ts;     FILTER='MemoryStore|SPC helpers' ;;

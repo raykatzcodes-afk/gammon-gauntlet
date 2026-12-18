@@ -14,7 +14,7 @@ import type { Area, MaterialId, Station } from '../factory/content.ts';
 import type { LotResult, SetResult } from '../factory/sim.ts';
 import { soundOn, useSound } from './sound.ts';
 import { hasWebGL } from './webgl.ts';
-import { gridFor, stageHeight } from './stageSize.ts';
+import { gridFor, SET_STAGES, stageHeight, stagesAlong } from './stageSize.ts';
 
 export interface StageState {
   route: readonly Station[];
@@ -45,6 +45,227 @@ const VIEW = new THREE.Vector3(0.16, 0.82, 1).normalize();
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const smooth = (t: number) => t * t * (3 - 2 * t);
+
+/** One set on the line: a form for each stage it goes through, and a ring that shows a defect. */
+interface SetView {
+  group: THREE.Group;
+  forms: THREE.Group[];
+  halo: THREE.Mesh;
+  haloMat: THREE.MeshBasicMaterial;
+  stage: number;
+  punch: number;
+}
+
+/** Shapes shared by every set (built once). */
+const GEO = {
+  slab: new THREE.BoxGeometry(0.72, 0.12, 0.5),
+  inset: new THREE.BoxGeometry(0.62, 0.02, 0.4),
+  top: new THREE.PlaneGeometry(0.64, 0.42),
+  log: new THREE.CylinderGeometry(0.11, 0.12, 0.62, 10),
+  pole: new THREE.CylinderGeometry(0.045, 0.045, 0.66, 8),
+  pellet: new THREE.SphereGeometry(0.075, 8, 6),
+  billet: new THREE.CylinderGeometry(0.17, 0.17, 0.56, 20),
+  roll: new THREE.CylinderGeometry(0.15, 0.15, 0.58, 18),
+  rock: new THREE.IcosahedronGeometry(0.27, 0),
+  checker: new THREE.CylinderGeometry(0.045, 0.045, 0.03, 14),
+  hinge: new THREE.CylinderGeometry(0.022, 0.022, 0.1, 8),
+  latch: new THREE.BoxGeometry(0.03, 0.06, 0.1),
+  closed: new THREE.BoxGeometry(0.38, 0.24, 0.5),
+  seam: new THREE.BoxGeometry(0.385, 0.012, 0.505),
+  handle: new THREE.BoxGeometry(0.03, 0.03, 0.16),
+  carton: new THREE.BoxGeometry(0.56, 0.32, 0.56),
+  tape: new THREE.BoxGeometry(0.565, 0.325, 0.09),
+  label: new THREE.PlaneGeometry(0.2, 0.13),
+  halo: new THREE.RingGeometry(0.36, 0.5, 28),
+};
+
+/** The playing field as a picture: the 24 points, carved only, then painted, then with the lining in. */
+function fieldTexture(material: MaterialId, mode: 'carved' | 'painted' | 'lined'): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 168;
+  const g = c.getContext('2d')!;
+  const base = new THREE.Color(BOARD[material]);
+  const hex = (col: THREE.Color) => `#${col.getHexString()}`;
+  const field = mode === 'lined' ? '#2a6a3c' : hex(base.clone().multiplyScalar(0.72));
+  g.fillStyle = field;
+  g.fillRect(0, 0, 256, 168);
+  const pw = (256 - 20) / 12;
+  for (let i = 0; i < 12; i++) {
+    const x = i * pw + (i >= 6 ? 20 : 0);
+    for (const topRow of [true, false]) {
+      g.beginPath();
+      g.moveTo(x + 1, topRow ? 0 : 168);
+      g.lineTo(x + pw / 2, topRow ? 70 : 98);
+      g.lineTo(x + pw - 1, topRow ? 0 : 168);
+      g.closePath();
+      if (mode === 'carved') {
+        // Cut but bare: a lighter groove in the board's own colour.
+        g.fillStyle = hex(base.clone().lerp(new THREE.Color(0xffffff), (i + (topRow ? 0 : 1)) % 2 ? 0.28 : 0.1));
+      } else {
+        g.fillStyle = (i + (topRow ? 0 : 1)) % 2 ? '#a8241c' : '#f0e6d2';
+      }
+      g.fill();
+      g.strokeStyle = 'rgba(0,0,0,0.35)';
+      g.lineWidth = 1;
+      g.stroke();
+    }
+  }
+  // The bar.
+  g.fillStyle = hex(base);
+  g.fillRect(6 * pw, 0, 20, 168);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Materials and pictures for a board material, made once and shared by all its sets. */
+const KITS = new Map<MaterialId, ReturnType<typeof makeKit>>();
+function makeKit(material: MaterialId) {
+  const colour = new THREE.Color(BOARD[material]).lerp(new THREE.Color(0xffffff), 0.12);
+  const metal = material === 'metal' ? 0.85 : 0;
+  const std = (opts: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(opts);
+  return {
+    raw: std({ color: material === 'plastic' || material === 'metal' ? colour : colour.clone().multiplyScalar(0.62), roughness: 0.9, metalness: metal }),
+    rawEnd: std({ color: colour.clone().lerp(new THREE.Color(0xffffff), 0.35), roughness: 0.8 }),
+    body: std({ color: colour, roughness: 0.75, metalness: metal }),
+    pocket: std({ color: colour.clone().multiplyScalar(0.62), roughness: 0.9, metalness: metal }),
+    gloss: std({ color: colour, roughness: 0.22, metalness: metal }),
+    carved: std({ map: fieldTexture(material, 'carved'), roughness: 0.85 }),
+    painted: std({ map: fieldTexture(material, 'painted'), roughness: 0.7 }),
+    lacquered: std({ map: fieldTexture(material, 'painted'), roughness: 0.15 }),
+    lined: std({ map: fieldTexture(material, 'lined'), roughness: 0.95 }),
+    light: std({ color: 0xf4f0e6, roughness: 0.3 }),
+    dark: std({ color: 0x1f1d1a, roughness: 0.3 }),
+    brass: std({ color: 0xc9a23a, roughness: 0.3, metalness: 1 }),
+    carton: std({ color: 0xb98a4a, roughness: 0.9 }),
+    tape: std({ color: 0xe9dfc8, roughness: 0.6 }),
+    label: std({ color: 0xffffff, roughness: 0.8 }),
+    seam: std({ color: 0x1c1a17, roughness: 0.8 }),
+  };
+}
+
+/** Builds one set: its eleven forms (see SET_STAGES), all hidden, and its ring. */
+function setView(material: MaterialId): SetView {
+  let kit = KITS.get(material);
+  if (!kit) KITS.set(material, (kit = makeKit(material)));
+  const K = kit;
+  const add = (g: THREE.Group, geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0, shadow = true) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.castShadow = shadow;
+    g.add(m);
+    return m;
+  };
+  const form = (build: (g: THREE.Group) => void) => {
+    const g = new THREE.Group();
+    build(g);
+    g.visible = false;
+    return g;
+  };
+  const top = (g: THREE.Group, mat: THREE.Material) => {
+    add(g, GEO.top, mat, 0, 0.062, 0, false).rotation.x = -Math.PI / 2;
+  };
+  const pieces = (g: THREE.Group) => {
+    // A few checkers of each colour on the field.
+    [[-0.24, -0.13, 0], [-0.24, -0.04, 0], [-0.24, 0.05, 0], [0.24, 0.13, 1], [0.24, 0.04, 1], [0.24, -0.05, 1], [-0.05, 0.14, 1], [0.08, -0.14, 0]].forEach(([x, z, dark]) =>
+      add(g, GEO.checker, dark ? K.dark : K.light, x, 0.08, z, false),
+    );
+  };
+  const hardware = (g: THREE.Group) => {
+    for (const z of [-0.14, 0.14]) add(g, GEO.hinge, K.brass, 0, 0.075, z, false).rotation.x = Math.PI / 2;
+    add(g, GEO.latch, K.brass, 0.37, 0.01, 0, false);
+  };
+
+  const forms = [
+    // 0 Raw stock: what the material arrives as.
+    form((g) => {
+      if (material === 'plastic') {
+        [[0, 0, 0], [0.13, 0, 0.06], [-0.13, 0, 0.04], [0.05, 0, -0.12], [-0.08, 0, -0.1], [0.02, 0.1, 0], [-0.07, 0.1, 0.03], [0.09, 0.1, -0.03], [0, 0.19, 0]].forEach(([x, y, z]) =>
+          add(g, GEO.pellet, K.raw, x, y - 0.02, z),
+        );
+      } else if (material === 'metal') add(g, GEO.billet, K.raw, 0, 0.1, 0).rotation.z = Math.PI / 2;
+      else if (material === 'carbon') {
+        add(g, GEO.roll, K.raw, 0, 0.1, 0).rotation.z = Math.PI / 2;
+        add(g, GEO.hinge, K.rawEnd, 0, 0.1, 0, false).scale.set(2.2, 6.2, 2.2);
+        g.children[1].rotation.z = Math.PI / 2;
+      } else if (material === 'gemstone') add(g, GEO.rock, K.raw, 0, 0.12, 0).scale.set(1.15, 0.75, 0.95);
+      else if (material === 'bamboo') {
+        [[0, -0.14], [0, -0.05], [0, 0.05], [0, 0.14], [0.085, -0.09], [0.085, 0], [0.085, 0.09]].forEach(([y, z]) => (add(g, GEO.pole, K.rawEnd, 0, y, z).rotation.z = Math.PI / 2));
+      } else {
+        // Walnut and mahogany: three logs.
+        [[0, -0.12], [0, 0.12], [0.19, 0]].forEach(([y, z]) => (add(g, GEO.log, K.raw, 0, y + 0.04, z).rotation.z = Math.PI / 2));
+      }
+    }),
+    // 1 Blank: a plain slab.
+    form((g) => add(g, GEO.slab, K.body)),
+    // 2 Routed: the playing field is milled out.
+    form((g) => {
+      add(g, GEO.slab, K.body);
+      add(g, GEO.inset, K.pocket, 0, 0.052, 0, false);
+    }),
+    // 3 Carved: the 24 points are cut.
+    form((g) => {
+      add(g, GEO.slab, K.body);
+      top(g, K.carved);
+    }),
+    // 4 Points painted.
+    form((g) => {
+      add(g, GEO.slab, K.body);
+      top(g, K.painted);
+    }),
+    // 5 Lacquered: the same board, glossy.
+    form((g) => {
+      add(g, GEO.slab, K.gloss);
+      top(g, K.lacquered);
+    }),
+    // 6 Pieces added.
+    form((g) => {
+      add(g, GEO.slab, K.gloss);
+      top(g, K.lacquered);
+      pieces(g);
+    }),
+    // 7 Hardware fitted: hinges and a latch.
+    form((g) => {
+      add(g, GEO.slab, K.gloss);
+      top(g, K.lacquered);
+      pieces(g);
+      hardware(g);
+    }),
+    // 8 Lined: the felt is in.
+    form((g) => {
+      add(g, GEO.slab, K.gloss);
+      top(g, K.lined);
+      pieces(g);
+      hardware(g);
+    }),
+    // 9 Closed case: folded shut, latched, with a handle.
+    form((g) => {
+      add(g, GEO.closed, K.gloss, 0, 0.06, 0);
+      add(g, GEO.seam, K.seam, 0, 0.06, 0, false);
+      add(g, GEO.latch, K.brass, 0.195, 0.06, 0, false);
+      add(g, GEO.handle, K.brass, 0, 0.195, 0, false);
+    }),
+    // 10 Boxed: in its carton, taped and labelled.
+    form((g) => {
+      add(g, GEO.carton, K.carton, 0, 0.1, 0);
+      add(g, GEO.tape, K.tape, 0, 0.1, 0, false);
+      const label = add(g, GEO.label, K.label, 0.1, 0.262, 0.12, false);
+      label.rotation.x = -Math.PI / 2;
+    }),
+  ];
+  if (forms.length !== SET_STAGES.length) throw new Error('a form for every stage');
+  const group = new THREE.Group();
+  group.add(...forms);
+  const haloMat = new THREE.MeshBasicMaterial({ color: RED, transparent: true, opacity: 0.85, side: THREE.DoubleSide });
+  const halo = new THREE.Mesh(GEO.halo, haloMat);
+  halo.rotation.x = -Math.PI / 2;
+  halo.position.y = -0.085;
+  halo.visible = false;
+  group.add(halo);
+  group.visible = false;
+  return { group, forms, halo, haloMat, stage: -1, punch: 0 };
+}
 
 class Sfx {
   muted = false;
@@ -113,7 +334,10 @@ class LineScene {
   private stationsGroup = new THREE.Group();
   private stations: StationView[] = [];
   private path: THREE.Vector3[] = [];
-  private sets: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>[] = [];
+  private sets: SetView[] = [];
+  /** The material the sets' forms were built for, and the stage each station of the route leaves a set in. */
+  private formsFor: MaterialId | null = null;
+  private stageAt: number[] = [];
   private crate = new THREE.Group();
   private cratePulse = 0;
   private points: THREE.Points;
@@ -175,17 +399,7 @@ class LineScene {
     floor.receiveShadow = true;
     this.scene.add(floor, this.stationsGroup, this.crate);
 
-    // A set is a closed backgammon case: a slab with a paler lid line round it.
-    const box = new THREE.BoxGeometry(0.7, 0.2, 0.5);
-    const trim = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.04, 0.52), new THREE.MeshStandardMaterial({ color: 0xf3ead8, roughness: 0.4 }));
-    for (let i = 0; i < 72; i++) {
-      const m = new THREE.Mesh(box, new THREE.MeshStandardMaterial({ roughness: 0.45 }));
-      m.castShadow = true;
-      m.add(trim.clone());
-      m.visible = false;
-      this.sets.push(m);
-      this.scene.add(m);
-    }
+    // The sets are built when a week starts: they take their forms from that week's material (see setForms).
 
     const crateMat = new THREE.MeshStandardMaterial({ color: 0xb98a4a, roughness: 0.8 });
     const wall = (w: number, d: number, x: number, z: number) => {
@@ -207,7 +421,7 @@ class LineScene {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(this.pPos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(this.pCol, 3));
-    this.points = new THREE.Points(geo, new THREE.PointsMaterial({ size: 5 * this.renderer.getPixelRatio(), vertexColors: true, sizeAttenuation: false }));
+    this.points = new THREE.Points(geo, new THREE.PointsMaterial({ size: 3.2 * this.renderer.getPixelRatio(), vertexColors: true, sizeAttenuation: false }));
     this.points.frustumCulled = false;
     this.scene.add(this.points);
   }
@@ -494,6 +708,23 @@ class LineScene {
     const n = this.route.length;
     // Where each set leaves the belt: the end, or the test that scrapped it.
     this.exits = lot.sets.map((s) => (s.outcome === 'SCRAPPED' && s.caughtAt ? (index.get(s.caughtAt) ?? n - 1) : n - 1));
+    this.stageAt = stagesAlong(this.route.map((st) => st.id));
+    // One view per set, with a form for each stage of this week's material.
+    if (this.formsFor !== lot.material) {
+      for (const v of this.sets) this.scene.remove(v.group);
+      this.sets = [];
+      this.formsFor = lot.material;
+    }
+    while (this.sets.length < lot.sets.length) {
+      const view = setView(lot.material);
+      this.sets.push(view);
+      this.scene.add(view.group);
+    }
+    for (const v of this.sets) {
+      v.group.visible = false;
+      v.stage = -1;
+      v.punch = 0;
+    }
     this.lastIdx = lot.sets.map(() => -2);
     this.beat = -1;
     this.fromBeat = -1;
@@ -502,7 +733,7 @@ class LineScene {
 
   private endLot(lot: LotResult) {
     this.lot = null;
-    for (const m of this.sets) m.visible = false;
+    for (const v of this.sets) v.group.visible = false;
     const mid = this.centre.clone().setY(1.5);
     this.pop(mid, `Week ${lot.lotNo}: ${lot.capital < 0 ? '−' : '+'}$${Math.abs(lot.capital).toLocaleString()}`, lot.capital < 0 ? 'week bad' : 'week');
     if (lot.escaped > 0) this.pop(this.path[this.path.length - 1], `↩ ${lot.escaped} returned −$${(lot.escaped * lot.returnCost).toLocaleString()}`, 'red');
@@ -528,12 +759,12 @@ class LineScene {
         this.beatAt = now;
       }
       this.shown = this.fromBeat + (this.beat - this.fromBeat) * clamp01((now - this.beatAt) / Math.max(16, state.tickMs));
-      // A touch brighter than the raw material, so sets stand out from the stations.
-      const board = new THREE.Color(BOARD[lot.material]).lerp(new THREE.Color(0xffffff), 0.18);
       const n = this.route.length;
+      const chips = new THREE.Color(BOARD[lot.material]).lerp(new THREE.Color(0xffffff), 0.3).getHex();
       lot.sets.forEach((set, j) => {
-        const mesh = this.sets[j];
-        if (!mesh) return;
+        const view = this.sets[j];
+        if (!view) return;
+        const mesh = view.group;
         const p = this.shown - j;
         const last = this.exits[j];
         const scrapped = set.outcome === 'SCRAPPED';
@@ -553,6 +784,19 @@ class LineScene {
           return;
         }
         mesh.visible = true;
+        // The form it has taken: raw stock at the door, then whatever the last shaping station left it as.
+        const stage = this.stageAt[Math.max(0, Math.min(Math.floor(p), last, n - 1))] ?? 0;
+        if (stage !== view.stage) {
+          view.forms.forEach((f, i) => (f.visible = i === stage));
+          // A change of shape gets a punch, a spin and a puff of chips (not the first form, which is just arriving).
+          if (view.stage >= 0) {
+            view.punch = 1;
+            this.burst(mesh.position, chips, 4, 0.4);
+          }
+          view.stage = stage;
+        }
+        if (view.punch > 0.001) view.punch *= Math.exp(-dt * 7);
+        const punch = this.calm ? 0 : view.punch;
         const hop = this.calm ? 0 : 1;
         if (scrapped && p > last) {
           // Flung off the belt, tumbling.
@@ -574,16 +818,17 @@ class LineScene {
           const squash = hop * (f < 0.18 ? 0.3 * (1 - f / 0.18) : 0);
           const stretch = hop * Math.sin(f * Math.PI) * 0.12;
           mesh.scale.set(1 + squash * 0.5 - stretch * 0.3, 1 - squash + stretch, 1 + squash * 0.5 - stretch * 0.3);
+          mesh.scale.multiplyScalar(1 + 0.4 * punch);
           if (shipping) mesh.scale.multiplyScalar(1 - Math.max(0, f - 0.6) * 1.6);
-          mesh.rotation.set(0, shipping ? f * 3 : 0, Math.sin(f * Math.PI * 2) * 0.08 * hop);
+          mesh.rotation.set(0, (shipping ? f * 3 : 0) + punch * Math.PI * 2, Math.sin(f * Math.PI * 2) * 0.08 * hop);
         }
-        // A set carrying a defect shows it; a reworked one turns amber.
-        const defectAt = set.defectAt ? this.route.findIndex((s) => s.id === set.defectAt) : -1;
-        const caughtAt = set.caughtAt ? this.route.findIndex((s) => s.id === set.caughtAt) : -1;
-        const col = mesh.material.color;
-        col.copy(board);
-        if (caughtAt >= 0 && p >= caughtAt && set.outcome === 'REWORKED') col.lerp(new THREE.Color(AMBER), 0.55);
-        else if (defectAt >= 0 && p >= defectAt) col.lerp(new THREE.Color(RED), 0.6);
+        // A set carrying a defect has a red ring under it; a reworked one an amber ring.
+        const defectAt = set.defectAt ? this.route.findIndex((st) => st.id === set.defectAt) : -1;
+        const caughtAt = set.caughtAt ? this.route.findIndex((st) => st.id === set.caughtAt) : -1;
+        const reworked = caughtAt >= 0 && p >= caughtAt && set.outcome === 'REWORKED';
+        const faulty = defectAt >= 0 && p >= defectAt;
+        view.halo.visible = reworked || faulty;
+        if (view.halo.visible) view.haloMat.color.setHex(reworked ? AMBER : RED);
       });
     }
 
