@@ -85,6 +85,7 @@ until_ok "MES health" 120 "$HEALTH"
 until_ok "$LINES line(s) reporting lots over HSMS" 180 "$(lines_reporting)"
 
 # The image runs as the unprivileged node user and stores the data in MariaDB.
+# shellcheck disable=SC2016 # expands inside the container, not here
 dc exec -T mes sh -c 'test "$(id -un)" = node'
 dc logs mes | grep -q 'MES data in MariaDB'
 
