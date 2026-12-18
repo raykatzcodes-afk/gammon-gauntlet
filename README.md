@@ -5,30 +5,35 @@ upgrade loop and high scores on top. You do not play much: press **Go** and watc
 
 ## The game
 
-Each set goes down a seven-station line:
+The factory builds one of five products a run, each harder to make and worth more:
 
-| Station | What happens | Defects it can cause |
-|---|---|---|
-| 🪵 Sourcing | Hardwood blanks, checkers, dice and hinges arrive | Warped stock, cracked blank |
-| ⚙️ CNC routing | Mill the board panels, playing field and hinge pockets | Out of tolerance, tool chatter |
-| 🪚 Carving | Carve the 24 points and set the inlay | Inlay gap, tear-out |
-| 🎨 Finishing | Sand, stain and lacquer | Lacquer run, dust in finish |
-| 🔩 Assembly | Hinges and latch; 30 checkers, 4 dice, the cube, 2 cups | Missing piece, hinge misaligned |
-| 🔬 Test fixture | Checks flatness, hinge, piece count and finish | Catches defects; sometimes false-fails a good set |
-| 📦 Pack & label | Box, label, scan | Label mismatch, box damage |
+| Product | Tier | What it adds | Margin / return cost |
+|---|---|---|---|
+| 🎲 Classic hardwood set | 0 | Walnut board, inlay, checkers, dice, cube, cups | $25 / $40 |
+| 💡 Smart LED set | 1 | PCBA under the board: LEDs light legal moves, Bluetooth app | $60 / $100 |
+| 📡 Tracked travel set | 2 | GNSS + LTE-M tracker, battery pack, eSIM, geofence and tamper alerts | $120 / $220 |
+| 🛡️ Mil-spec sealed set | 3 | Machined, hard-anodised IP67 case, gasket, potted electronics, secure element | $240 / $480 |
+| 🧲 Autonomous magnetic set | 4 | Magnetic checkers on an XY gantry, Hall sensors, dice camera, AI opponent | $450 / $900 |
 
-- Sets move in **lots** of 10. A set is **good** (first pass), **reworked** (caught and saved), **scrapped**
-  (caught, not saved) or an **escape** (the line missed the defect, a customer sends it back).
-- Defect rates climb every lot as demand and wear build up. When **scrap + escapes** reach **20% of the last 3
-  lots**, the factory goes on **quality hold** and the run is over.
-- Every 3 lots you pick **1 of 3 kaizen cards** (supplier audit, fresh end mills, checker count scale, andon
-  cord, overtime shift...). They last until the shutdown: this is the roguelike part.
-- The run's profit goes to the bank. Between runs you buy **permanent upgrades**, 5 levels each: hardwood
-  supplier, carbide tooling, carving automation, spray booth, poka-yoke jigs, **test fixture firmware**,
-  quality system, **packaging and labelling automation**, lean line balancing.
-- Score = sets shipped in one run. High scores are kept in the browser and in the MES.
-
-A new factory lasts about 9 lots; a fully upgraded one about 55, and then it still shuts down.
+- The line is a catalogue of **91 stations** in process order (`src/factory/content.ts`), in eleven areas:
+  board shop, SMT/PCBA, smart board, tracker, rugged case, mechatronics, assembly, sealing, environmental lab,
+  final test, pack & ship. A run's **route** is every station of its product's tier or lower that comes with
+  the product or has been bought: 7 stations for a bare classic set, up to 91 for a fully equipped autonomous one.
+- **Process** stations can give a set a defect of a **class** (SOLDER, RF, SEAL, MAGNET, AI...). **Test** stations
+  catch only the classes they test for, and can false-fail a good set: pressure chamber, gasket compression,
+  IP67, helium leak, RF test (frequency error, noise floor, TX power), Bluetooth, distance & relay, GNSS simulator,
+  OTA chamber, SPI, AOI, X-ray, ICT, burn-in, salt fog, vibration, shock, HALT, magnet pull force, gantry
+  repeatability, AI move test and more. Each shows its **readings** on the floor (`src/factory/measure.ts`).
+  **Aid** stations (nitrogen reflow, ESD floor, robot dispenser...) cut other stations' defects.
+- A defect no test catches goes to a customer and comes back as a return. Rework is easy when a test sits right
+  after the step that made the fault, rarely works on an electronics fault after potting, and a false-failed set
+  usually passes its retest. The between-runs **coverage panel** shows how much of each class the line catches
+  and which test would fix a gap.
+- Sets move in **lots** of 10. A set is **good**, **reworked**, **scrapped** or an **escape**. Defect rates climb
+  every lot; when **scrap + escapes** reach **20% of the last 3 lots**, the factory goes on **quality hold**.
+- Every 3 lots you pick **1 of 3 kaizen cards** (23 cards; the electronics, rugged and AI ones only for those products).
+- Between runs the bank buys **upgrade levels** (12 upgrades, 5 levels, each level twice the last), **stations**
+  (priced by tier) and **products** (one tier at a time). Score = sets shipped in one run.
 
 ## The plant systems around it
 
@@ -43,11 +48,12 @@ A new factory lasts about 9 lots; a fully upgraded one about 55, and then it sti
 
 - **MES** (`server/mes/`): records each run, each lot's outcome counts and defect codes, kaizen picks,
   equipment state and alarms. Both the browser and the headless lines report to it.
-- **Headless production lines** (`tools/line.ts`) are the factory's equipment. They run the same simulation
+- **Headless production lines** (`tools/line.ts`) are the factory's equipment. Between runs each one buys
+  tests for the defect classes it barely catches, then the next product, then the cheapest upgrade
+  (`progress.ts` `nextPurchase`), so lines climb the product ladder on their own. They run the same simulation
   and report over **SECS/GEM**: establish communications (S1F13), event reports (S6F11) for run started,
   lot completed, kaizen picked and run ended, alarms (S5F1) for the quality warning and the quality hold.
-  The MES can send them remote commands (S2F41 START / STOP). Between runs each line buys upgrades with
-  its own capital, so a line that runs for a while gets better.
+  The MES can send them remote commands (S2F41 START / STOP).
 - **MES dashboard** tab: line yield, first-pass yield, rolled throughput yield, escape rate, yield by
   station, defect Pareto, an I-MR control chart of lot failure rate, kaizen effect, high scores,
   equipment with alarms, recent runs.
@@ -92,9 +98,10 @@ the MES over HSMS and their lots must show up in the dashboard.
 
 | Path | What |
 |---|---|
-| `src/factory/content.ts` | Stations, defect codes, upgrades, kaizen cards, the base numbers |
+| `src/factory/content.ts` | Products, defect classes, the 91-station catalogue, upgrades, kaizen cards, the base numbers |
+| `src/factory/measure.ts` | The readings test stations show (seeded from the serial, never touches the run's RNG) |
 | `src/factory/sim.ts` | The factory rules: one set through the line, a lot, the shutdown rule, `FactoryRun` |
-| `src/factory/progress.ts` | Buying upgrade levels between runs |
+| `src/factory/progress.ts` | Buying levels, stations and products; test coverage report; the headless lines' buying strategy |
 | `src/ui/` | `FactoryView` (the game), `DashboardView` (SVG charts), `save.ts` (bank, levels, high scores) |
 | `src/telemetry/` | Run events (the MES contract) and the browser's background reporter |
 | `server/secs/` | `secs2.ts` SECS-II item codec, `hsms.ts` HSMS framing + connection, `gem.ts` GEM messages and reports |
@@ -118,6 +125,8 @@ the MES over HSMS and their lots must show up in the dashboard.
 
 ## Reporting / BI
 
+`003_products_routes.sql` adds `runs.product` and `run_stations` (each run's route), so `v_station_yield`
+judges each station on the sets that went through it, and adds `v_product_output`.
 `002_reporting_views.sql` creates `v_station_yield`, `v_defect_pareto`, `v_line_yield`, `v_lot_failure`,
 `v_kaizen_effect`, `v_high_scores` and `v_daily_output`. Point Power BI (MySQL/MariaDB connector) or any BI
 tool at the database and import them. The in-app dashboard reads the same numbers through `/api/dashboard`.

@@ -3,17 +3,16 @@
 // lot's defects and run totals are only added when the lot itself is new.
 
 import mysql, { type Pool, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
-import type { RunEvent } from '../../src/telemetry/events.ts';
+import { withRoute, type RunEvent } from '../../src/telemetry/events.ts';
 import { migrate } from '../db/migrate.ts';
 import {
   controlChart,
   HIGH_SCORES,
   pareto,
-  pct,
   RECENT_RUNS,
   rty,
   SPC_WINDOW,
-  STATION_ORDER,
+  stationYields,
   type Dashboard,
   type RunRow,
   type Store,
@@ -28,6 +27,7 @@ function runRow(r: RowDataPacket): RunRow {
     source: r.source === 'tool' ? 'tool' : 'web',
     toolId: r.tool_id ? String(r.tool_id) : null,
     status: r.status,
+    product: String(r.product ?? 'classic'),
     upgradeLevels: num(r.upgrade_levels),
     lots: num(r.lots),
     shipped: num(r.shipped),
@@ -36,7 +36,7 @@ function runRow(r: RowDataPacket): RunRow {
   };
 }
 
-const RUN_COLUMNS = 'run_id, source, tool_id, status, upgrade_levels, lots, shipped, capital, started_at';
+const RUN_COLUMNS = 'run_id, source, tool_id, status, product, upgrade_levels, lots, shipped, capital, started_at';
 
 export class MariaDbStore implements Store {
   private readonly pool: Pool;
@@ -63,12 +63,20 @@ export class MariaDbStore implements Store {
 
   async record(e: RunEvent): Promise<void> {
     switch (e.type) {
-      case 'RUN_STARTED':
+      case 'RUN_STARTED': {
+        const { product, route } = withRoute(e);
         await this.pool.execute(
-          `INSERT IGNORE INTO runs (run_id, source, tool_id, seed, upgrade_levels, started_at) VALUES (?, ?, ?, ?, ?, ?)`,
-          [e.runId, e.source, e.toolId ?? null, e.seed, e.upgradeLevels, time(e.at)],
+          `INSERT IGNORE INTO runs (run_id, source, tool_id, seed, upgrade_levels, product, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [e.runId, e.source, e.toolId ?? null, e.seed, e.upgradeLevels, product, time(e.at)],
         );
+        if (route.length) {
+          await this.pool.query(
+            `INSERT IGNORE INTO run_stations (run_id, seq, station) VALUES ${route.map(() => '(?, ?, ?)').join(', ')}`,
+            route.flatMap((station, i) => [e.runId, i + 1, station]),
+          );
+        }
         return;
+      }
       case 'LOT_COMPLETED': {
         await this.ensureRun(e.runId, e.at);
         const conn = await this.pool.getConnection();
@@ -155,7 +163,8 @@ export class MariaDbStore implements Store {
        FROM runs`,
     );
     const [y] = await this.rows(`SELECT * FROM v_line_yield`);
-    const stations = await this.rows(`SELECT station, defects FROM v_station_yield`);
+    const stations = await this.rows(`SELECT station, sets, defects FROM v_station_yield`);
+    const products = await this.rows(`SELECT * FROM v_product_output ORDER BY capital DESC, product`);
     const codes = await this.rows(`SELECT code, SUM(defects) AS defects FROM v_defect_pareto GROUP BY code`);
     const spc = await this.rows(
       `SELECT run_id, lot_no, failure_pct FROM
@@ -174,11 +183,10 @@ export class MariaDbStore implements Store {
     const best = await this.rows(`SELECT ${RUN_COLUMNS} FROM v_high_scores ORDER BY shipped DESC, started_at LIMIT ?`, [HIGH_SCORES]);
 
     const sets = num(y?.sets_started);
-    const defectsAt = new Map(stations.map((s) => [String(s.station), num(s.defects)]));
-    const stationYield = sets === 0 ? [] : STATION_ORDER.map((station) => {
-      const defects = defectsAt.get(station) ?? 0;
-      return { station, sets, defects, yieldPct: pct(sets - defects, sets) };
-    });
+    const stationYield = stationYields(
+      new Map(stations.map((s) => [String(s.station), num(s.sets)])),
+      new Map(stations.map((s) => [String(s.station), num(s.defects)])),
+    );
 
     return {
       kpis: {
@@ -194,6 +202,7 @@ export class MariaDbStore implements Store {
         avgLotsPerRun: Math.round(num(r.avg_lots) * 10) / 10,
       },
       stationYield,
+      products: products.map((p) => ({ product: String(p.product), runs: num(p.runs), setsShipped: num(p.sets_shipped), capital: num(p.capital) })),
       defectPareto: pareto(new Map(codes.map((c) => [String(c.code), num(c.defects)]))),
       spc: controlChart(spc.map((l) => ({ value: num(l.failure_pct), label: `${String(l.run_id).slice(0, 8)} lot ${num(l.lot_no)}` }))),
       kaizens: kaizens.map((k) => ({ kaizen: String(k.kaizen), runs: num(k.runs), avgLots: num(k.avg_lots) })),

@@ -3,7 +3,7 @@
 // live in the hover tooltips and in the tables, never in colour alone.
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { DEFECT_LABEL, KAIZEN, STATION, type KaizenId, type StationId } from '../factory/content.ts';
+import { DEFECT_LABEL, KAIZEN, PRODUCT, STATION, type KaizenId, type ProductId, type StationId } from '../factory/content.ts';
 
 // Mirrors server/mes/store.ts (the API contract).
 interface RunRow {
@@ -11,6 +11,7 @@ interface RunRow {
   source: 'web' | 'tool';
   toolId: string | null;
   status: 'RUNNING' | 'QUALITY_HOLD' | 'STOPPED';
+  product: string;
   upgradeLevels: number;
   lots: number;
   shipped: number;
@@ -32,6 +33,7 @@ interface Dashboard {
     avgLotsPerRun: number;
   };
   stationYield: { station: string; sets: number; defects: number; yieldPct: number }[];
+  products: { product: string; runs: number; setsShipped: number; capital: number }[];
   defectPareto: { code: string; count: number; cumulativePct: number }[];
   spc: { points: { value: number; label: string }[]; mean: number; ucl: number; lcl: number };
   kaizens: { kaizen: string; runs: number; avgLots: number }[];
@@ -42,6 +44,9 @@ interface Dashboard {
 
 const REFRESH_MS = 3000;
 const stationName = (id: string) => STATION[id as StationId]?.name ?? id;
+const productName = (id: string) => (PRODUCT[id as ProductId] ? `${PRODUCT[id as ProductId].icon} ${PRODUCT[id as ProductId].name}` : id);
+/** The yield chart shows at most this many stations: the lowest yields, kept in process order. */
+const YIELD_BARS = 12;
 const STATUS: Record<RunRow['status'], string> = { RUNNING: 'Running', QUALITY_HOLD: 'Quality hold', STOPPED: 'Stopped' };
 
 export function DashboardView({ active }: { active: boolean }) {
@@ -100,6 +105,7 @@ function RunTable({ rows, empty }: { rows: RunRow[]; empty: string }) {
           <th>Run</th>
           <th>Where</th>
           <th>Status</th>
+          <th>Product</th>
           <th className="num">Upgrades</th>
           <th className="num">Lots</th>
           <th className="num">Sets shipped</th>
@@ -115,6 +121,7 @@ function RunTable({ rows, empty }: { rows: RunRow[]; empty: string }) {
             </td>
             <td>{r.source === 'tool' ? r.toolId : 'Browser'}</td>
             <td>{STATUS[r.status] ?? r.status}</td>
+            <td title={productName(r.product)}>{PRODUCT[r.product as ProductId]?.icon ?? r.product}</td>
             <td className="num">{r.upgradeLevels}</td>
             <td className="num">{r.lots}</td>
             <td className="num">{r.shipped}</td>
@@ -124,7 +131,7 @@ function RunTable({ rows, empty }: { rows: RunRow[]; empty: string }) {
         ))}
         {rows.length === 0 && (
           <tr>
-            <td colSpan={8} className="muted">
+            <td colSpan={9} className="muted">
               {empty}
             </td>
           </tr>
@@ -137,6 +144,10 @@ function RunTable({ rows, empty }: { rows: RunRow[]; empty: string }) {
 function Body({ d }: { d: Dashboard }) {
   const k = d.kpis;
   const worst = d.stationYield.length ? d.stationYield.reduce((a, b) => (b.yieldPct < a.yieldPct ? b : a)) : null;
+  // With dozens of stations, only the weakest are worth a bar; they stay in process order.
+  const lowest = new Set([...d.stationYield].sort((a, b) => a.yieldPct - b.yieldPct).slice(0, YIELD_BARS).map((r) => r.station));
+  const yieldRows = d.stationYield.filter((r) => lowest.has(r.station));
+  const totalCapital = d.products.reduce((s, p) => s + p.capital, 0);
   return (
     <>
       <div className="tiles">
@@ -151,9 +162,14 @@ function Body({ d }: { d: Dashboard }) {
       <div className="cards">
         <Card
           title="Yield by station"
-          subtitle={worst ? `Worst: ${stationName(worst.station)} (${worst.yieldPct}%, ${worst.defects} defects)` : 'No lots yet'}
+          subtitle={
+            worst
+              ? `Worst: ${stationName(worst.station)} (${worst.yieldPct}%, ${worst.defects} defects)` +
+                (d.stationYield.length > YIELD_BARS ? ` · the ${YIELD_BARS} lowest of ${d.stationYield.length} stations` : '')
+              : 'No lots yet'
+          }
         >
-          <YieldChart rows={d.stationYield} worst={worst?.station ?? null} />
+          <YieldChart rows={yieldRows} worst={worst?.station ?? null} />
         </Card>
         <Card title="Defect Pareto" subtitle="Defects by cause, biggest first, with the running share">
           <ParetoChart rows={d.defectPareto.slice(0, 8)} />
@@ -161,7 +177,7 @@ function Body({ d }: { d: Dashboard }) {
         <Card title="Lot failure rate (I-chart)" subtitle={`Last ${d.spc.points.length} lots · mean ${d.spc.mean}% · limits ±3σ`}>
           <ControlChart spc={d.spc} />
         </Card>
-        <Card title="Kaizen effect" subtitle="Average lots a run lasted when it picked the card">
+        <Card title="Kaizen effect" subtitle="Average lots a run lasted when it picked the card (top 10)">
           <table className="data">
             <thead>
               <tr>
@@ -171,7 +187,7 @@ function Body({ d }: { d: Dashboard }) {
               </tr>
             </thead>
             <tbody>
-              {d.kaizens.map((r) => {
+              {d.kaizens.slice(0, 10).map((r) => {
                 const max = Math.max(...d.kaizens.map((x) => x.avgLots), 1);
                 return (
                   <tr key={r.kaizen}>
@@ -197,6 +213,41 @@ function Body({ d }: { d: Dashboard }) {
           </table>
         </Card>
       </div>
+
+      <Card title="Output by product" subtitle="Every run, by what it built">
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Product</th>
+              <th className="num">Runs</th>
+              <th className="num">Sets shipped</th>
+              <th>Earned</th>
+            </tr>
+          </thead>
+          <tbody>
+            {d.products.map((p) => (
+              <tr key={p.product}>
+                <td>{productName(p.product)}</td>
+                <td className="num">{p.runs}</td>
+                <td className="num">{p.setsShipped.toLocaleString()}</td>
+                <td>
+                  <span className="inline-bar">
+                    <span style={{ width: `${totalCapital ? (100 * p.capital) / totalCapital : 0}%` }} />
+                  </span>{' '}
+                  ${p.capital.toLocaleString()}
+                </td>
+              </tr>
+            ))}
+            {d.products.length === 0 && (
+              <tr>
+                <td colSpan={4} className="muted">
+                  No runs yet
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </Card>
 
       <Card title="High scores" subtitle="Finished runs with the most sets shipped">
         <RunTable rows={d.highScores} empty="No finished runs yet" />
@@ -360,7 +411,7 @@ function YieldChart({ rows, worst }: { rows: Dashboard['stationYield']; worst: s
               </text>
             )}
             <text x={cx} y={H - M.bottom + 16} textAnchor="middle" className="tick">
-              {STATION[r.station as StationId]?.icon ?? ''} {r.station}
+              {rows.length > 8 ? (STATION[r.station as StationId]?.icon ?? r.station) : `${STATION[r.station as StationId]?.icon ?? ''} ${r.station}`}
             </text>
             <rect
               x={cx - slot / 2}

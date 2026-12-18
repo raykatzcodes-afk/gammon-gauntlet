@@ -269,7 +269,7 @@ button.quiet {
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--cols, 7), minmax(0, 1fr));
   gap: 10px;
   position: relative;
 }
@@ -296,9 +296,73 @@ button.quiet {
   border-radius: 12px;
   transition: border-color 0.2s, box-shadow 0.2s;
 }
+/* The area a station belongs to, as a stripe along its top. */
+.station {
+  border-top: 3px solid var(--area, var(--border));
+}
+.station.test {
+  background: color-mix(in srgb, var(--area, var(--border)) 6%, var(--panel));
+}
+.station.aid {
+  border-style: dashed;
+  border-top-style: solid;
+  opacity: 0.85;
+}
 .station.hit {
   border-color: var(--bad);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 25%, transparent);
+}
+.station.caught {
+  border-color: var(--warn);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 30%, transparent);
+}
+.station-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.station-stats > div {
+  display: contents;
+}
+.set em.pass {
+  color: var(--good);
+}
+.set em.fail {
+  color: var(--bad);
+}
+
+/* Long routes (smart products and up): a dense grid that reads left to right, row by row. */
+.line.dense {
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 6px;
+}
+.line.dense::before {
+  display: none;
+}
+.line.dense .station {
+  padding: 5px 6px;
+  gap: 3px;
+  border-radius: 8px;
+}
+.line.dense .station-head {
+  font-size: 0.72rem;
+  gap: 4px;
+}
+.line.dense .station-icon {
+  font-size: 0.95rem;
+}
+.line.dense .slot {
+  height: 36px;
+}
+.line.dense .set {
+  padding: 1px 5px;
+  font-size: 0.68rem;
+  border-width: 1.5px;
+}
+.line.dense .set em {
+  font-size: 0.6rem;
+}
+.line.dense .station-stats {
+  font-size: 0.64rem;
 }
 .station-head {
   white-space: nowrap;
@@ -400,8 +464,191 @@ button.quiet {
 
 .below {
   display: grid;
-  grid-template-columns: 1fr 300px;
+  grid-template-columns: 1fr 1.25fr 260px;
   gap: 12px;
+}
+.bench {
+  padding: 10px 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  font-size: 0.8rem;
+  min-width: 0;
+}
+.bench table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.bench th {
+  text-align: left;
+  font-weight: 600;
+  white-space: nowrap;
+  padding: 2px 8px 2px 0;
+  vertical-align: top;
+}
+.bench td {
+  padding: 2px 0;
+}
+.bench tr.fail th {
+  color: var(--bad);
+}
+.reading {
+  display: inline-block;
+  margin-right: 10px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.reading.pass b {
+  color: var(--good);
+}
+.reading.fail {
+  color: var(--bad);
+}
+.stat-value.smaller {
+  font-size: 1rem;
+}
+
+/* ---- between runs: products, coverage, the station shop ---- */
+.products {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+.product {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.product .shop {
+  margin-top: auto;
+}
+.product > button,
+.product .shop button {
+  margin-top: auto;
+  width: 100%;
+}
+.product.chosen {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.product.locked {
+  opacity: 0.55;
+}
+.product-icon {
+  font-size: 1.6rem;
+}
+.coverage {
+  padding: 10px 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.coverage p {
+  margin: 0 0 6px;
+}
+.coverage ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 3px 16px;
+}
+.coverage li {
+  display: grid;
+  grid-template-columns: 110px 1fr 40px;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+}
+.cov-bar {
+  height: 7px;
+  border-radius: 4px;
+  background: var(--border);
+  overflow: hidden;
+}
+.cov-bar span {
+  display: block;
+  height: 100%;
+  background: var(--good);
+}
+.coverage li.warn .cov-bar span {
+  background: var(--warn);
+}
+.coverage li.bad .cov-bar span {
+  background: var(--bad);
+}
+.coverage li.bad .cov-pct {
+  color: var(--bad);
+}
+.cov-pct {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.cov-fix {
+  grid-column: 1 / -1;
+  padding-left: 12px;
+}
+.shop-col {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+.shop-tabs {
+  display: flex;
+  gap: 6px;
+}
+.shop-tabs button.on {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+.stations {
+  display: grid;
+  gap: 10px;
+}
+.stations .shop,
+.shop-col > .shop {
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+}
+.stations h4 {
+  margin: 0 0 6px;
+  font-size: 0.85rem;
+  padding-left: 8px;
+  border-left: 4px solid var(--area);
+}
+.upgrade.have {
+  opacity: 0.75;
+}
+.installed {
+  color: var(--good);
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.chip {
+  font-size: 0.7rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+}
+.tag {
+  margin-left: 6px;
+  font-size: 0.68rem;
+  font-weight: 500;
+  color: var(--muted);
 }
 .log {
   margin: 0;
@@ -594,6 +841,9 @@ button.quiet {
   .below,
   .between-grid {
     grid-template-columns: 1fr;
+  }
+  .products {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .bins {
     grid-template-columns: repeat(3, 1fr);

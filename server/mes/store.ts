@@ -4,6 +4,7 @@
 // which one it has.
 
 import type { RunEvent } from '../../src/telemetry/events.ts';
+import { STATION_IDS } from '../../src/factory/content.ts';
 
 export interface StationYield {
   station: string;
@@ -50,11 +51,20 @@ export interface RunRow {
   source: 'web' | 'tool';
   toolId: string | null;
   status: 'RUNNING' | 'QUALITY_HOLD' | 'STOPPED';
+  /** What the run built. */
+  product: string;
   upgradeLevels: number;
   lots: number;
   shipped: number;
   capital: number;
   startedAt: number;
+}
+
+export interface ProductOutput {
+  product: string;
+  runs: number;
+  setsShipped: number;
+  capital: number;
 }
 
 export interface Dashboard {
@@ -74,7 +84,9 @@ export interface Dashboard {
     escapePct: number;
     avgLotsPerRun: number;
   };
+  /** Only stations some run went through, in process order. */
   stationYield: StationYield[];
+  products: ProductOutput[];
   defectPareto: ParetoBar[];
   spc: ControlChart;
   kaizens: KaizenStat[];
@@ -127,7 +139,23 @@ export function controlChart(points: ControlChart['points']): ControlChart {
 }
 
 /** Process order, so the dashboard always lists stations the same way. */
-export const STATION_ORDER = ['SOURCE', 'CNC', 'CARVE', 'FINISH', 'ASSY', 'TEST', 'PACK'];
+export const STATION_ORDER: readonly string[] = STATION_IDS;
+
+/**
+ * Station yields in process order from the sets each station saw (the lots of
+ * runs whose route had it) and the defects it caused. A run the MES never saw
+ * start has no route, so its defects can outnumber the sets; yield stops at 0.
+ */
+export function stationYields(seen: Map<string, number>, defects: Map<string, number>): StationYield[] {
+  const order = new Map(STATION_ORDER.map((id, i) => [id, i]));
+  return [...seen]
+    .filter(([, sets]) => sets > 0)
+    .sort((a, b) => (order.get(a[0]) ?? 999) - (order.get(b[0]) ?? 999))
+    .map(([station, sets]) => {
+      const d = defects.get(station) ?? 0;
+      return { station, sets, defects: d, yieldPct: pct(Math.max(0, sets - d), sets) };
+    });
+}
 
 /** How many recent lots the control chart shows. */
 export const SPC_WINDOW = 60;

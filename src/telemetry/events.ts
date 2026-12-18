@@ -7,7 +7,7 @@
 // station. A set is GOOD (first pass), REWORKED (caught and saved), SCRAPPED
 // (caught, not saved) or ESCAPED (shipped with a defect, comes back as a return).
 
-import { KAIZENS, STATIONS, type KaizenId, type StationId } from '../factory/content.ts';
+import { KAIZENS, PRODUCT_IDS, STATION_IDS, STATIONS, routeFor, type KaizenId, type ProductId, type StationId } from '../factory/content.ts';
 
 export interface RunStarted {
   type: 'RUN_STARTED';
@@ -17,6 +17,10 @@ export interface RunStarted {
   toolId?: string;
   /** Sum of all permanent upgrade levels when the run started. */
   upgradeLevels: number;
+  /** What the run builds. Older clients leave it out; parseEvent then fills in the classic set. */
+  product?: ProductId;
+  /** The stations every set goes through, in order (what the station yield is judged on). Filled in like `product`. */
+  route?: StationId[];
   at: number;
 }
 
@@ -65,8 +69,15 @@ export interface RunEnded {
 
 export type RunEvent = RunStarted | LotCompleted | KaizenPicked | RunEnded;
 
+/** A run start with its product and route filled in (classic for clients from before products). */
+export function withRoute(e: RunStarted): RunStarted & { product: ProductId; route: StationId[] } {
+  const product = e.product ?? 'classic';
+  return { ...e, product, route: e.route ?? routeFor(product, []).map((s) => s.id) };
+}
+
 const RUN_ID = /^[A-Za-z0-9-]{1,40}$/;
-const STATION_IDS = new Set<string>(STATIONS.map((s) => s.id));
+const STATION_SET = new Set<string>(STATION_IDS);
+const PRODUCT_SET = new Set<string>(PRODUCT_IDS);
 const KAIZEN_IDS = new Set<string>(KAIZENS.map((k) => k.id));
 const CODES = new Set<string>(STATIONS.flatMap((s) => s.defects.map((d) => d.code)));
 
@@ -79,13 +90,17 @@ export function parseEvent(raw: unknown): RunEvent | null {
   if (typeof e.runId !== 'string' || !RUN_ID.test(e.runId) || !int('at', 0, 9e15)) return null;
 
   switch (e.type) {
-    case 'RUN_STARTED':
-      return int('seed', 0, 0xffffffff) &&
+    case 'RUN_STARTED': {
+      const ok =
+        int('seed', 0, 0xffffffff) &&
         (e.source === 'web' || e.source === 'tool') &&
         (e.toolId === undefined || (typeof e.toolId === 'string' && e.toolId.length <= 16)) &&
-        int('upgradeLevels', 0, 1000)
-        ? (e as unknown as RunStarted)
-        : null;
+        int('upgradeLevels', 0, 1000) &&
+        (e.product === undefined || (typeof e.product === 'string' && PRODUCT_SET.has(e.product))) &&
+        (e.route === undefined ||
+          (Array.isArray(e.route) && e.route.length <= STATION_IDS.length && e.route.every((s) => typeof s === 'string' && STATION_SET.has(s))));
+      return ok ? withRoute(e as unknown as RunStarted) : null;
+    }
     case 'LOT_COMPLETED': {
       const ok =
         int('lotNo', 1, 10000) &&
@@ -101,7 +116,7 @@ export function parseEvent(raw: unknown): RunEvent | null {
         e.defects.every(
           (d: unknown) =>
             typeof d === 'object' && d !== null &&
-            STATION_IDS.has((d as DefectCount).station) &&
+            STATION_SET.has((d as DefectCount).station) &&
             CODES.has((d as DefectCount).code) &&
             Number.isInteger((d as DefectCount).count) && (d as DefectCount).count >= 1 && (d as DefectCount).count <= 1000,
         );
