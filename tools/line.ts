@@ -56,7 +56,7 @@ async function open(): Promise<HsmsConnection> {
   await conn.select();
   const r = await conn.request(1, 13, establishComms());
   const commack = r.body?.f === 'L' && r.body.v[0]?.f === 'B' ? r.body.v[0].v[0] : -1;
-  if (commack !== 0) throw new Error(`host refused S1F13 (COMMACK ${commack})`);
+  if (commack !== 0) throw new Error(`host refused S1F13 (COMMACK ${commack}): is another line already online as ${tag}? Give this one a different DEVICE_ID`);
   return conn;
 }
 

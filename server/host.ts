@@ -24,6 +24,18 @@ export interface HostOptions {
   port: number;
   store: Store;
   log?: (s: string) => void;
+  /** How long a tool's existing link has to answer a linktest when the same tool id connects again (ms). */
+  linktestMs?: number;
+}
+
+/** Why a remote command could not be delivered: the caller's problem or the line's, never a server error. */
+export class LineError extends Error {
+  readonly code: 'not_connected' | 'dropped' | 'timeout';
+  constructor(code: LineError['code'], toolId: string) {
+    super(code === 'not_connected' ? `${toolId} is not connected` : code === 'dropped' ? `${toolId} dropped its link before answering` : `${toolId} did not answer in time`);
+    this.name = 'LineError';
+    this.code = code;
+  }
 }
 
 export interface Host {
@@ -38,8 +50,15 @@ export interface Host {
 /** Equipment ids come from the HSMS session (device) id the line connects with. */
 export const toolIdFor = (session: number) => `LINE-${String(session).padStart(2, '0')}`;
 
-export function startHost({ port, store, log = console.log }: HostOptions): Promise<Host> {
+export function startHost({ port, store, log = console.log, linktestMs = 1000 }: HostOptions): Promise<Host> {
   const links = new Map<string, HsmsConnection>();
+
+  /** Whether a link still answers: a linktest, given a moment. */
+  const alive = (conn: HsmsConnection) =>
+    Promise.race([
+      conn.linktest().then(() => true, () => false),
+      new Promise<boolean>((r) => setTimeout(() => r(false), linktestMs)),
+    ]);
 
   const server = createServer((socket) => {
     // Session id is learned from the tool's first data message.
@@ -71,7 +90,16 @@ export function startHost({ port, store, log = console.log }: HostOptions): Prom
       const key = `S${m.stream}F${m.fn}`;
       if (key === 'S1F13') {
         const { mdln, softrev } = parseEstablishComms(m.body);
-        toolId = toolIdFor(m.session);
+        const id = toolIdFor(m.session);
+        // The same tool id on a second link: a reconnect if the old link is dead, a duplicate DEVICE_ID if it still
+        // answers. Two tools under one id would be merged into one in the MES, so the newcomer is turned away.
+        const current = links.get(id);
+        if (current && current !== conn && (await alive(current))) {
+          conn.reply(m, L(B(1), L())); // COMMACK 1 = denied
+          log(`${id} refused: that tool id is already online on another link (duplicate DEVICE_ID?)`);
+          return;
+        }
+        toolId = id;
         conn.session = m.session;
         links.set(toolId, conn);
         await store.toolOnline(toolId, mdln, softrev, at);
@@ -116,8 +144,14 @@ export function startHost({ port, store, log = console.log }: HostOptions): Prom
         tools: () => [...links.keys()].sort(),
         async command(toolId, rcmd, params = {}) {
           const conn = links.get(toolId);
-          if (!conn) throw new Error(`${toolId} is not connected`);
-          const r = await conn.request(2, 41, hostCommand(rcmd, params));
+          if (!conn) throw new LineError('not_connected', toolId);
+          let r: Message;
+          try {
+            r = await conn.request(2, 41, hostCommand(rcmd, params));
+          } catch (e) {
+            // The line went away between the check and the answer, or never answered (T3).
+            throw new LineError(/timeout/i.test((e as Error).message) ? 'timeout' : 'dropped', toolId);
+          }
           return asNumber(asList(r.body as Item, 2)[0]);
         },
         close: () =>

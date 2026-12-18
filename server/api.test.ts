@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
+import { LineError } from './host.ts';
 import { startApi } from './api.ts';
 import { MemoryStore } from './mes/memoryStore.ts';
 import type { RunEvent } from '../src/telemetry/events.ts';
@@ -125,6 +126,24 @@ describe('MES HTTP API remote commands', () => {
       const ok = await fetch(`${url}/api/tools/LINE-01/START?runs=500`, { method: 'POST' });
       expect(await ok.json()).toEqual({ hcack: 0 });
       expect(sent).toEqual([['LINE-01', 'START', { RUNS: 100 }]]);
+      // A line that drops between the check and the command is a conflict with its state (409), and one that
+      // never answers is a gateway timeout (504): neither is a server error (plan item 9).
+      host.command = async (toolId: string) => {
+        throw new LineError('dropped', toolId);
+      };
+      const dropped = await fetch(`${url}/api/tools/LINE-01/STOP`, { method: 'POST' });
+      expect(dropped.status).toBe(409);
+      expect(await dropped.json()).toEqual({ error: 'line_dropped' });
+      host.command = async (toolId: string) => {
+        throw new LineError('timeout', toolId);
+      };
+      expect((await fetch(`${url}/api/tools/LINE-01/STOP`, { method: 'POST' })).status).toBe(504);
+      host.command = async (toolId: string) => {
+        throw new LineError('not_connected', toolId);
+      };
+      const gone = await fetch(`${url}/api/tools/LINE-01/STOP`, { method: 'POST' });
+      expect(gone.status).toBe(404);
+      expect(await gone.json()).toEqual({ error: 'not_connected' });
     } finally {
       await new Promise((r) => api.close(r));
     }

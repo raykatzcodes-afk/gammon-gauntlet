@@ -6,7 +6,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { parseEvent } from '../src/telemetry/events.ts';
 import type { Store } from './mes/store.ts';
-import type { Host } from './host.ts';
+import { LineError, type Host } from './host.ts';
 import { parseLogPost, type RunLog } from './runLog.ts';
 
 const MAX_BODY = 64 * 1024;
@@ -100,8 +100,14 @@ export function startApi({ port, store, host, runLog, staticDir, log = console.l
         // An unknown or offline line is the caller's mistake (404), not a server error.
         if (!host.tools().includes(cmd[1])) return send(res, 404, { error: 'not_connected' });
         const runs = Math.min(100, Math.max(1, Number(url.searchParams.get('runs') ?? 1) || 1));
-        const hcack = await host.command(cmd[1], cmd[2] as 'START' | 'STOP', cmd[2] === 'START' ? { RUNS: runs } : {});
-        return send(res, 200, { hcack });
+        try {
+          const hcack = await host.command(cmd[1], cmd[2] as 'START' | 'STOP', cmd[2] === 'START' ? { RUNS: runs } : {});
+          return send(res, 200, { hcack });
+        } catch (e) {
+          // The line dropped between the check and the command, or did not answer: its state, not a server fault.
+          if (e instanceof LineError) return send(res, e.code === 'not_connected' ? 404 : e.code === 'dropped' ? 409 : 504, { error: `line_${e.code}`.replace('line_not_connected', 'not_connected') });
+          throw e;
+        }
       }
 
       if (url.pathname.startsWith('/api/')) return send(res, 404, { error: 'not_found' });

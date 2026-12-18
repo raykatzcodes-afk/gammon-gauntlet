@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPORTING_VIEWS } from './reportingViews.ts';
+import { splitStatements } from './migrate.ts';
 
 const DIR = join(import.meta.dirname, 'migrations');
 const STORE = readFileSync(join(import.meta.dirname, '..', 'mes', 'mariaDbStore.ts'), 'utf8');
@@ -153,6 +154,14 @@ describe('migration SQL', () => {
     expect(views).toEqual(REPORTING_VIEWS);
   });
 
+  it('F-012: the newest reporting-views migration defines every view, so re-running it by hand restores them all', () => {
+    const newest = migrations.filter((m) => /_reporting_views\.sql$/.test(m.file)).at(-1)!;
+    expect(viewColumns(newest.sql)).toEqual(REPORTING_VIEWS);
+    // And no later migration redefines a view outside such a file (that is how 003 and 004 left 002 stale).
+    const later = migrations.filter((m) => m.file > newest.file).flatMap((m) => Object.keys(viewColumns(m.sql)));
+    expect(later).toEqual([]);
+  });
+
   it.each([...columnsTheStoreReads()])('%s has every column the MES store reads', (view, cols) => {
     expect(views[view], `${view} is not defined by any migration`).toBeDefined();
     expect([...cols].filter((c) => !views[view].includes(c))).toEqual([]);
@@ -160,5 +169,29 @@ describe('migration SQL', () => {
 
   it('sees the store read the high scores status (the column v_high_scores once lacked)', () => {
     expect(columnsTheStoreReads().get('v_high_scores')).toContain('status');
+  });
+});
+
+describe('splitting a migration into statements', () => {
+  it('splits at semicolons, but not inside strings, backticks or comments', () => {
+    expect(
+      splitStatements(`CREATE TABLE a (id INT);  -- first; not a split
+        /* a block; comment */ INSERT INTO a VALUES ('x;y'), ("p;q"), ('it''s; fine');
+        ALTER TABLE \`odd;name\` ADD c INT;
+        # hash; comment
+        SELECT 1`),
+    ).toEqual([
+      'CREATE TABLE a (id INT)',
+      `INSERT INTO a VALUES ('x;y'), ("p;q"), ('it''s; fine')`,
+      'ALTER TABLE `odd;name` ADD c INT',
+      'SELECT 1',
+    ]);
+    expect(splitStatements('  ;; \n -- nothing\n')).toEqual([]);
+  });
+
+  it.each(migrations)('$file splits into statements that each start with a known verb', ({ sql }) => {
+    const statements = splitStatements(sql);
+    expect(statements.length).toBeGreaterThan(0);
+    for (const st of statements) expect(st).toMatch(/^(CREATE|ALTER|INSERT|UPDATE|DROP|SET)\b/i);
   });
 });

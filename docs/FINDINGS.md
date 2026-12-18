@@ -45,6 +45,7 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-009 | Game UI | A hire made from the weekly report did not show: the report and HUD kept last week's headcount | Fixed (on `feature/complex-line`, not yet committed) | `src/ui/staffText.test.ts` |
 | F-010 | MES | A dashboard query used the MariaDB reserved word `escaped` as a column alias: the dashboard failed on a real database | Fixed (on `feature/complex-line`) | `server/mes/routes.test.ts` |
 | F-011 | Game UI | The station card's text was cut off for stations in the top row: the card was squeezed into a 38 px column | Fixed (on `feature/ci-plan`) | `tools/styles.test.ts` |
+| F-012 | MES | Re-running the views migration by hand rolled three reporting views back to the seven-station game | Fixed (on `feature/ci-plan`) | `server/db/schema.test.ts` |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -231,3 +232,16 @@ F-001 to F-007 above, from the Windows soak of 2026-12-17 (set to 120 min, ran a
 - **Fix:** the classes are `card-over` and `card-under`; the card now hangs off a wrapper outside the stage, so
   nothing clips it; a flagged station's name is no longer truncated. Checked at four stations: full width, no
   clipped children.
+
+## Merging the Mac's CI branch with the game, 2026-12-18
+
+### F-012: re-running the views migration by hand rolls the views back
+- **Seen:** with `ci/gitlab` merged into the week-by-week game and run on a throwaway MariaDB 11, four of its
+  database tests failed: after re-running `002_reporting_views.sql` (a documented, supported step) the database
+  had 7 views instead of 8 (`v_product_output` missing) and `v_high_scores` had 10 columns instead of 11.
+- **Defect pinned:** the game's migrations 003 and 004 redefined `v_station_yield`, `v_high_scores` and added
+  `v_product_output` next to table changes, so 002 no longer held the current views; re-running it put the old
+  ones back (station yield over every lot of a run again, no product column).
+- **Test:** `F-012: the newest reporting-views migration defines every view, so re-running it by hand restores them all`.
+- **Fix:** `005_reporting_views.sql` holds all eight views as they stand and is now the file to re-run; a later
+  migration may only redefine a view in a new complete `NNN_reporting_views.sql`. Checked on MariaDB 11.

@@ -8,7 +8,8 @@
 // store works on the result.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import mysql, { type Pool, type RowDataPacket } from 'mysql2/promise';
 import { migrate } from './migrate.ts';
@@ -19,7 +20,7 @@ const url = process.env.TEST_MIGRATE_DATABASE_URL;
 const DIR = join(import.meta.dirname, 'migrations');
 
 const VIEWS = REPORTING_VIEWS;
-const TABLES = ['alarms', 'equipment', 'lot_defects', 'lots', 'run_kaizens', 'runs', 'schema_migrations'];
+const TABLES = ['alarms', 'equipment', 'lot_defects', 'lots', 'run_kaizens', 'run_stations', 'runs', 'schema_migration_steps', 'schema_migrations'];
 
 async function objects(pool: Pool, type: 'BASE TABLE' | 'VIEW'): Promise<string[]> {
   const [rows] = await pool.query<RowDataPacket[]>(
@@ -60,15 +61,77 @@ if (url) {
       expect(await objects(pool, 'BASE TABLE')).toEqual(TABLES);
     });
 
-    it('finish a deploy that stopped after the tables', async () => {
+    it('carry on from the statement that failed when a file stops halfway (plan item 6)', async () => {
+      // Its own tables, in the same throwaway database; the real migrations are already applied.
+      const dir = await mkdtemp(join(tmpdir(), 'gg-migrations-'));
+      const file = '900_half.sql';
+      const good = `CREATE TABLE half_a (id INT PRIMARY KEY);
+        ALTER TABLE half_a ADD COLUMN note VARCHAR(20) NOT NULL DEFAULT 'a;b';  -- a semicolon in a string, and one in a comment;
+        CREATE TABLE half_b (id INT PRIMARY KEY);
+        INSERT INTO half_b (id) VALUES (1), (2)`;
+      try {
+        // The third statement is broken: the file stops after two.
+        await writeFile(join(dir, file), good.replace('CREATE TABLE half_b (id INT PRIMARY KEY)', 'CREATE TABLE half_b (id INT PRIMARY KEY oops)'));
+        await expect(migrate(pool, quiet, dir)).rejects.toThrow(/900_half\.sql, statement 3 of 4 failed/);
+        const version = async () => (await pool.query<RowDataPacket[]>('SELECT version FROM schema_migrations WHERE version = ?', [file]))[0].length;
+        const steps = async () => (await pool.query<RowDataPacket[]>('SELECT step FROM schema_migration_steps WHERE version = ? ORDER BY step', [file]))[0].map((r) => Number(r.step));
+        // Not recorded as done; the two statements that ran are noted.
+        expect(await version()).toBe(0);
+        expect(await steps()).toEqual([0, 1]);
+        expect(await objects(pool, 'BASE TABLE')).toContain('half_a');
+        expect(await objects(pool, 'BASE TABLE')).not.toContain('half_b');
+        // Failing again changes nothing.
+        await expect(migrate(pool, quiet, dir)).rejects.toThrow(/statement 3 of 4/);
+        expect(await steps()).toEqual([0, 1]);
+        // The file is put right: the rerun does only what was left, and does not trip over half_a or its column.
+        await writeFile(join(dir, file), good);
+        const said: string[] = [];
+        expect(await migrate(pool, (l) => said.push(l), dir)).toEqual([file]);
+        expect(said[0]).toMatch(/resuming 900_half\.sql: 2 of 4/);
+        expect(await version()).toBe(1);
+        expect(await steps()).toEqual([]);
+        const [rows] = await pool.query<RowDataPacket[]>('SELECT COUNT(*) AS n FROM half_b');
+        expect(Number(rows[0].n)).toBe(2);
+        expect(await migrate(pool, quiet, dir)).toEqual([]);
+      } finally {
+        await pool.query('DROP TABLE IF EXISTS half_a; DROP TABLE IF EXISTS half_b');
+        await pool.query('DELETE FROM schema_migrations WHERE version = ?; DELETE FROM schema_migration_steps WHERE version = ?', [file, file]);
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('a statement that took effect but was never noted is not tried twice', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'gg-migrations-'));
+      const file = '901_unnoted.sql';
+      try {
+        await writeFile(join(dir, file), 'CREATE TABLE unnoted_a (id INT PRIMARY KEY); CREATE TABLE unnoted_b (id INT PRIMARY KEY); CREATE TABLE unnoted_c (id INT PRIMARY KEY)');
+        // As if the server died right after the second statement ran: the table is there, only step 0 is noted.
+        await pool.query('CREATE TABLE unnoted_a (id INT PRIMARY KEY); CREATE TABLE unnoted_b (id INT PRIMARY KEY)');
+        await pool.query('INSERT INTO schema_migration_steps (version, step) VALUES (?, 0)', [file]);
+        expect(await migrate(pool, quiet, dir)).toEqual([file]);
+        expect(await objects(pool, 'BASE TABLE')).toEqual(expect.arrayContaining(['unnoted_a', 'unnoted_b', 'unnoted_c']));
+      } finally {
+        await pool.query('DROP TABLE IF EXISTS unnoted_a; DROP TABLE IF EXISTS unnoted_b; DROP TABLE IF EXISTS unnoted_c');
+        await pool.query('DELETE FROM schema_migrations WHERE version = ?; DELETE FROM schema_migration_steps WHERE version = ?', [file, file]);
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+
+    // The newest NNN_reporting_views.sql holds every view as it stands (see 005's header).
+    const viewsFile = async () => (await readdir(DIR)).filter((f) => /_reporting_views\.sql$/.test(f)).sort().at(-1)!;
+
+    it('finish a deploy that stopped before the views', async () => {
+      const file = await viewsFile();
       for (const v of Object.keys(VIEWS)) await pool.query(`DROP VIEW \`${v}\``);
-      await pool.query(`DELETE FROM schema_migrations WHERE version = '002_reporting_views.sql'`);
-      expect(await migrate(pool, quiet)).toEqual(['002_reporting_views.sql']);
+      await pool.query('DELETE FROM schema_migrations WHERE version = ?', [file]);
+      expect(await migrate(pool, quiet)).toEqual([file]);
       expect(await objects(pool, 'VIEW')).toEqual(Object.keys(VIEWS).sort());
     });
 
     it('let the view migration be re-run by hand', async () => {
+      // Even after someone re-runs the first views file (which rolls three views back, F-012), the newest one puts everything right.
       await pool.query(await readFile(join(DIR, '002_reporting_views.sql'), 'utf8'));
+      await pool.query(await readFile(join(DIR, await viewsFile()), 'utf8'));
       expect(await objects(pool, 'VIEW')).toEqual(Object.keys(VIEWS).sort());
     });
 
