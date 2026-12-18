@@ -97,3 +97,19 @@ jobs:
           node -e "const d=require('./dashboard.json'); if (d.equipment.length < 1 || d.kpis.lotsCompleted < 1) { console.error('no line data reached the MES'); process.exit(1) }"
       - if: always()
         run: docker compose logs --no-color | tail -100
+      - name: Take the smoke stack down
+        run: docker compose down -v
+      # Kills the primary database of a stack of its own while runs keep coming: a backup must take over,
+      # no run may be lost, and the old primary must come back as a backup (docs/DATABASE.md).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Failover drill (kill the primary database)
+        run: npx vitest run server/db/cluster/failover.docker.test.ts
+        env:
+          TEST_DOCKER_FAILOVER: 1
+      - if: always()
+        name: The drill's database logs
+        run: tail -n 60 shared/failover-drill/logs/db-*.jsonl || true

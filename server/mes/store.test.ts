@@ -4,7 +4,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { LotCompleted, RunEvent } from '../../src/telemetry/events.ts';
 import { MemoryStore } from './memoryStore.ts';
-import { MariaDbStore } from './mariaDbStore.ts';
+import { openTestStore } from './testDatabase.ts';
 import { controlChart, pareto, type Store } from './store.ts';
 
 const T = Date.UTC(2026, 11, 16, 12);
@@ -98,12 +98,47 @@ suite('MemoryStore', async () => new MemoryStore());
 
 const url = process.env.TEST_DATABASE_URL;
 if (url) {
-  suite('MariaDbStore', async () => {
-    const store = await MariaDbStore.connect(url);
-    // Start from empty tables (the test database is throwaway).
-    const pool = (store as unknown as { pool: import('mysql2/promise').Pool }).pool;
-    await pool.query('SET FOREIGN_KEY_CHECKS = 0; TRUNCATE lot_defects; TRUNCATE run_kaizens; TRUNCATE run_stations; TRUNCATE lots; TRUNCATE runs; TRUNCATE equipment; TRUNCATE alarms; SET FOREIGN_KEY_CHECKS = 1;');
-    return store;
+  // Empty tables, and the database to itself until the suite closes the store (F-019).
+  suite('MariaDbStore', () => openTestStore(url));
+
+  describe('MariaDbStore run results', () => {
+    it('writes one result row for each finished run, once, and logs every event as it arrived', async () => {
+      const store = await openTestStore(url);
+      try {
+        const end: RunEvent = { type: 'RUN_ENDED', runId: 'res-a', reason: 'QUALITY_HOLD', lots: 2, shipped: 15, capital: 265, kaizens: [], at: T + 3000 };
+        const second = lot('res-a', 2, T + 2000, { good: 6, escaped: 4 }, [{ station: 'CARVE', code: 'INLAY_GAP', count: 4 }]);
+        const events: RunEvent[] = [
+          { type: 'RUN_STARTED', runId: 'res-a', seed: 7, source: 'tool', toolId: 'LINE-01', upgradeLevels: 3, product: 'classic', route: CLASSIC, at: T },
+          lot('res-a', 1, T + 1000, { good: 8, reworked: 1, scrapped: 1 }, [{ station: 'CNC', code: 'TOOL_CHATTER', count: 1 }, { station: 'CARVE', code: 'INLAY_GAP', count: 1 }]),
+          second,
+          end,
+          // A line that timed out sends its last lot and its run end again: still one result.
+          second,
+          end,
+          // A run that is still going has no result yet.
+          { type: 'RUN_STARTED', runId: 'res-b', seed: 8, source: 'web', upgradeLevels: 0, product: 'smart', route: SMART, at: T + 5000 },
+        ];
+        for (const e of events) await store.record(e);
+
+        const [results] = await store.pool.query<import('mysql2/promise').RowDataPacket[]>('SELECT * FROM run_results');
+        expect(results).toHaveLength(1);
+        expect(results[0]).toMatchObject({
+          run_id: 'res-a', stack: '', source: 'tool', tool_id: 'LINE-01', product: 'classic', seed: 7, upgrade_levels: 3, outcome: 'QUALITY_HOLD',
+          lots: 2, sets_started: 20, good: 14, reworked: 1, scrapped: 1, escapes: 4, shipped: 15, capital: 265, defects: 6,
+        });
+        expect(Number(results[0].line_yield_pct)).toBe(75);
+        expect(Number(results[0].duration_ms)).toBe(3000);
+
+        // The event log has every arrival, resends included, in order.
+        const [log] = await store.pool.query<import('mysql2/promise').RowDataPacket[]>('SELECT run_id, event_type, lot_no, payload FROM run_events ORDER BY event_id');
+        expect(log.map((r) => `${r.run_id} ${r.event_type} ${r.lot_no ?? ''}`.trim())).toEqual([
+          'res-a RUN_STARTED', 'res-a LOT_COMPLETED 1', 'res-a LOT_COMPLETED 2', 'res-a RUN_ENDED', 'res-a LOT_COMPLETED 2', 'res-a RUN_ENDED', 'res-b RUN_STARTED',
+        ]);
+        expect(JSON.parse(String(log[3].payload))).toEqual(end);
+      } finally {
+        await store.close();
+      }
+    });
   });
 } else {
   describe.skip('MariaDbStore (set TEST_DATABASE_URL to run)', () => {

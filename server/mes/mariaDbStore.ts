@@ -1,10 +1,19 @@
 // MES on MariaDB (or MySQL 8). Every write is idempotent so lines can resend
 // after a timeout: INSERT IGNORE on natural keys, upserts for equipment, and a
 // lot's defects and run totals are only added when the lot itself is new.
+//
+// The store reaches its database through a router (server/db/cluster/router.ts):
+// one node with a plain DATABASE_URL, or a primary and its replicas with
+// DATABASE_NODES. Writes go to the primary and are sent again to the new one
+// after a failover (idempotent writes make that safe); the dashboard reads from
+// a replica that is keeping up.
 
 import mysql, { type Pool, type PoolOptions, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
 import { withRoute, type RunEvent } from '../../src/telemetry/events.ts';
 import { migrate } from '../db/migrate.ts';
+import { applyEngineLayout, type EngineReport } from '../db/engines.ts';
+import { ClusterRouter, type Probe } from '../db/cluster/router.ts';
+import type { DbLog } from '../db/cluster/dbLog.ts';
 import {
   controlChart,
   HIGH_SCORES,
@@ -44,41 +53,154 @@ export function poolOptions(url: string): PoolOptions {
   return {
     uri: url,
     connectionLimit: 8,
+    connectTimeout: 5000, // a node that is gone must fail fast, so the router can look for the new primary
     multipleStatements: true, // for migration files
     timezone: 'Z',
     dateStrings: false,
   };
 }
 
+/**
+ * DATABASE_URL for each node of a cluster: the same account, database and options, another host.
+ * A node is `host` or `host:port` (the port of the URL when left out).
+ */
+export function nodeUrls(url: string, nodes: readonly string[]): { name: string; url: string }[] {
+  // Not new URL(): the options after ? must reach mysql2 exactly as they were written.
+  const m = /^([a-z0-9]+:\/\/(?:[^@/]*@)?)([^/?#]*)(.*)$/i.exec(url);
+  if (!m) throw new Error('DATABASE_URL is not a URL');
+  const port = /:(\d+)$/.exec(m[2])?.[1];
+  return nodes.map((n) => ({ name: n.replace(/:\d+$/, ''), url: `${m[1]}${/:\d+$/.test(n) || !port ? n : `${n}:${port}`}${m[3]}` }));
+}
+
+/** How a node is, as the router asks it. A server that will not show its replication state is taken as a plain single node. */
+export async function probeNode(pool: Pool): Promise<Probe> {
+  const [[v]] = await pool.query<RowDataPacket[]>('SELECT @@global.read_only AS ro');
+  let replicating = false;
+  let lagSeconds: number | null = null;
+  try {
+    const [rows] = await pool.query<RowDataPacket[]>('SHOW SLAVE STATUS');
+    const s = rows[0];
+    if (s?.Master_Host) {
+      replicating = s.Slave_IO_Running === 'Yes' && s.Slave_SQL_Running === 'Yes';
+      lagSeconds = s.Seconds_Behind_Master === null || s.Seconds_Behind_Master === undefined ? null : Number(s.Seconds_Behind_Master);
+    }
+  } catch {
+    // No right to look, or a server without the statement (MySQL 8.4): not a replica we can judge.
+  }
+  return { readOnly: Number(v.ro) === 1, replicating, lagSeconds };
+}
+
+export interface ConnectOptions {
+  /** The nodes of a cluster (host or host:port), primary first by preference. Leave out for the one server in the URL. */
+  nodes?: readonly string[];
+  /** Where the router writes down which node it uses and every switch. */
+  log?: DbLog;
+  /** The Docker stack (one for each test run) this MES belongs to: written on every run result. */
+  stack?: string;
+  /** Move tables to the engines of server/db/engines.ts where the server has them. Default true. */
+  engines?: boolean;
+  /** Where the dashboard reads: a replica that keeps up (default with a cluster) or the primary. */
+  reads?: 'replica' | 'primary';
+  /** How long a write waits for a primary during a failover. */
+  waitMs?: number;
+}
+
 const RUN_COLUMNS = 'run_id, source, tool_id, status, product, upgrade_levels, lots, shipped, capital, started_at';
 
 export class MariaDbStore implements Store {
-  private readonly pool: Pool;
+  /** The way to the database node(s). */
+  readonly db: ClusterRouter<Pool>;
+  private readonly stack: string;
+  /** Which engine each table is in, as found (and set) at start-up. */
+  engines: EngineReport | null = null;
 
-  private constructor(pool: Pool) {
-    this.pool = pool;
+  private constructor(db: ClusterRouter<Pool>, stack: string) {
+    this.db = db;
+    this.stack = stack.slice(0, 40);
   }
 
-  static async connect(url: string): Promise<MariaDbStore> {
-    const pool = mysql.createPool(poolOptions(url));
-    await migrate(pool);
-    return new MariaDbStore(pool);
+  /** The pool of the node that takes writes right now (the tests empty the tables through it). */
+  get pool(): Pool {
+    return this.db.writerPool();
   }
 
-  private async ensureRun(runId: string, at: number) {
-    await this.pool.execute(`INSERT IGNORE INTO runs (run_id, source, started_at) VALUES (?, 'web', ?)`, [runId, time(at)]);
+  static async connect(url: string, o: ConnectOptions = {}): Promise<MariaDbStore> {
+    const targets = o.nodes?.length ? nodeUrls(url, o.nodes) : [{ name: 'database', url }];
+    const db = new ClusterRouter<Pool>({
+      nodes: targets.map((t) => ({ name: t.name, pool: mysql.createPool(poolOptions(t.url)) })),
+      probe: probeNode,
+      end: (pool) => pool.end(),
+      log: o.log,
+      reads: o.reads,
+      ...(o.waitMs === undefined ? {} : { waitMs: o.waitMs }),
+    });
+    const store = new MariaDbStore(db, o.stack ?? '');
+    try {
+      // Waits for a node that takes writes (a cluster may still be choosing its primary); main.ts tries again if none turns up.
+      const primary = await db.write(async (pool) => pool);
+      await migrate(primary);
+      if (o.engines !== false) {
+        store.engines = await applyEngineLayout(primary);
+        o.log?.add('engines', { ...store.engines });
+      }
+    } catch (e) {
+      await db.close();
+      throw e;
+    }
+    return store;
+  }
+
+  private async ensureRun(pool: Pool, runId: string, at: number) {
+    await pool.execute(`INSERT IGNORE INTO runs (run_id, source, started_at) VALUES (?, 'web', ?)`, [runId, time(at)]);
   }
 
   async record(e: RunEvent): Promise<void> {
+    await this.db.write(async (pool) => {
+      await this.apply(pool, e);
+      if (e.type === 'RUN_ENDED') await this.saveResult(pool, e.runId);
+    });
+    // The event log is a record of what arrived, not part of the books: losing a line of it must not lose the event.
+    await this.db.write((pool) => this.logEvent(pool, e)).catch(() => {});
+  }
+
+  /** The finished run in one row of run_results; nothing happens if it is already there or the run is still going. */
+  private async saveResult(pool: Pool, runId: string) {
+    await pool.execute(
+      `INSERT IGNORE INTO run_results
+         (run_id, stack, source, tool_id, product, seed, upgrade_levels, outcome, lots, sets_started, good, reworked, scrapped, escapes,
+          shipped, capital, defects, line_yield_pct, duration_ms, started_at, ended_at)
+       SELECT r.run_id, ?, r.source, r.tool_id, r.product, r.seed, r.upgrade_levels, r.status, r.lots,
+              COALESCE(l.sets, 0), COALESCE(l.good, 0), COALESCE(l.reworked, 0), COALESCE(l.scrapped, 0), COALESCE(l.escapes, 0),
+              r.shipped, r.capital, COALESCE(d.defects, 0),
+              CASE WHEN COALESCE(l.sets, 0) = 0 THEN 0 ELSE ROUND(100 * (l.good + l.reworked) / l.sets, 1) END,
+              GREATEST(0, TIMESTAMPDIFF(MICROSECOND, r.started_at, r.ended_at)) DIV 1000,
+              r.started_at, r.ended_at
+       FROM runs r
+       LEFT JOIN (SELECT run_id, SUM(sets) AS sets, SUM(good) AS good, SUM(reworked) AS reworked, SUM(scrapped) AS scrapped, SUM(escapes) AS escapes
+                  FROM lots WHERE run_id = ? GROUP BY run_id) l ON l.run_id = r.run_id
+       LEFT JOIN (SELECT run_id, SUM(count) AS defects FROM lot_defects WHERE run_id = ? GROUP BY run_id) d ON d.run_id = r.run_id
+       WHERE r.run_id = ? AND r.status <> 'RUNNING' AND r.ended_at IS NOT NULL`,
+      [this.stack, runId, runId, runId],
+    );
+  }
+
+  /** The event as it arrived, appended to run_events (MyRocks where the server has it). */
+  private async logEvent(pool: Pool, e: RunEvent) {
+    await pool.execute(`INSERT INTO run_events (run_id, event_type, lot_no, event_at, payload) VALUES (?, ?, ?, ?, ?)`, [
+      e.runId, e.type, 'lotNo' in e ? e.lotNo : null, time(e.at), JSON.stringify(e),
+    ]);
+  }
+
+  private async apply(pool: Pool, e: RunEvent): Promise<void> {
     switch (e.type) {
       case 'RUN_STARTED': {
         const { product, route } = withRoute(e);
-        await this.pool.execute(
+        await pool.execute(
           `INSERT IGNORE INTO runs (run_id, source, tool_id, seed, upgrade_levels, product, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
           [e.runId, e.source, e.toolId ?? null, e.seed, e.upgradeLevels, product, time(e.at)],
         );
         if (route.length) {
-          await this.pool.query(
+          await pool.query(
             `INSERT IGNORE INTO run_stations (run_id, seq, station) VALUES ${route.map(() => '(?, ?, ?)').join(', ')}`,
             route.flatMap((station, i) => [e.runId, i + 1, station]),
           );
@@ -86,8 +208,8 @@ export class MariaDbStore implements Store {
         return;
       }
       case 'LOT_COMPLETED': {
-        await this.ensureRun(e.runId, e.at);
-        const conn = await this.pool.getConnection();
+        await this.ensureRun(pool, e.runId, e.at);
+        const conn = await pool.getConnection();
         try {
           await conn.beginTransaction();
           // The lot went down the run's latest route, or a new one if it sent one.
@@ -119,7 +241,8 @@ export class MariaDbStore implements Store {
           }
           await conn.commit();
         } catch (err) {
-          await conn.rollback();
+          // (On a connection that just died the rollback fails too: keep the first error, the router reads it.)
+          await conn.rollback().catch(() => {});
           throw err;
         } finally {
           conn.release();
@@ -127,14 +250,14 @@ export class MariaDbStore implements Store {
         return;
       }
       case 'KAIZEN_PICKED':
-        await this.ensureRun(e.runId, e.at);
-        await this.pool.execute(`INSERT IGNORE INTO run_kaizens (run_id, kaizen, lot_no, picked_at) VALUES (?, ?, ?, ?)`, [
+        await this.ensureRun(pool, e.runId, e.at);
+        await pool.execute(`INSERT IGNORE INTO run_kaizens (run_id, kaizen, lot_no, picked_at) VALUES (?, ?, ?, ?)`, [
           e.runId, e.kaizen, e.lotNo, time(e.at),
         ]);
         return;
       case 'RUN_ENDED':
-        await this.ensureRun(e.runId, e.at);
-        await this.pool.execute(
+        await this.ensureRun(pool, e.runId, e.at);
+        await pool.execute(
           `UPDATE runs SET status = ?, lots = ?, shipped = ?, capital = ?, ended_at = ? WHERE run_id = ? AND status = 'RUNNING'`,
           [e.reason, e.lots, e.shipped, e.capital, time(e.at), e.runId],
         );
@@ -143,35 +266,38 @@ export class MariaDbStore implements Store {
   }
 
   async toolOnline(toolId: string, mdln: string, softrev: string, at: number) {
-    await this.pool.execute(
+    await this.db.write((pool) => pool.execute(
       `INSERT INTO equipment (tool_id, mdln, softrev, comm_state, last_seen) VALUES (?, ?, ?, 'ONLINE', ?)
        ON DUPLICATE KEY UPDATE mdln = VALUES(mdln), softrev = VALUES(softrev), comm_state = 'ONLINE', last_seen = VALUES(last_seen)`,
       [toolId, mdln, softrev, time(at)],
-    );
+    ));
   }
 
   async toolOffline(toolId: string, at: number) {
-    await this.pool.execute(`UPDATE equipment SET comm_state = 'OFFLINE', last_seen = ? WHERE tool_id = ?`, [time(at), toolId]);
+    await this.db.write((pool) => pool.execute(`UPDATE equipment SET comm_state = 'OFFLINE', last_seen = ? WHERE tool_id = ?`, [time(at), toolId]));
   }
 
   async alarm(toolId: string, alid: number, text: string, set: boolean, at: number) {
     if (set) {
-      await this.pool.execute(
+      await this.db.write((pool) => pool.execute(
         `INSERT INTO alarms (tool_id, alid, altx, set_at)
          SELECT ?, ?, ?, ? FROM DUAL
          WHERE NOT EXISTS (SELECT 1 FROM alarms WHERE tool_id = ? AND alid = ? AND cleared_at IS NULL)`,
         [toolId, alid, text.slice(0, 80), time(at), toolId, alid],
-      );
+      ));
     } else {
-      await this.pool.execute(`UPDATE alarms SET cleared_at = ? WHERE tool_id = ? AND alid = ? AND cleared_at IS NULL`, [
+      await this.db.write((pool) => pool.execute(`UPDATE alarms SET cleared_at = ? WHERE tool_id = ? AND alid = ? AND cleared_at IS NULL`, [
         time(at), toolId, alid,
-      ]);
+      ]));
     }
   }
 
+  /** A read: on a replica that keeps up, else on the primary. */
   private async rows(sql: string, params: unknown[] = []): Promise<RowDataPacket[]> {
-    const [rows] = await this.pool.query<RowDataPacket[]>(sql, params);
-    return rows;
+    return this.db.read(async (pool) => {
+      const [rows] = await pool.query<RowDataPacket[]>(sql, params);
+      return rows;
+    });
   }
 
   async dashboard(): Promise<Dashboard> {
@@ -349,6 +475,6 @@ export class MariaDbStore implements Store {
   }
 
   async close() {
-    await this.pool.end();
+    await this.db.close();
   }
 }

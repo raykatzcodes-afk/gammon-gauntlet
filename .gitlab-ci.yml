@@ -222,6 +222,7 @@ hadolint:
   image: hadolint/hadolint:v2.12.0-debian
   script:
     - hadolint --config .hadolint.yaml Dockerfile
+    - hadolint --config .hadolint.yaml docker/db/Dockerfile
 
 shellcheck:
   stage: lint
@@ -229,7 +230,7 @@ shellcheck:
   image: koalaman/shellcheck-alpine:v0.10.0
   script:
     - shellcheck --version
-    - shellcheck ci/*.sh
+    - shellcheck ci/*.sh docker/db/*.sh docker/db/initdb/*.sh
 
 compose-config:
   stage: lint
@@ -238,7 +239,7 @@ compose-config:
   script:
     # Parses and resolves docker-compose.yml without a daemon.
     - docker compose -f docker-compose.yml config --quiet
-    - docker compose -f docker-compose.yml config --services | sort | tr '\n' ' ' | grep -qx 'db line mes '
+    - docker compose -f docker-compose.yml config --services | sort | tr '\n' ' ' | grep -qx 'backend db-1 db-2 db-3 db-4 db-analytics db-analytics-loader db-backup-2 db-backup-3 db-backup-4 db-failover frontend line shared-init '
 
 # ---------------------------------------------------------------- typecheck
 
@@ -263,7 +264,7 @@ unit:
   parallel:
     matrix:
       # Every test group must be in one of these (ci/check-unit-areas.ts fails the pipeline if one is not).
-      - AREA: [factory-sim, catalogue, upgrade-shop, weekly-play, build-spec, run-review, roulette, golden-replay, secs2-codec, hsms-framing, gem-reports, telemetry-validation, telemetry-client, game-log, run-watch, game-ui-text, stage-forms, lazy-chunks, stylesheet, mes-memory-store, mes-routes, mes-run-log, http-api, line-ids, hsms-host, db-connection, migration-sql, swarm-harness, trend-report, ci-checks]
+      - AREA: [factory-sim, catalogue, upgrade-shop, weekly-play, build-spec, run-review, roulette, golden-replay, secs2-codec, hsms-framing, gem-reports, telemetry-validation, telemetry-client, game-log, run-watch, game-ui-text, stage-forms, lazy-chunks, stylesheet, mes-memory-store, mes-routes, mes-run-log, http-api, line-ids, hsms-host, db-connection, migration-sql, swarm-harness, trend-report, ci-checks, db-failover, db-router, db-engines, docker-stacks]
   variables:
     TZ: UTC
   script:
@@ -298,7 +299,11 @@ unit:
         migration-sql)        TESTS=server/db/schema.test.ts;     FILTER='migration SQL|splitting a migration' ;;
         swarm-harness)        TESTS=tools/swarmCore.test.ts;      FILTER='swarm harness|harness lines' ;;
         trend-report)         TESTS=tools/trendCore.test.ts;      FILTER='trend report' ;;
-        ci-checks)            TESTS=ci/checks.test.ts;            FILTER='unit areas check' ;;
+        ci-checks)            TESTS=ci/checks.test.ts;            FILTER='unit areas check|compose smoke script' ;;
+        db-failover)          TESTS=server/db/cluster/failover.test.ts; FILTER='database failover rules|database failover controller' ;;
+        db-router)            TESTS=server/db/cluster/failover.test.ts; FILTER='database router' ;;
+        db-engines)           TESTS=server/db/engines.test.ts;    FILTER='storage engines|analytics loader' ;;
+        docker-stacks)        TESTS=tools/stackCore.test.ts;      FILTER='a stack for each run' ;;
         *) echo "unknown AREA $AREA"; exit 1 ;;
       esac
     - npx vitest run "$TESTS" -t "$FILTER" --reporter=default --reporter=junit --outputFile.junit="reports/junit-$AREA.xml"
@@ -505,8 +510,9 @@ docker-build:
     paths: [image.tar.gz]
 
 docker-healthcheck:
-  # The image alone (memory store) must start and report healthy through its own
-  # HEALTHCHECK, and serve the game: catches files the runtime stage forgot to copy.
+  # The backend image alone (memory store) must start, report healthy through its own
+  # HEALTHCHECK and answer its API: catches files the runtime stage forgot to copy.
+  # (The game itself is in the front end image; ci/compose-smoke.sh checks it is served.)
   stage: smoke
   needs: [docker-build]
   extends: .docker
@@ -521,7 +527,7 @@ docker-healthcheck:
         sleep 2
       done
       [ "$s" = healthy ] || { docker logs gg; exit 1; }
-    - docker exec gg node -e "fetch('http://localhost:8080/').then(r=>r.text()).then(t=>process.exit(t.includes('<div id=\"root\">')?0:1))"
+    - docker exec gg node -e "fetch('http://localhost:8080/api/health').then(r=>r.json()).then(d=>process.exit(d.ok?0:1))"
     - docker exec gg node -e "fetch('http://localhost:8080/api/dashboard').then(r=>r.json()).then(d=>process.exit(d.kpis?0:1))"
     - docker logs gg
 
@@ -546,7 +552,7 @@ docker-image-policy:
           if [ -e "node_modules/$p" ]; then echo "dev dependency $p in the image"; exit 1; fi
         done
         test -d node_modules/mysql2
-        test -f dist/index.html
+        test ! -e dist
         if find . -path ./node_modules -prune -o \( -name "*.test.ts" -o -name ".git" -o -name ".env" -o -path ./src/ui \) -print | grep .; then
           echo "files that should not ship"; exit 1
         fi'
@@ -556,8 +562,9 @@ docker-image-policy:
       [ "$((size / 1048576))" -le "$IMAGE_BUDGET_MB" ]
 
 compose-smoke:
-  # The GitHub Actions smoke test, with N lines: MariaDB + MES + N lines reaching the
-  # MES over HSMS with unique tool ids, lots showing up in /api/dashboard.
+  # The GitHub Actions smoke test, with N lines: front end + backend + the database cluster
+  # + the analytics node + N lines reaching the MES over HSMS with unique tool ids, lots
+  # showing up in /api/dashboard and finished runs in ColumnStore.
   stage: smoke
   needs: [docker-build]
   extends: .docker

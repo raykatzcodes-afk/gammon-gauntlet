@@ -20,7 +20,7 @@ const url = process.env.TEST_MIGRATE_DATABASE_URL;
 const DIR = join(import.meta.dirname, 'migrations');
 
 const VIEWS = REPORTING_VIEWS;
-const TABLES = ['alarms', 'equipment', 'lot_defects', 'lots', 'run_kaizens', 'run_stations', 'runs', 'schema_migration_steps', 'schema_migrations'];
+const TABLES = ['alarms', 'equipment', 'lot_defects', 'lots', 'run_events', 'run_kaizens', 'run_results', 'run_stations', 'runs', 'schema_migration_steps', 'schema_migrations'];
 
 async function objects(pool: Pool, type: 'BASE TABLE' | 'VIEW'): Promise<string[]> {
   const [rows] = await pool.query<RowDataPacket[]>(
