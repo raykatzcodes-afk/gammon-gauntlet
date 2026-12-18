@@ -57,6 +57,7 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-020 | CI | The restart smoke test expected the log to say `migrated` exactly twice; with 5 migration files it could only fail (the GitLab job had never run) | Fixed (on `feature/db-cluster`) | `ci/checks.test.ts` |
 | F-021 | CI / Docker | On Linux the shared folder was made by Docker as root, so the failover drill could not make its own folder in it (EACCES on GitHub, PR #7) | Fixed (on `feature/db-cluster`) | `tools/stackCore.test.ts` |
 | F-022 | Game UI | The whole game was drawn at 70% size in an ordinary desktop window, and re-scaled each time a panel opened or closed ("the UI jumps around and hides") | Fixed (on `feature/factory-floor-overhaul`) | `src/ui/stageSize.test.ts` |
+| F-023 | CI | A new file ended in a blank line: the `checks` job (git hygiene) failed on pull request #9, and nothing local had said so | Fixed (on `feature/factory-floor-overhaul`) | `ci/checks.test.ts` |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -419,3 +420,12 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
   (weekly report, build the line, stations live, shop, build spec, test bench): every pane stays mounted and only
   the player switches them. Measured in the browser: the workbench is 631.75 px tall on every tab, at the same
   place on the page.
+
+### F-023: a blank line at the end of a new file failed the checks job
+- **Seen:** pull request #9, GitHub runs 50386128312 and 50386135608, job `checks`, step `Git hygiene`:
+  `src/ui/FloorPlan.tsx:515: new blank line at EOF`. `test` passed; lint, typecheck and `npm test` had all
+  passed here before the push.
+- **Defect pinned:** `git diff --check` runs only in CI. Nothing run before a push looks for it.
+- **Test:** `F-023: no file ends in a blank line or has trailing spaces` (reads every tracked and new text file;
+  checked that it fails with the blank line put back).
+- **Fix:** the line is gone, and `npm test` now says so before CI does.

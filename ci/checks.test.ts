@@ -63,3 +63,26 @@ describe('compose smoke script', () => {
     expect(countsMigrationsBeforeAndAfter(readFileSync(join(import.meta.dirname, 'compose-smoke.sh'), 'utf8'))).toBe(true);
   });
 });
+
+describe('git hygiene', () => {
+  it('F-023: no file ends in a blank line or has trailing spaces (what the CI checks job refuses)', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const { readFileSync, existsSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const root = join(import.meta.dirname, '..');
+    // Tracked files and new ones not yet added: a new file is where this slips in (FloorPlan.tsx, pull request #9).
+    const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' })
+      .split('\n')
+      .filter((f) => /\.(ts|tsx|css|html|md|yml|yaml|json|sql|sh|cnf|template|mjs)$/.test(f) || /(^|\/)Dockerfile$/.test(f))
+      .filter((f) => existsSync(join(root, f)));
+    expect(files.length).toBeGreaterThan(100);
+    const bad: string[] = [];
+    for (const f of files) {
+      const text = readFileSync(join(root, f), 'utf8').replace(/\r\n/g, '\n');
+      if (/\n[ \t]*\n$/.test(text)) bad.push(`${f}: blank line at the end of the file`);
+      const line = text.split('\n').findIndex((l) => /[ \t]+$/.test(l));
+      if (line >= 0) bad.push(`${f}:${line + 1}: trailing whitespace`);
+    }
+    expect(bad).toEqual([]);
+  });
+});

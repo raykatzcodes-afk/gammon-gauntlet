@@ -299,7 +299,7 @@ unit:
         migration-sql)        TESTS=server/db/schema.test.ts;     FILTER='migration SQL|splitting a migration' ;;
         swarm-harness)        TESTS=tools/swarmCore.test.ts;      FILTER='swarm harness|harness lines' ;;
         trend-report)         TESTS=tools/trendCore.test.ts;      FILTER='trend report' ;;
-        ci-checks)            TESTS=ci/checks.test.ts;            FILTER='unit areas check|compose smoke script' ;;
+        ci-checks)            TESTS=ci/checks.test.ts;            FILTER='unit areas check|compose smoke script|git hygiene' ;;
         db-failover)          TESTS=server/db/cluster/failover.test.ts; FILTER='database failover rules|database failover controller' ;;
         db-router)            TESTS=server/db/cluster/failover.test.ts; FILTER='database router' ;;
         db-engines)           TESTS=server/db/engines.test.ts;    FILTER='storage engines|analytics loader' ;;
