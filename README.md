@@ -76,6 +76,57 @@ The factory builds one of five products a run, each harder to make and worth mor
   station, defect Pareto, an I-MR control chart of lot failure rate, kaizen effect, high scores,
   equipment with alarms, recent runs.
 
+## Install
+
+What a machine needs before anything here runs:
+
+| Requirement | Version | Needed for |
+|---|---|---|
+| **Node.js** | 24 or newer (`.nvmrc` says 24) | Everything. Node runs the TypeScript server and tools directly, so there is no build step for them. Node 22 is not supported. |
+| **npm** | the one that ships with Node 24 | Installing the packages below |
+| **Git** | any recent | Getting the code; the commit hook |
+| A browser with **WebGL** | Chrome, Edge, Firefox or Safari, current | The 3D line and the rendered set. Without WebGL the game still plays: it falls back to the flat station grid and a flat picture of the set. |
+| **Docker** with Compose | optional | `docker compose up`: MariaDB 11, the MES and two lines in containers |
+| **MariaDB** 10.6+ or **MySQL** 8.0/8.4 | optional | Keeping MES data between restarts (`DATABASE_URL`). Without it the MES keeps data in memory. Migrations 004 and 005 have so far been run only on MariaDB 11 (see `docs/TODO.md`). |
+
+First-time setup, on Windows, macOS or Linux:
+
+```bash
+git clone https://github.com/raykatzcodes-afk/gammon-gauntlet.git
+cd gammon-gauntlet
+npm install                             # the packages in the tables below
+git config core.hooksPath .githooks     # once per clone: refuses commits that would track private files
+npx playwright install chromium         # only for `npm run swarm` (the browser soak test)
+npm test                                # should pass, with a few "expected fail" (open findings)
+```
+
+Then see **Run it** below. Check a setup with `node --version` (v24 or newer) and `npm run typecheck`.
+
+Packages the game and the MES run on (`dependencies` in `package.json`):
+
+| Package | Version | What it is for |
+|---|---|---|
+| `react` | ^19.2.8 | The game and the dashboard |
+| `react-dom` | ^19.2.8 | Renders them in the browser |
+| `three` | ^0.187.0 | The 3D line and the rendered set (loaded when a run starts) |
+| `mysql2` | ^3.15.0 | The MES store on MariaDB or MySQL (only used when `DATABASE_URL` is set) |
+
+Packages for building, testing and checking (`devDependencies`):
+
+| Package | Version | What it is for |
+|---|---|---|
+| `typescript` | ~6.0.2 | Type checking (`npm run typecheck`); Node runs the `.ts` files itself |
+| `vite` | ^8.3.0 | Dev server and production build |
+| `@vitejs/plugin-react` | ^6.1.1 | React support for Vite |
+| `vitest` | ^5.0.3 | Tests (`npm test`) |
+| `@vitest/coverage-v8` | ^5.1.2 | Coverage in CI |
+| `eslint, @eslint/js, typescript-eslint, eslint-plugin-react-hooks, globals` | ^9.39.5 | Lint (`npm run lint`) |
+| `playwright` | ^1.66.0 | The swarm soak test and screenshots; needs a browser download (below) |
+| `@types/node, @types/react, @types/react-dom, @types/three` |  | Types only |
+
+Ports used by default: 5173 (the game in dev), 8080 (MES HTTP and the built game), 5000 (HSMS, the lines). Change the
+MES ones with `PORT` and `HSMS_PORT`. Everything is on the public npm registry; nothing needs an account or a key.
+
 ## Run it
 
 Needs Node 24 (it runs the TypeScript server directly).
