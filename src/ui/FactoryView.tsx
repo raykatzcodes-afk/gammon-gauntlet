@@ -2028,6 +2028,25 @@ function BuildSpec({ run, save, shop }: { run: FactoryRun | null; save: Save; sh
   };
   const needText = (needs: { workshop: string; mk: number }[]) =>
     needs.filter((n) => mkOf(plant, n.workshop) < n.mk).map((n) => `${STATION[n.workshop].name} Mk ${ROMAN[n.mk]}`).join(', ');
+  /**
+   * What stands between the plant and a material or option, and the one purchase that gets it closer: qualifying it,
+   * or the next machine it needs. A locked choice is bought right here; no trip to the shop tabs.
+   */
+  const lock = (kind: 'material' | 'option', id: string, owned: boolean, needs: { workshop: string; mk: number }[]) => {
+    const o = ownedOf(save);
+    if (!owned) {
+      const price = priceOf(o, kind, id, save.deals);
+      return { label: price === null ? '🔒' : `🔒 Buy ${money(price)}`, price, buy: () => shop.buy(kind, id), hint: 'Click to qualify it' };
+    }
+    const missing = needs.find((n) => mkOf(plant, n.workshop) < n.mk);
+    if (!missing) return null;
+    const price = priceOf(o, 'mk', missing.workshop, save.deals);
+    const next = WORKSHOP[missing.workshop]?.tiers[mkOf(plant, missing.workshop)]?.name ?? 'machine';
+    return {
+      label: `🔧 ${STATION[missing.workshop].name} Mk ${ROMAN[mkOf(plant, missing.workshop) + 1]}${price === null ? '' : ` ${money(price)}`}`,
+      price, buy: () => shop.buy('mk', missing.workshop), hint: `Needs ${needText(needs)}. Click to buy the ${next}`,
+    };
+  };
   return (
     <div className="spec">
       <div className="spec-picture">
@@ -2037,7 +2056,7 @@ function BuildSpec({ run, save, shop }: { run: FactoryRun | null; save: Save; sh
         <span className="muted small">{run ? 'Next week’s set' : 'Week 1’s set'}</span>
       </div>
       <h3>
-        🧩 Build spec <span className="muted small">· what {run ? 'next week’s' : 'week 1’s'} sets are made of</span>
+        🧩 Build spec <span className="muted small">· what {run ? 'next week’s' : 'week 1’s'} sets are made of · click a 🔒 choice to buy it, a 🔧 one to buy the machine it needs</span>
       </h3>
       <p className="spec-sum">
         About <b>{now.lotSize} sets a week</b> · sells for <b>{money(now.margin)}</b> · parts &amp; materials <b>{money2(now.materialCost)}</b> ·
@@ -2064,14 +2083,22 @@ function BuildSpec({ run, save, shop }: { run: FactoryRun | null; save: Save; sh
             const blocked = events.find((e) => EVENT[e.id].blocksMaterial && e.material === m.id);
             const tools = needText(m.needs);
             const ok = owned && !tools && !blocked;
-            const why = !owned ? 'Not qualified: buy it in Board materials' : tools ? `Needs ${tools}` : blocked ? `Supplier down, ${blocked.weeksLeft} more week(s)` : m.blurb;
+            const locked = lock('material', m.id, owned, m.needs);
+            const why = locked ? `${m.blurb} ${locked.hint}.` : blocked ? `Supplier down, ${blocked.weeksLeft} more week(s)` : m.blurb;
             const l = ok ? lineFor(plant, kaizens, { material: m.id, spec, events }) : null;
+            const cannot = locked ? locked.price === null || locked.price > save.bank : !ok;
             return (
-              <button key={m.id} className={`spec-opt ${material === m.id ? 'on' : ''}`} disabled={!ok} title={why} onClick={() => shop.material(m.id)}>
+              <button
+                key={m.id}
+                className={`spec-opt ${material === m.id ? 'on' : ''} ${locked ? 'locked' : ''}`}
+                disabled={cannot}
+                title={locked && cannot && locked.price !== null ? `${why} Not enough in the bank.` : why}
+                onClick={() => (locked ? locked.buy() : shop.material(m.id))}
+              >
                 <span>
                   {m.icon} {m.name}
                 </span>
-                <span className="muted small">{l ? (material === m.id ? `${l.lotSize} sets` : delta(l)) : !owned ? '🔒 shop' : tools ? `🔧 ${tools}` : '🚫 supplier down'}</span>
+                <span className="muted small">{l ? (material === m.id ? `${l.lotSize} sets` : delta(l)) : locked ? locked.label : '🚫 supplier down'}</span>
               </button>
             );
           })}
@@ -2087,19 +2114,22 @@ function BuildSpec({ run, save, shop }: { run: FactoryRun | null; save: Save; sh
                 const owned = o.unlockCost === 0 || (plant.options ?? []).includes(o.id);
                 const tools = needText(o.needs);
                 const ok = owned && !tools;
+                const locked = lock('option', o.id, owned, o.needs);
                 const l = ok ? lineFor(plant, kaizens, { material, spec: { ...spec, [sl.id]: o.id }, events }) : null;
+                const cannot = locked ? locked.price === null || locked.price > save.bank : !ok;
+                const facts = `Part ${money2(o.cost)}, ${signed(o.price)} a set.`;
                 return (
                   <button
                     key={o.id}
-                    className={`spec-opt ${current === o.id ? 'on' : ''}`}
-                    disabled={!ok}
-                    title={!owned ? `${o.blurb} Not qualified: buy it in Parts & finishes.` : tools ? `${o.blurb} Needs ${tools}.` : `${o.blurb} Part ${money2(o.cost)}, ${signed(o.price)} a set.`}
-                    onClick={() => shop.option(o.id)}
+                    className={`spec-opt ${current === o.id ? 'on' : ''} ${locked ? 'locked' : ''}`}
+                    disabled={cannot}
+                    title={locked ? `${o.blurb} ${facts} ${locked.hint}.${cannot && locked.price !== null ? ' Not enough in the bank.' : ''}` : `${o.blurb} ${facts}`}
+                    onClick={() => (locked ? locked.buy() : shop.option(o.id))}
                   >
                     <span>
                       {o.icon} {o.name}
                     </span>
-                    <span className="muted small">{l ? (current === o.id ? `part ${money2(o.cost)}` : delta(l)) : !owned ? '🔒 shop' : `🔧 ${tools}`}</span>
+                    <span className="muted small">{l ? (current === o.id ? `part ${money2(o.cost)}` : delta(l)) : locked?.label}</span>
                   </button>
                 );
               })}

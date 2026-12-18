@@ -2442,3 +2442,16 @@ span.pocket.big {
   place-items: center;
   color: var(--muted);
 }
+
+/* A choice that still has to be bought: a dashed edge, and its price where the gain would be. */
+.spec-opt.locked {
+  border-style: dashed;
+}
+.spec-opt.locked:not(:disabled) {
+  opacity: 1;
+  border-color: var(--accent);
+}
+.spec-opt.locked:not(:disabled) .muted {
+  color: var(--accent);
+  font-weight: 600;
+}
