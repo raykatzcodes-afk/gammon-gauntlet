@@ -36,6 +36,8 @@ export interface FloorPlanProps {
   running?: boolean;
   /** Repair and service buttons for a station, while a run is going. */
   maintain?: (id: StationId) => ReactNode;
+  /** Show this station in the inspector (a new `n` each time it is asked for). */
+  focus?: { id: StationId; n: number } | null;
 }
 
 type Filter = 'all' | 'test' | 'aid' | 'afford';
@@ -77,6 +79,18 @@ export function FloorPlan(p: FloorPlanProps) {
     p.onMove(id, 'storage');
     setPicked(id);
   }
+
+  // A station picked elsewhere (on the 3D line) is shown here.
+  const focusId = p.focus?.id;
+  const focusN = p.focus?.n;
+  const [seenFocus, setSeenFocus] = useState<number | undefined>(undefined);
+  if (focusId && focusN !== seenFocus) {
+    setSeenFocus(focusN);
+    setPicked(focusId);
+  }
+  useEffect(() => {
+    if (focusId) showInBelt(focusId);
+  }, [focusId, focusN]);
 
   // The tile that was just placed flashes once, where it now stands.
   useEffect(() => {

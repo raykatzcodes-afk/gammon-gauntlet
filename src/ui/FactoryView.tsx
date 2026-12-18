@@ -185,6 +185,8 @@ export function FactoryView({ active }: { active: boolean }) {
   const [dock, setDock] = useState<DockTab>('report');
   /** A weekly report arrived while another tab was open: the Report tab shows a dot until it is looked at. */
   const [reportNew, setReportNew] = useState(false);
+  /** A station picked on the 3D line, to show in the line builder's inspector. */
+  const [focus, setFocus] = useState<{ id: StationId; n: number } | null>(null);
   const dockNow = useRef<DockTab>('report');
   dockNow.current = dock;
   const openDock = (tab: DockTab) => {
@@ -595,7 +597,21 @@ export function FactoryView({ active }: { active: boolean }) {
               issues={issues}
               station={(id) => {
                 const h = health.get(id);
-                return h ? <StationCard id={id} h={h} bank={save.bank} onRepair={() => maintain('repair', id)} onService={() => maintain('service', id)} /> : null;
+                return h ? (
+                  <>
+                    <StationCard id={id} h={h} bank={save.bank} onRepair={() => maintain('repair', id)} onService={() => maintain('service', id)} />
+                    <button
+                      className="s3-open"
+                      onClick={() => {
+                        openDock('line');
+                        setFocus({ id, n: Date.now() });
+                        document.querySelector('.workbench')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+                      }}
+                    >
+                      🔎 Everything about this machine
+                    </button>
+                  </>
+                ) : null;
               }}
               preview={
                 <>
@@ -642,6 +658,7 @@ export function FactoryView({ active }: { active: boolean }) {
                 health={health}
                 busy={busyStations(run, anim, phase)}
                 running
+                focus={focus}
                 maintain={(id) => {
                   const h = health.get(id);
                   if (!h || (h.repairCost === null && h.serviceCost === null)) return null;
@@ -1554,10 +1571,24 @@ function BuyButton({ save, shop, kind, id, none = 'Maxed' }: { save: Save; shop:
   );
 }
 
+/** The tabs of the workbench between runs. */
+type YardTab = 'review' | 'line' | 'shop' | 'spec' | 'products' | 'scores';
+
 function Between({ save, summary, onStart, shop }: { save: Save; summary: Summary | null; onStart: () => void; shop: ShopActions }) {
   const plant = plantOf(save);
   const product = PRODUCT[save.product];
   const route = routeFor(save.product, save.installed);
+  // After a run the review comes first; before the first run, the line to build.
+  const [picked, setTab] = useState<YardTab>(summary ? 'review' : 'line');
+  const tab = picked === 'review' && !summary ? 'line' : picked;
+  const tabs: [YardTab, string][] = [
+    ...(summary ? ([['review', '📋 Run review']] as [YardTab, string][]) : []),
+    ['line', '🏭 Build the line'],
+    ['shop', '🛒 Shop'],
+    ['spec', '🎛️ Build spec'],
+    ['products', '📦 Products'],
+    ['scores', '🏆 Coverage & scores'],
+  ];
   return (
     <div className="between">
       {summary ? (
@@ -1570,7 +1601,6 @@ function Between({ save, summary, onStart, shop }: { save: Save; summary: Summar
             {summary.topDefect && <> · most lost sets came from <b>{summary.topDefect}</b></>}
           </p>
           {summary.rank && <p className="rank">🏆 #{summary.rank} on your high-score table</p>}
-          <Review r={summary.review} reason={summary.reason} lost={summary.lost} save={save} shop={shop} />
         </div>
       ) : (
         <div className="intro">
@@ -1609,7 +1639,27 @@ function Between({ save, summary, onStart, shop }: { save: Save; summary: Summar
           {save.workers}/{staffNeeded(plant)} staff
         </span>
       </div>
-      {save.workers < staffNeeded(plant) && <p className="bad small">⚠️ Short-handed for this line: hire in the Staff tab.</p>}
+      {save.workers < staffNeeded(plant) && <p className="bad small">⚠️ Short-handed for this line: hire in the shop's Staff tab.</p>}
+      {/* The same workbench as during a run: one box of one size, tabs that are always there. */}
+      <div className="workbench">
+        <div className="dock-tabs" role="tablist" aria-label="Workbench">
+          {tabs.map(([id, label]) => (
+            <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
+              {label}
+              {id === 'shop' && save.deals.length > 0 && <span className="deal-dot" title="Something is on sale" />}
+            </button>
+          ))}
+          <span className="dock-bank">
+            Bank <b>{money(save.bank)}</b>
+          </span>
+        </div>
+        <div className="dock-body">
+      {summary && (
+        <div className={`dock-pane summary ${summary.reason === 'QUALITY_HOLD' ? 'hold' : ''}`} hidden={tab !== 'review'}>
+          <Review r={summary.review} reason={summary.reason} lost={summary.lost} save={save} shop={shop} />
+        </div>
+      )}
+      <div className="dock-pane" hidden={tab !== 'line'}>
       <Suspense fallback={<div className="floor" />}>
       <FloorPlan
         product={save.product}
@@ -1624,7 +1674,11 @@ function Between({ save, summary, onStart, shop }: { save: Save; summary: Summar
         onMove={shop.move}
       />
       </Suspense>
+      </div>
+      <div className="dock-pane" hidden={tab !== 'spec'}>
       <BuildSpec run={null} save={save} shop={shop} />
+      </div>
+      <div className="dock-pane yard-shop" hidden={tab !== 'shop'}>
       {save.deals.length > 0 && (
         <div className="deals">
           <b>🏷️ On sale until the next run ends:</b>
@@ -1635,9 +1689,12 @@ function Between({ save, summary, onStart, shop }: { save: Save; summary: Summar
           ))}
         </div>
       )}
-
+      <Shop save={save} shop={shop} />
+      </div>
+      <div className="dock-pane" hidden={tab !== 'products'}>
       <Products save={save} shop={shop} />
-
+      </div>
+      <div className="dock-pane" hidden={tab !== 'scores'}>
       <div className="between-grid">
         <Coverage save={save} />
         <div>
@@ -1673,7 +1730,9 @@ function Between({ save, summary, onStart, shop }: { save: Save; summary: Summar
           <p className="muted small">Runs played: {save.runs}. Every run is also reported to the MES; see the dashboard tab.</p>
         </div>
       </div>
-      <Shop save={save} shop={shop} />
+      </div>
+        </div>
+      </div>
     </div>
   );
 }

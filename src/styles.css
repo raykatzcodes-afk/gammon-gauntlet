@@ -3239,3 +3239,18 @@ button.linkish {
     animation: none;
   }
 }
+
+/* Between runs the same workbench holds the review, the line builder, the shop and the rest. */
+.workbench .summary {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.workbench .between-grid {
+  margin: 0;
+}
+.s3-open {
+  width: 100%;
+  margin-top: 8px;
+  font-size: 0.82rem;
+}
