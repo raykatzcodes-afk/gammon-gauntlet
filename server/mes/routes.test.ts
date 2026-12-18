@@ -2,7 +2,7 @@
 // bought mid-run): the lot report carries the new route, over HTTP and SECS/GEM,
 // and the MES counts each lot against the route it actually went down.
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, afterAll } from 'vitest';
 import { FactoryRun, type Plant } from '../../src/factory/sim.ts';
 import { makeRng } from '../../src/factory/rng.ts';
 import { MemoryStore } from './memoryStore.ts';
@@ -10,6 +10,7 @@ import { MariaDbStore } from './mariaDbStore.ts';
 import { bucketFor, investmentBands, runLengthBands, type Store } from './store.ts';
 import { decode, encode } from '../secs/secs2.ts';
 import { eventReport, parseEventReport } from '../secs/gem.ts';
+import { lockTestDatabase } from './testDbLock.ts';
 
 const plant = (over: Partial<Plant> = {}): Plant => ({ product: 'classic', levels: {}, installed: [], ...over });
 const newRun = (p: Plant, seed = 5) => new FactoryRun({ runId: `r-${seed}-${Math.random().toString(36).slice(2, 8)}`, seed, plant: p, rng: makeRng(seed), source: 'tool', toolId: 'LINE-01' });
@@ -17,6 +18,9 @@ const newRun = (p: Plant, seed = 5) => new FactoryRun({ runId: `r-${seed}-${Math
 // The same check against MariaDB (migration 004) when a throwaway database is given.
 const stores: [string, () => Promise<Store>][] = [['MemoryStore', async () => new MemoryStore()]];
 const url = process.env.TEST_DATABASE_URL;
+// Take turns with the other database test files (see testDbLock.ts).
+const releaseDb = url ? await lockTestDatabase(url) : undefined;
+afterAll(async () => releaseDb?.());
 if (url) {
   stores.push(['MariaDbStore', async () => {
     const store = await MariaDbStore.connect(url);

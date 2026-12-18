@@ -342,3 +342,19 @@ review, and on the MES's per-station counts. First run: 3 profiles x 300 seeds.
   taken from it; a warning says how many weeks it covers; set lines are stamped with the time they left the
   line, so times only go forward; losses show cents and causes say which test caught them. Checked in a browser:
   the 8 sets in the review's table were the 8 stamped SCRAP or RETURNED in the terminal's last three weeks.
+
+## Database matrix on migrations 004 and 005 (2026-12-18)
+
+### F-018: two database test files wipe the same tables at the same time
+- **Seen:** running `npm test` with `TEST_DATABASE_URL` against MariaDB 10.11, 11.4, 11.8 and MySQL 8.0, 8.4:
+  1-3 failures per run, different each time, for example `expected 44 to be 24` in
+  `routes that change mid-run` and `runsStarted: 3` instead of 2 in `MariaDbStore`. With
+  `--no-file-parallelism` everything passed. GitHub's single MariaDB 11 run had been passing by timing luck.
+- **Defect pinned:** `server/mes/store.test.ts` and `server/mes/routes.test.ts` both empty and fill the same
+  tables of the one throwaway test database, and vitest runs test files in parallel, so each read the other's rows.
+  Also, GitLab's `db-store` job ran only `store.test.ts`, so the route counting on a real server never ran there.
+- **Test:** both files take the `GET_LOCK` in `server/mes/testDbLock.ts` before touching the tables and hold it for
+  their whole run, so they take turns. The full suite then passed twice in a row on each of the five servers
+  (234 tests each). `db-store` now runs both files.
+- **Fix:** test-only; no product code changed. Migrations 004 (`DROP PRIMARY KEY, ADD PRIMARY KEY` in one
+  statement) and 005 migrate cleanly on all five.

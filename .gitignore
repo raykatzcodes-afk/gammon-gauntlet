@@ -39,7 +39,8 @@ captures
 *.pem
 *.key
 
-# CI output
+# CI output (and gitlab-ci-local's working copies)
+.gitlab-ci-local
 coverage
 reports
 .npm

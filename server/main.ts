@@ -2,6 +2,7 @@
 // the HSMS host for tools and the HTTP API (+ the built game in production).
 //
 //   DATABASE_URL  mysql://user:pass@host:3306/db   (optional)
+//   DATABASE_CA   CA certificate (PEM) to verify the database server's TLS certificate (optional)
 //   PORT          HTTP port, default 8080
 //   HSMS_PORT     HSMS port, default 5000
 //   STATIC_DIR    built front end to serve, e.g. dist (optional)

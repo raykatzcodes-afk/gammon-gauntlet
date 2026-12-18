@@ -87,7 +87,7 @@ What a machine needs before anything here runs:
 | **Git** | any recent | Getting the code; the commit hook |
 | A browser with **WebGL** | Chrome, Edge, Firefox or Safari, current | The 3D line and the rendered set. Without WebGL the game still plays: it falls back to the flat station grid and a flat picture of the set. |
 | **Docker** with Compose | optional | `docker compose up`: MariaDB 11, the MES and two lines in containers |
-| **MariaDB** 10.6+ or **MySQL** 8.0/8.4 | optional | Keeping MES data between restarts (`DATABASE_URL`). Without it the MES keeps data in memory. Migrations 004 and 005 have so far been run only on MariaDB 11 (see `docs/TODO.md`). |
+| **MariaDB** 10.11+ or **MySQL** 8.4 | optional | Keeping MES data between restarts (`DATABASE_URL`). Without it the MES keeps data in memory. |
 
 First-time setup, on Windows, macOS or Linux:
 
@@ -164,7 +164,7 @@ TEST_MIGRATE_DATABASE_URL=mysql://user:pass@localhost:3306/scratch2 npx vitest r
 CI (`.github/workflows/ci.yml`) runs the type check and every test, including the MariaDB store against a real
 MariaDB 11 service container, then builds the Docker image and smoke-tests the Compose stack: lines must reach
 the MES over HSMS and their lots must show up in the dashboard. `.gitlab-ci.yml` is a larger GitLab pipeline
-that runs on every merge to `main` (MariaDB 10.6-11.8 and MySQL 8.0/8.4, Node 22/24/26, seed soak, Docker smoke tests, security scans); see
+that runs on every merge to `main` (MariaDB 10.11-11.8 and MySQL 8.4, Node 22/24/26, seed soak, Docker smoke tests, security scans); see
 [docs/CI.md](docs/CI.md).
 
 Before your first commit in a clone, turn on the private-file check: `git config core.hooksPath .githooks`.
@@ -172,11 +172,16 @@ It refuses a commit that would track a `.env` file, a key, or anything `.gitigno
 
 ## Database
 
-`DATABASE_URL=mysql://user:pass@host:3306/db` selects MariaDB (10.6 or newer) or MySQL 8.0/8.4; the schema is
-migrated at start-up. MySQL 8 logs users in with `caching_sha2_password`, which over a plain connection needs
+`DATABASE_URL=mysql://user:pass@host:3306/db` selects MariaDB (10.11 or newer) or MySQL 8.4; the schema is
+migrated at start-up. MySQL 8.4 logs users in with `caching_sha2_password`, which over a plain connection needs
 the server's RSA key, so connect over TLS (the official MySQL image has a certificate):
 `mysql://user:pass@host:3306/db?ssl={"rejectUnauthorized":false}` (URL-encode the braces and quotes if your
-tool needs it), or give the user `mysql_native_password` on MySQL 8.0.
+tool needs it).
+
+That URL encrypts the connection but accepts any server certificate. To also verify the server, set
+`DATABASE_CA` to the CA certificate (PEM) that signed it, for example `DATABASE_CA=/etc/mes/db-ca.pem`. The MES
+then refuses a server it can't verify, and a `rejectUnauthorized:false` left in the URL no longer switches
+verification off.
 
 ## Where things are
 

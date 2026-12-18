@@ -93,15 +93,14 @@ board material, part option, machine tier, staff class, robot and giga project: 
 
 | Job | Fails when |
 |---|---|
-| `db-store: [mariadb:10.6 / 10.11 / 11.4 / 11.8, mysql:8.0 / 8.4]` | The MES store (idempotent writes, dashboard SQL) misbehaves on that server |
-| `db-migrations: [same six]` | A fresh database does not migrate, a re-run is not a no-op, a half-applied deploy cannot finish, the view migration cannot be re-run, two MES instances migrating at once collide, a `v_*` view loses or renames a column BI tools import (`server/db/migrate.test.ts`) |
+| `db-store: [mariadb:10.11 / 11.4 / 11.8, mysql:8.4]` | The MES store (idempotent writes, dashboard SQL, lots counted against their route) misbehaves on that server |
+| `db-migrations: [same four]` | A fresh database does not migrate, a re-run is not a no-op, a half-applied deploy cannot finish, the view migration cannot be re-run, two MES instances migrating at once collide, a `v_*` view loses or renames a column BI tools import (`server/db/migrate.test.ts`) |
 | `db-strict-sql` | SQL that only works because MariaDB is lenient: `ONLY_FULL_GROUP_BY`, `STRICT_ALL_TABLES`, `ANSI_QUOTES` |
 | `db-lts-canary` | `mariadb:lts` (floating): early warning, **allowed to fail** |
 | `hsms-e2e: [1 / 4 lines]` | The MES and N real `tools/line.ts` processes over HSMS (no Docker): every line online with its own id, runs finished, lots in the dashboard, hold alarms, an S2F41 START reaching a line, a dropped line going OFFLINE, no S9Fx or rejected reports in the logs |
 | `hsms-e2e-mariadb` | The same with the MES on MariaDB (concurrent writers through the pool) |
 
-The MariaDB 10.6 and MySQL 8.0 jobs test what the README promises, but both series reached end of life in
-2026; drop them when the README stops claiming them.
+MariaDB 10.6 and MySQL 8.0 reached end of life in 2026 and are no longer tested or claimed in the README.
 
 ### build (3 jobs)
 
@@ -216,17 +215,17 @@ The pipeline runs once per merge to `main`, always in full. Rough cost of one ru
 
 | Group | Jobs | Minutes |
 |---|---|---|
-| lint + typecheck + security | 20 | ~16 |
-| unit | 19 | ~19 |
+| lint + typecheck + security (with GitLab's 2 scanners) | 23 | ~17 |
+| unit | 36 | ~34 |
 | soak | 12 | ~15 |
-| integration (database images, e2e) | 17 | ~25 |
+| integration (database images, e2e) | 13 | ~19 |
 | build | 3 | ~4 |
 | Docker (build, smoke, restart) | 7 | ~25 |
-| **Total** | **78** | **~105 per merge** |
+| **Total** | **94** | **~114 per merge** |
 
 Wall-clock time is about 8-10 minutes because jobs run in parallel, but minutes add up per job: the free quota
-covers about **three merges a month** (3 x ~105 = ~315 minutes; a fourth would go over). Big matrices are what
-cost the most: the database matrix (14 jobs, ~20 minutes), the seed soak (12 jobs, ~15) and the Docker jobs
+covers about **three merges a month** (3 x ~114 = ~342 minutes; a fourth would go over). Big matrices are what
+cost the most: the database matrix (10 jobs, ~14 minutes), the seed soak (12 jobs, ~15) and the Docker jobs
 (7 jobs, ~25). If you merge more often than that:
 
 - Merge in batches: one merge with several changes costs one pipeline.

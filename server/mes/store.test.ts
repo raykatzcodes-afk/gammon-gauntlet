@@ -6,6 +6,7 @@ import type { LotCompleted, RunEvent } from '../../src/telemetry/events.ts';
 import { MemoryStore } from './memoryStore.ts';
 import { MariaDbStore } from './mariaDbStore.ts';
 import { controlChart, pareto, type Store } from './store.ts';
+import { lockTestDatabase } from './testDbLock.ts';
 
 const T = Date.UTC(2026, 11, 16, 12);
 const CLASSIC = ['SOURCE', 'CNC', 'CARVE', 'FINISH', 'ASSY', 'TEST', 'PACK'];
@@ -97,6 +98,9 @@ function suite(name: string, make: () => Promise<Store>) {
 suite('MemoryStore', async () => new MemoryStore());
 
 const url = process.env.TEST_DATABASE_URL;
+// Take turns with the other database test files (see testDbLock.ts).
+const releaseDb = url ? await lockTestDatabase(url) : undefined;
+afterAll(async () => releaseDb?.());
 if (url) {
   suite('MariaDbStore', async () => {
     const store = await MariaDbStore.connect(url);

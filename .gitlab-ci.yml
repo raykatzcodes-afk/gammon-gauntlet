@@ -108,7 +108,7 @@ default:
 .db-matrix:
   parallel:
     matrix:
-      - DB_IMAGE: ["mariadb:10.6", "mariadb:10.11", "mariadb:11.4", "mariadb:11.8", "mysql:8.0", "mysql:8.4"]
+      - DB_IMAGE: ["mariadb:10.11", "mariadb:11.4", "mariadb:11.8", "mysql:8.4"]
 
 .docker:
   image: $DOCKER_IMAGE
@@ -272,33 +272,33 @@ unit:
         factory-sim)          TESTS=src/factory/sim.test.ts;      FILTER='factory run' ;;
         catalogue)            TESTS=src/factory/sim.test.ts;      FILTER='catalogue|test stations' ;;
         upgrade-shop)         TESTS=src/factory/sim.test.ts;      FILTER='shop' ;;
-        weekly-play)          TESTS=src/factory/weeks.test.ts;    FILTER='materials|workshops|staff|weekly events|deals' ;;
-        build-spec)           TESTS=src/factory/overhaul.test.ts; FILTER='catalogue of choices|the cost of a set|giga projects|buying while a run is going|staff classes and robots|what a shutdown takes and keeps|station health|servicers|long runs' ;;
-        run-review)           TESTS=src/factory/review.test.ts;   FILTER='run review|the terminal and the review|what to buy next' ;;
-        roulette)             TESTS=src/factory/roulette.test.ts; FILTER='roulette' ;;
-        golden-replay)        TESTS=src/factory/replay.test.ts;   FILTER='golden replays' ;;
+        weekly-play)          TESTS=src/factory/weeks.test.ts;    FILTER='.' ;;
+        build-spec)           TESTS=src/factory/overhaul.test.ts; FILTER='.' ;;
+        run-review)           TESTS=src/factory/review.test.ts;   FILTER='.' ;;
+        roulette)             TESTS=src/factory/roulette.test.ts; FILTER='.' ;;
+        golden-replay)        TESTS=src/factory/replay.test.ts;   FILTER='.' ;;
         secs2-codec)          TESTS=server/secs/secs.test.ts;     FILTER='SECS-II items' ;;
         hsms-framing)         TESTS=server/secs/secs.test.ts;     FILTER='HSMS frames' ;;
         gem-reports)          TESTS=server/secs/secs.test.ts;     FILTER='GEM reports' ;;
-        telemetry-validation) TESTS=src/telemetry/events.test.ts; FILTER='telemetry validation' ;;
-        telemetry-client)     TESTS=src/telemetry/client.test.ts; FILTER='telemetry client' ;;
-        game-log)             TESTS=src/telemetry/gameLog.test.ts; FILTER='game log' ;;
-        run-watch)            TESTS=src/telemetry/runLog.test.ts; FILTER='run watch' ;;
-        game-ui-text)         TESTS=src/ui/staffText.test.ts;     FILTER='staff in words' ;;
-        stage-forms)          TESTS=src/ui/stageSize.test.ts;     FILTER='the set taking shape|stage size' ;;
-        lazy-chunks)          TESTS=src/ui/lazyChunk.test.ts;     FILTER='a part of the game' ;;
-        stylesheet)           TESTS=tools/styles.test.ts;         FILTER='class names on the stage' ;;
+        telemetry-validation) TESTS=src/telemetry/events.test.ts; FILTER='.' ;;
+        telemetry-client)     TESTS=src/telemetry/client.test.ts; FILTER='.' ;;
+        game-log)             TESTS=src/telemetry/gameLog.test.ts; FILTER='.' ;;
+        run-watch)            TESTS=src/telemetry/runLog.test.ts; FILTER='.' ;;
+        game-ui-text)         TESTS=src/ui/staffText.test.ts;     FILTER='.' ;;
+        stage-forms)          TESTS=src/ui/stageSize.test.ts;     FILTER='.' ;;
+        lazy-chunks)          TESTS=src/ui/lazyChunk.test.ts;     FILTER='.' ;;
+        stylesheet)           TESTS=tools/styles.test.ts;         FILTER='.' ;;
         mes-memory-store)     TESTS=server/mes/store.test.ts;     FILTER='MemoryStore|SPC helpers' ;;
-        mes-routes)           TESTS=server/mes/routes.test.ts;    FILTER='routes that change mid-run|dashboard insights|SQL the store sends|history buckets' ;;
-        mes-run-log)          TESTS=server/runLog.test.ts;        FILTER='MES running log|POST /api/log entries' ;;
-        http-api)             TESTS=server/api.test.ts;           FILTER='MES HTTP API' ;;
-        line-ids)             TESTS=tools/device.test.ts;         FILTER='line device ids' ;;
-        hsms-host)            TESTS=server/host.test.ts;          FILTER='HSMS host links' ;;
-        db-connection)        TESTS=server/mes/connection.test.ts; FILTER='database connection options' ;;
-        migration-sql)        TESTS=server/db/schema.test.ts;     FILTER='migration SQL|splitting a migration' ;;
-        swarm-harness)        TESTS=tools/swarmCore.test.ts;      FILTER='swarm harness|harness lines' ;;
-        trend-report)         TESTS=tools/trendCore.test.ts;      FILTER='trend report' ;;
-        ci-checks)            TESTS=ci/checks.test.ts;            FILTER='unit areas check' ;;
+        mes-routes)           TESTS=server/mes/routes.test.ts;    FILTER='.' ;;
+        mes-run-log)          TESTS=server/runLog.test.ts;        FILTER='.' ;;
+        http-api)             TESTS=server/api.test.ts;           FILTER='.' ;;
+        line-ids)             TESTS=tools/device.test.ts;         FILTER='.' ;;
+        hsms-host)            TESTS=server/host.test.ts;          FILTER='.' ;;
+        db-connection)        TESTS=server/mes/connection.test.ts; FILTER='.' ;;
+        migration-sql)        TESTS=server/db/schema.test.ts;     FILTER='.' ;;
+        swarm-harness)        TESTS=tools/swarmCore.test.ts;      FILTER='.' ;;
+        trend-report)         TESTS=tools/trendCore.test.ts;      FILTER='.' ;;
+        ci-checks)            TESTS=ci/checks.test.ts;            FILTER='.' ;;
         *) echo "unknown AREA $AREA"; exit 1 ;;
       esac
     - npx vitest run "$TESTS" -t "$FILTER" --reporter=default --reporter=junit --outputFile.junit="reports/junit-$AREA.xml"
@@ -389,13 +389,14 @@ seed-soak:
 # ---------------------------------------------------------------- integration (databases, HSMS)
 
 db-store:
-  # The MES store suite against a real server: idempotent writes, the dashboard SQL.
+  # The MES store suites against a real server: idempotent writes, the dashboard SQL,
+  # lots counted against the route they ran (routes.test.ts).
   stage: integration
   needs: []
   extends: [.npm, .junit, .db-service, .db-matrix]
   script:
     - *db-url
-    - TEST_DATABASE_URL="$TEST_URL" npx vitest run server/mes/store.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-store.xml
+    - TEST_DATABASE_URL="$TEST_URL" npx vitest run server/mes/store.test.ts server/mes/routes.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-store.xml
     - node ci/assert-junit.ts reports/junit-db-store.xml 4
 
 db-migrations:
@@ -419,7 +420,7 @@ db-lts-canary:
     DB_IMAGE: "mariadb:lts"
   script:
     - *db-url
-    - TEST_DATABASE_URL="$TEST_URL" npx vitest run server/mes/store.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-lts-store.xml
+    - TEST_DATABASE_URL="$TEST_URL" npx vitest run server/mes/store.test.ts server/mes/routes.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-lts-store.xml
     - TEST_MIGRATE_DATABASE_URL="$TEST_URL" npx vitest run server/db/migrate.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-lts-migrations.xml
 
 db-strict-sql:
@@ -436,7 +437,7 @@ db-strict-sql:
       command: ["--sql-mode=ONLY_FULL_GROUP_BY,STRICT_ALL_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION,ANSI_QUOTES"]
   script:
     - *db-url
-    - TEST_DATABASE_URL="$TEST_URL" npx vitest run server/mes/store.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-strict-store.xml
+    - TEST_DATABASE_URL="$TEST_URL" npx vitest run server/mes/store.test.ts server/mes/routes.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-strict-store.xml
     - TEST_MIGRATE_DATABASE_URL="$TEST_URL" npx vitest run server/db/migrate.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-strict-migrations.xml
     - node ci/assert-junit.ts reports/junit-db-strict-store.xml 4
 
