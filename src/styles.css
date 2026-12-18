@@ -2455,3 +2455,10 @@ span.pocket.big {
   color: var(--accent);
   font-weight: 600;
 }
+.failed-sets {
+  font-size: 0.86rem;
+  margin: 6px 0;
+}
+.failed-sets .mono {
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}

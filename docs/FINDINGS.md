@@ -50,6 +50,7 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-014 | MES | A script that no longer exists was answered with the page (HTTP 200, HTML): an open tab could not load a lazily loaded part after a deploy | Fixed (on `feature/ci-plan`) | `server/api.test.ts` |
 | F-015 | CI | 35 test groups never ran in the GitLab unit jobs, and one job would have run nothing | Fixed (on `feature/ci-plan`) | `ci/checks.test.ts` |
 | F-016 | CI | The F-003 test timed out on GitHub's runner (7.6 s against a 5 s limit); it takes 2.5-3.4 s on this PC | Fixed (on `feature/ci-plan`) | `src/factory/sim.test.ts` (the test's own limit) |
+| F-017 | Game UI | The floor terminal and the run review told the shutdown differently: no reasons in the terminal, a wrong time span, times running backwards, rounded losses | Fixed (on `feature/ci-plan`) | `src/factory/review.test.ts` |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -320,3 +321,24 @@ review, and on the MES's per-station counts. First run: 3 profiles x 300 seeds.
   `a station wears week by week; a service takes half the wear off...`, which now also checks the floor.
 - **Fix:** service cannot take a machine's wear below half the weeks the run has lasted (`SERVICE.floor`), for
   the servicer and for a paid service alike, and a line has room for at most 2 servicers. 1,800 seeds: none at the cap.
+
+## Player report 2026-12-18 ("a bit of a delta of the information when reviewing the failure mode")
+
+### F-017: the terminal and the run review tell the shutdown differently
+- **Seen** (run 20 in the player's paste; the money, set and week totals did agree):
+  - the terminal ended with only `Quality hold: 20% ...`; the reasons were on the review screen alone;
+  - after week 1 the terminal said `failure rate 20% over the last 3 weeks`, and after week 2 `25% over the
+    last 3 weeks`: one and two weeks, not three;
+  - a week's sets printed out of time order (`W11 Mon 08:21 L011-01`, then `W11 Thu 12:07 L011-12`, then
+    `W11 Mon 13:03 L011-02`): a scrapped set leaves the line early but carried the time of its place in the week;
+  - the review showed a loss as `−$16` where the terminal had `−$16.49`, and did not say which test caught a
+    fault, which the terminal did;
+  - the headline's "most defects came from Carving" was counted separately from the cause list under it.
+- **Defect pinned:** the terminal and the review were written from the run by two separate pieces of code.
+- **Test:** `the shutdown lines are the review, set for set` and `the run totals by station are every defect of
+  the run, and say how each was caught`.
+- **Fix:** the review now carries every failed set of the weeks that tripped the hold and the failures by
+  station; the terminal prints `shutdownLines(review)` and the run's books from the same object; the headline is
+  taken from it; a warning says how many weeks it covers; set lines are stamped with the time they left the
+  line, so times only go forward; losses show cents and causes say which test caught them. Checked in a browser:
+  the 8 sets in the review's table were the 8 stamped SCRAP or RETURNED in the terminal's last three weeks.

@@ -78,7 +78,7 @@ import { fresh } from './lazyChunk.ts';
 const Stage3D = lazy(fresh(() => import('./Stage3D.tsx').then((m) => ({ default: m.Stage3D }))));
 const Set3D = lazy(fresh(() => import('./Set3D.tsx').then((m) => ({ default: m.Set3D }))));
 import { useSound } from './sound.ts';
-import { PAYOUT, recommend, reviewRun, type Cause, type RunReview } from '../factory/review.ts';
+import { PAYOUT, recommend, reviewRun, shutdownLines, type Cause, type RunReview } from '../factory/review.ts';
 import { betName, colourOf, settle, spinWheel, SPINS_PER_HOLIDAY, type Bet } from '../factory/roulette.ts';
 
 const BEAT_MS = 420;
@@ -219,15 +219,10 @@ export function FactoryView({ active }: { active: boolean }) {
     };
     const { scores, rank } = addScore(save.scores, score);
     // From the run itself: the totals state may not include the final lot yet.
-    const by: Partial<Record<StationId, number>> = {};
     const escaped = new Map<string, number>();
     for (const l of run.history) {
-      for (const s of l.sets) {
-        if (s.defectAt) by[s.defectAt] = (by[s.defectAt] ?? 0) + 1;
-        if (s.outcome === 'ESCAPED' && s.cls) escaped.set(s.cls, (escaped.get(s.cls) ?? 0) + 1);
-      }
+      for (const s of l.sets) if (s.outcome === 'ESCAPED' && s.cls) escaped.set(s.cls, (escaped.get(s.cls) ?? 0) + 1);
     }
-    const top = (Object.keys(by) as StationId[]).sort((a, b) => (by[b] ?? 0) - (by[a] ?? 0))[0];
     const review = reviewRun(run);
     // What the shutdown takes: the staff leave and the stock in house is used up. Machines, improvements, stations, robots and giga projects stay.
     const kept = carryOver(ownedOf(save));
@@ -245,6 +240,11 @@ export function FactoryView({ active }: { active: boolean }) {
     });
     push(
       { kind: 'cmd', text: `mes run review --run ${save.runs}` },
+      ...shutdownLines(review).map((text) => ({ kind: 'sys' as const, text })),
+      {
+        kind: 'sys',
+        text: `Run: ${review.weeks} weeks, ${review.shipped} of ${review.started} sets shipped (${review.shipPct}%), ${review.scrapped} scrapped, ${review.returned} returned. Sales ${money(review.money.sales)} − parts ${money(review.money.materials)} − wages ${money(review.money.wages)} − returns ${money(review.money.warranty)} = profit ${money(review.money.profit)}.`,
+      },
       { kind: 'sys', text: `Grade ${review.grade} (${review.score}/100). Performance bonus ${money(review.payout)} paid into the bank.` },
       { kind: 'sys', text: `Shutdown: ${lost.staff} staff left${lost.stock.length ? `, stock used up: ${lost.stock.join(', ')}` : ''}. Machines, improvements, stations and robots stay.` },
     );
@@ -256,7 +256,12 @@ export function FactoryView({ active }: { active: boolean }) {
       shipped: run.shipped,
       capital: run.capital,
       rollingPct,
-      topDefect: top ? STATION[top].name : null,
+      // From the review itself, so the headline and the breakdown below it cannot point at different stations.
+      topDefect: review.stations[0]
+        ? review.stations[0].failed > 0
+          ? `${review.stations[0].name} (${review.stations[0].failed} of the ${review.scrapped + review.returned} sets lost)`
+          : `${review.stations[0].name} (${review.stations[0].defects} defects, all reworked)`
+        : null,
       escapedClasses: [...escaped].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([c, n]) => `${CLASS_LABEL[c as DefectClass]} (${n})`),
       rank,
       review,
@@ -286,11 +291,18 @@ export function FactoryView({ active }: { active: boolean }) {
     // The week's sets and its closing figures go into the terminal's history.
     push(...weekLines(l, Infinity, run.line.route, false), { kind: 'close', lot: l });
     if (l.shutdown) {
-      say(`🛑 Quality hold: ${l.rollingPct}% of the last ${LOOKBACK_LOTS} weeks' sets failed (limit ${run.line.shutdownPct}%). Line shut down.`);
+      say(`🛑 Quality hold: ${l.rollingPct}% of the sets of the last ${LOOKBACK_LOTS} weeks failed (the limit is ${run.line.shutdownPct}%). Line shut down.`);
       endRun(run, l.rollingPct);
       return;
     }
-    if (l.warning) say(`⚠️ Quality warning: failure rate ${l.rollingPct}% over the last ${LOOKBACK_LOTS} weeks.`);
+    if (l.warning) {
+      // Until week 3 there are fewer than three weeks to judge: say how many the figure covers, and that no hold can fall yet.
+      const span = Math.min(LOOKBACK_LOTS, l.lotNo);
+      say(
+        `⚠️ Quality warning: ${l.rollingPct}% of the sets failed over ${span === 1 ? 'the first week' : span < LOOKBACK_LOTS ? `the first ${span} weeks` : `the last ${span} weeks`}` +
+          ` (hold at ${run.line.shutdownPct}%${span < LOOKBACK_LOTS ? `, judged from week ${LOOKBACK_LOTS}` : ''}).`,
+      );
+    }
     if (l.news) say(`${EVENT[l.news.id].good ? '🟢' : '🔴'} ${EVENT[l.news.id].icon} ${eventLine(l.news)}`);
     if (l.maintenance.length) say(`🧰 Servicers this week: ${maintenanceText(l)}.`);
     // The supplier of the material in use went down: start next week on the best one left.
@@ -596,7 +608,7 @@ const TERM_KEEP = 400;
 type TermLine =
   | { kind: 'cmd'; text: string }
   | { kind: 'sys'; text: string }
-  | { kind: 'set'; lot: LotResult; set: SetResult; index: number }
+  | { kind: 'set'; lot: LotResult; set: SetResult; time: string }
   | { kind: 'step'; time: string; station: string; serial: string; text: string; level: 'ok' | 'warn' | 'fail' }
   | { kind: 'close'; lot: LotResult };
 
@@ -610,9 +622,9 @@ const textHash = (t: string) => {
 };
 
 /** What a station prints when a set goes through it. */
-function stepLine(lot: LotResult, set: SetResult, j: number, st: Station): TermLine | null {
+function stepLine(lot: LotResult, set: SetResult, beat: number, routeLength: number, st: Station): TermLine | null {
   if (st.kind === 'aid') return null;
-  const base = { kind: 'step' as const, time: shiftClock(lot, j), station: st.name, serial: set.serial };
+  const base = { kind: 'step' as const, time: shiftClock(lot, beat, routeLength), station: st.name, serial: set.serial };
   if (st.kind === 'process') {
     const secs = 20 + (textHash(`${st.id}|${set.serial}`) % 70);
     if (set.defectAt === st.id && set.code) {
@@ -644,8 +656,10 @@ function weekLines(lot: LotResult, beat: number, route: readonly Station[], step
     return { set, j, last, at: j + last + 1 };
   });
   const exits = (from: number, to: number) => {
+    // In the order they leave (a scrapped set leaves at the test that caught it, before the sets ahead of it finish),
+    // each stamped with the time it left: the log reads top to bottom in time.
     for (const x of sets.filter((x) => x.at > from && x.at <= to).sort((a, b) => a.at - b.at || a.j - b.j)) {
-      lines.push({ kind: 'set', lot, set: x.set, index: x.j });
+      lines.push({ kind: 'set', lot, set: x.set, time: shiftClock(lot, x.at, route.length) });
     }
   };
   if (!steps || !Number.isFinite(beat)) {
@@ -659,7 +673,7 @@ function weekLines(lot: LotResult, beat: number, route: readonly Station[], step
     for (const x of sets) {
       const i = b - x.j;
       if (i < 0 || i > x.last) continue;
-      const line = stepLine(lot, x.set, x.j, route[i]);
+      const line = stepLine(lot, x.set, b, route.length, route[i]);
       if (line) lines.push(line);
     }
     exits(b, b + 1);
@@ -675,8 +689,9 @@ const STAMP: Record<SetResult['outcome'], { text: string; cls: string }> = {
 };
 
 /** A fake shift clock: the week's sets spread over Monday to Friday, 06:00-22:00. */
-function shiftClock(lot: LotResult, index: number): string {
-  const frac = (index + 0.5) / lot.sets.length;
+/** The week's clock at a beat of the line: lines print in the order things happen, so the times only go forward. */
+function shiftClock(lot: LotResult, beat: number, routeLength: number): string {
+  const frac = Math.min(0.999, Math.max(0, beat / (lot.sets.length + routeLength)));
   const day = Math.min(4, Math.floor(frac * 5));
   const mins = 360 + Math.floor((frac * 5 - day) * 960);
   return `W${String(lot.lotNo).padStart(2, '0')} ${['Mon', 'Tue', 'Wed', 'Thu', 'Fri'][day]} ${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
@@ -684,7 +699,7 @@ function shiftClock(lot: LotResult, index: number): string {
 
 const usd = (n: number) => `${n < 0 ? '−' : ''}$${Math.abs(n).toFixed(2)}`;
 
-function SetLine({ lot, set, index }: { lot: LotResult; set: SetResult; index: number }) {
+function SetLine({ lot, set, time }: { lot: LotResult; set: SetResult; time: string }) {
   const stamp = STAMP[set.outcome];
   const sold = set.outcome === 'GOOD' || set.outcome === 'REWORKED';
   // A shipped set clears its price less its parts; a scrapped one loses its parts; a returned one also costs the return.
@@ -693,7 +708,7 @@ function SetLine({ lot, set, index }: { lot: LotResult; set: SetResult; index: n
   const what = !st || !set.code ? null : st.kind === 'test' ? `false fail at ${st.name}` : `${(DEFECT_LABEL[set.code] ?? set.code).toLowerCase()} at ${st.name}`;
   return (
     <li className={`t-set ${stamp.cls}`}>
-      <span className="t-time">{shiftClock(lot, index)}</span>
+      <span className="t-time">{time}</span>
       <span className="t-serial">{set.serial}</span>
       <span className={`stamp ${stamp.cls}`}>{stamp.text}</span>
       <span className="t-num">{sold ? `sold ${usd(lot.price)}` : 'not sold'}</span>
@@ -774,7 +789,7 @@ function Terminal({ lines, live, busy }: { lines: TermLine[]; live: TermLine[]; 
         >
           {all.map((l, i) =>
             l.kind === 'set' ? (
-              <SetLine key={i} lot={l.lot} set={l.set} index={l.index} />
+              <SetLine key={i} lot={l.lot} set={l.set} time={l.time} />
             ) : l.kind === 'close' ? (
               <CloseLine key={i} lot={l.lot} />
             ) : l.kind === 'step' ? (
@@ -1419,7 +1434,7 @@ function Between({ save, summary, onStart, shop }: { save: Save; summary: Summar
             {PRODUCT[summary.product].icon} {PRODUCT[summary.product].name}: {summary.lots} weeks, <b>{summary.shipped} sets shipped</b>,{' '}
             {money(summary.capital)} earned
             {summary.reason === 'QUALITY_HOLD' && <> · failure rate {summary.rollingPct}% at shutdown</>}
-            {summary.topDefect && <> · most defects came from <b>{summary.topDefect}</b></>}
+            {summary.topDefect && <> · most lost sets came from <b>{summary.topDefect}</b></>}
           </p>
           {summary.rank && <p className="rank">🏆 #{summary.rank} on your high-score table</p>}
           <Review r={summary.review} reason={summary.reason} lost={summary.lost} save={save} shop={shop} />
@@ -1522,7 +1537,9 @@ function CauseList({ causes }: { causes: Cause[] }) {
               {STATION[c.station].icon} {c.name}: {c.label}
             </b>
             <span className="cause-nums">
-              {c.count}× · {c.reworked} reworked · {c.scrapped} scrapped · {c.returned} returned · <b className="bad">{money(-Math.round(c.lost))}</b>
+              {c.count}× · {c.reworked} reworked · {c.scrapped} scrapped · {c.returned} returned
+              {c.caughtBy.length > 0 && <> · caught by {c.caughtBy.map((x) => `${x.name}${x.count > 1 ? ` ×${x.count}` : ''}`).join(', ')}</>} ·{' '}
+              <b className="bad">−{money2(c.lost)}</b>
             </span>
           </div>
           <p className="small">
@@ -1608,9 +1625,37 @@ function Review({ r, reason, lost, save, shop }: { r: RunReview; reason: 'QUALIT
         <section>
           <h3>Why the plant shut down</h3>
           <p>
-            In weeks {r.shutdown.weeks.join(', ')}, <b>{r.shutdown.failurePct}%</b> of the sets failed (the limit is {r.shutdown.limit}%):{' '}
-            {r.shutdown.scrapped} scrapped and {r.shutdown.returned} sent back by customers. The biggest causes in those weeks:
+            In weeks {r.shutdown.weeks.join(', ')}, <b>{r.shutdown.scrapped + r.shutdown.returned} of {r.shutdown.sets} sets failed ({r.shutdown.failurePct}%)</b>;
+            the limit is {r.shutdown.limit}%. {r.shutdown.scrapped} were scrapped and {r.shutdown.returned} sent back by customers.
           </p>
+          <p>
+            <b>By station:</b> {r.shutdown.stations.filter((t) => t.failed > 0).map((t) => `${t.name} ${t.failed}`).join(', ') || 'none'}.
+          </p>
+          <table className="data failed-sets">
+            <thead>
+              <tr>
+                <th>Set</th>
+                <th>Week</th>
+                <th>Result</th>
+                <th>What went wrong</th>
+                <th>Caught by</th>
+              </tr>
+            </thead>
+            <tbody>
+              {r.shutdown.failed.slice(0, 40).map((f) => (
+                <tr key={f.serial}>
+                  <td className="mono">{f.serial}</td>
+                  <td>{f.week}</td>
+                  <td>{f.outcome === 'SCRAPPED' ? 'Scrapped' : 'Returned'}</td>
+                  <td>{f.what}</td>
+                  <td>{f.caughtBy ?? <span className="bad">no test caught it</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {r.shutdown.failed.length > 40 && <p className="muted small">…and {r.shutdown.failed.length - 40} more; the terminal lists them all.</p>}
+          <p className="small muted">The same sets are stamped SCRAP or RETURNED in the terminal, and its closing lines repeat this breakdown.</p>
+          <h3>What cost the most in those weeks</h3>
           <CauseList causes={r.shutdown.causes} />
         </section>
       ) : (

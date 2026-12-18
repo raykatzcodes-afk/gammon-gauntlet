@@ -22,8 +22,76 @@ export interface Cause {
   lost: number;
   why: string;
   fix: string;
+  /** The stations that caught it, with how many each caught (nothing caught the ones that were returned). */
+  caughtBy: { station: StationId; name: string; count: number }[];
   /** What the fix points at in the shop, when it is something to buy. */
   buy: { kind: 'station' | 'level' | 'mk' | 'crew'; id: string } | null;
+}
+
+/** One set that was scrapped or sent back. */
+export interface FailedSet {
+  serial: string;
+  week: number;
+  outcome: 'SCRAPPED' | 'ESCAPED';
+  /** "inlay gap at Carving", or "good set wrongly failed at Test fixture". */
+  what: string;
+  /** The station that caught it; null for a set a customer sent back. */
+  caughtBy: string | null;
+}
+
+export interface StationTally {
+  station: StationId;
+  name: string;
+  /** Sets that picked up a defect here (or good sets it wrongly failed). */
+  defects: number;
+  /** Of those, the sets that were lost: scrapped or returned. */
+  failed: number;
+}
+
+function stationsOf(lots: readonly LotResult[]): StationTally[] {
+  const m = new Map<StationId, StationTally>();
+  for (const lot of lots) {
+    for (const s of lot.sets) {
+      if (!s.defectAt) continue;
+      const t = m.get(s.defectAt) ?? { station: s.defectAt, name: STATION[s.defectAt].name, defects: 0, failed: 0 };
+      t.defects++;
+      if (s.outcome === 'SCRAPPED' || s.outcome === 'ESCAPED') t.failed++;
+      m.set(s.defectAt, t);
+    }
+  }
+  return [...m.values()].sort((a, b) => b.failed - a.failed || b.defects - a.defects || a.name.localeCompare(b.name));
+}
+
+function failedOf(lots: readonly LotResult[]): FailedSet[] {
+  return lots.flatMap((lot) =>
+    lot.sets
+      .filter((s) => s.outcome === 'SCRAPPED' || s.outcome === 'ESCAPED')
+      .map((s) => {
+        const st = s.defectAt ? STATION[s.defectAt] : null;
+        const what = !st || !s.code ? 'unknown fault' : st.kind === 'test' ? `good set wrongly failed at ${st.name}` : `${(DEFECT_LABEL[s.code] ?? s.code).toLowerCase()} at ${st.name}`;
+        return { serial: s.serial, week: lot.lotNo, outcome: s.outcome as 'SCRAPPED' | 'ESCAPED', what, caughtBy: s.caughtAt ? STATION[s.caughtAt].name : null };
+      }),
+  );
+}
+
+/**
+ * The shutdown in plain lines, for the floor terminal. It is written from the same review the end screen shows,
+ * so the two cannot say different things: which weeks, how many sets, what failed and where, and what it cost.
+ */
+export function shutdownLines(r: RunReview): string[] {
+  const d = r.shutdown;
+  if (!d) return [];
+  const weeks = d.weeks.length === 1 ? `week ${d.weeks[0]}` : `weeks ${d.weeks[0]}-${d.weeks[d.weeks.length - 1]}`;
+  const failed = d.scrapped + d.returned;
+  const lines = [
+    `Why: in ${weeks}, ${failed} of ${d.sets} sets failed (${d.failurePct}%, the limit is ${d.limit}%): ${d.scrapped} scrapped, ${d.returned} sent back by customers.`,
+    `By station: ${d.stations.filter((t) => t.failed > 0).map((t) => `${t.name} ${t.failed}`).join(', ') || 'none'}.`,
+  ];
+  for (const f of d.failed) {
+    lines.push(`  ${f.serial}  ${f.outcome === 'SCRAPPED' ? 'SCRAP' : 'RETURNED'}  ${f.what}${f.caughtBy ? `, caught by ${f.caughtBy}` : ', no test caught it'}`);
+  }
+  for (const c of d.causes) lines.push(`Cost most: ${c.name}, ${c.label} (${c.count}×, $${c.lost.toFixed(2)} lost). ${c.fix}`);
+  return lines;
 }
 
 export type Grade = 'S' | 'A' | 'B' | 'C' | 'D';
@@ -43,7 +111,22 @@ export interface RunReview {
   bestWeek: { week: number; profit: number } | null;
   worstWeek: { week: number; profit: number } | null;
   /** The weeks that tripped the shutdown, and what failed in them. */
-  shutdown: { weeks: number[]; failurePct: number; limit: number; scrapped: number; returned: number; causes: Cause[] } | null;
+  shutdown: {
+    weeks: number[];
+    /** Sets started in those weeks, and the share of them that failed (what the shutdown rule looked at). */
+    sets: number;
+    failurePct: number;
+    limit: number;
+    scrapped: number;
+    returned: number;
+    causes: Cause[];
+    /** Every set that failed in those weeks, in the order they were built. */
+    failed: FailedSet[];
+    /** The same failures by the station that caused them, worst first. */
+    stations: StationTally[];
+  } | null;
+  /** Every station that caused a defect in the run: how many, and how many of those sets were lost (scrapped or returned). Worst first. */
+  stations: StationTally[];
   /** The defect sources that cost the most over the whole run. */
   causes: Cause[];
   /** Things that made it worse: wear, short staffing, events. */
@@ -74,8 +157,13 @@ function causesOf(run: FactoryRun, lots: readonly LotResult[]): Cause[] {
       const c = m.get(key) ?? {
         station: s.defectAt, name: st.name, cls: s.cls,
         label: st.kind === 'test' ? 'good sets wrongly failed' : (DEFECT_LABEL[s.code] ?? s.code).toLowerCase(),
-        count: 0, reworked: 0, scrapped: 0, returned: 0, lost: 0, why: '', fix: '', buy: null,
+        count: 0, reworked: 0, scrapped: 0, returned: 0, lost: 0, why: '', fix: '', buy: null, caughtBy: [],
       };
+      if (s.caughtAt) {
+        const by = c.caughtBy.find((x) => x.station === s.caughtAt);
+        if (by) by.count++;
+        else c.caughtBy.push({ station: s.caughtAt, name: STATION[s.caughtAt].name, count: 1 });
+      }
       c.count++;
       if (s.outcome === 'REWORKED') c.reworked++;
       else if (s.outcome === 'SCRAPPED') {
@@ -117,7 +205,8 @@ function causesOf(run: FactoryRun, lots: readonly LotResult[]): Cause[] {
       c.fix = test ? `Buy the ${test.name} ($${test.price!.toLocaleString()}): it catches ${Math.round(test.covers![c.cls!]! * 100)}% of them.` : `Hire inspectors or raise test firmware; or cut it at the source with ${atSource[0]}.`;
       c.buy = test ? { kind: 'station', id: test.id } : sourceBuy;
     } else if (c.scrapped > 0) {
-      c.why = `Caught ${c.count - c.returned} times, but rework saved only ${c.reworked}; ${c.scrapped} were scrapped.`;
+      const caught = c.count - c.returned;
+      c.why = `Caught ${caught === 1 ? 'once' : `${caught} times`} (${c.caughtBy.map((x) => `${x.name}${x.count > 1 ? ` ×${x.count}` : ''}`).join(', ')}), but rework saved ${c.reworked === 0 ? 'none' : `only ${c.reworked}`}: ${c.scrapped} ${c.scrapped === 1 ? 'was' : 'were'} scrapped.`;
       c.fix = `Rework technicians and the quality system save more; or cut it at the source with ${atSource.slice(0, 2).join(' or ')}.`;
       c.buy = sourceBuy;
     } else {
@@ -177,6 +266,9 @@ export function reviewRun(run: FactoryRun): RunReview {
     shutdown: held
       ? {
           weeks: last.map((l) => l.lotNo),
+          sets: last.reduce((s, l) => s + l.sets.length, 0),
+          failed: failedOf(last),
+          stations: stationsOf(last),
           failurePct: lots[lots.length - 1].rollingPct,
           limit: line.shutdownPct,
           scrapped: last.reduce((s, l) => s + l.scrapped, 0),
@@ -185,6 +277,7 @@ export function reviewRun(run: FactoryRun): RunReview {
         }
       : null,
     causes: causesOf(run, lots).slice(0, 6),
+    stations: stationsOf(lots),
     notes,
     score, parts, grade,
     // A share of what the run earned, with a small floor so a bad run still pays something.

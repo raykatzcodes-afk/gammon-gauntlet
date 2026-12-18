@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { FactoryRun, simulateRun, type Plant } from './sim.ts';
 import { makeRng } from './rng.ts';
 import { MAX_LEVEL, SHOP_STATIONS, STAFF, UPGRADES } from './content.ts';
-import { PAYOUT, recommend, reviewRun } from './review.ts';
+import { PAYOUT, recommend, reviewRun, shutdownLines } from './review.ts';
 import { carryOver, listPrice, purchase, staffNeeded, type Owned } from './progress.ts';
 
 const play = (plant: Plant, seed: number) => {
@@ -63,6 +63,50 @@ describe('run review', () => {
     expect(good.score).toBeGreaterThan(weak.score + 20);
     expect(good.payout).toBeGreaterThan(weak.payout * 5);
   }, 60_000);
+});
+
+describe('the terminal and the review say the same thing', () => {
+  it('the shutdown lines are the review, set for set', () => {
+    for (let seed = 1; seed <= 40; seed++) {
+      const run = play(seed % 2 ? bare : strong, seed);
+      const r = reviewRun(run);
+      const d = r.shutdown!;
+      const window = run.history.slice(-3);
+      const lost = window.flatMap((l) => l.sets.filter((x) => x.outcome === 'SCRAPPED' || x.outcome === 'ESCAPED'));
+      // Every failed set of the weeks that tripped the rule, and only those, by serial.
+      expect(d.failed.map((f) => f.serial)).toEqual(lost.map((x) => x.serial));
+      expect(d.scrapped + d.returned).toBe(lost.length);
+      expect(d.sets).toBe(window.reduce((n, l) => n + l.sets.length, 0));
+      // The percentage is those failures over those sets: the number the shutdown rule used.
+      expect(d.failurePct).toBe(Math.round((1000 * lost.length) / d.sets) / 10);
+      expect(d.failurePct).toBeGreaterThanOrEqual(d.limit);
+      // By station it adds up to the same failures.
+      expect(d.stations.reduce((n, t) => n + t.failed, 0)).toBe(lost.length);
+      const lines = shutdownLines(r);
+      expect(lines[0]).toContain(`${lost.length} of ${d.sets} sets failed (${d.failurePct}%`);
+      expect(lines.filter((l) => /^ {2}L\d{3}-\d{2} /.test(l))).toHaveLength(lost.length);
+      for (const x of lost) expect(lines.some((l) => l.includes(x.serial))).toBe(true);
+    }
+  });
+
+  it('the run totals by station are every defect of the run, and say how each was caught', () => {
+    const run = play(bare, 4);
+    const r = reviewRun(run);
+    const defects = run.history.flatMap((l) => l.sets.filter((x) => x.defectAt));
+    expect(r.stations.reduce((n, t) => n + t.defects, 0)).toBe(defects.length);
+    expect(r.stations.reduce((n, t) => n + t.failed, 0)).toBe(r.scrapped + r.returned);
+    for (const c of r.causes) {
+      expect(c.caughtBy.reduce((n, x) => n + x.count, 0)).toBe(c.count - c.returned);
+      if (c.scrapped > 0 && c.returned < c.scrapped) expect(c.why).toMatch(/Caught (once|\d+ times) \(/);
+    }
+    // A stopped run has no shutdown to explain.
+    const stopped = new FactoryRun({ runId: 's', seed: 2, plant: bare, rng: makeRng(2), source: 'tool' });
+    stopped.start(0);
+    stopped.nextLot(1);
+    stopped.stop(2);
+    expect(reviewRun(stopped).shutdown).toBeNull();
+    expect(shutdownLines(reviewRun(stopped))).toEqual([]);
+  });
 });
 
 describe('what to buy next', () => {
