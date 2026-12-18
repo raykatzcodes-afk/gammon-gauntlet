@@ -293,5 +293,5 @@ describe('long runs', () => {
       longest = Math.max(longest, run.lotsDone);
     }
     expect(longest).toBeLessThan(120);
-  });
+  }, 60_000);
 });

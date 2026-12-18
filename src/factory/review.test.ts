@@ -43,7 +43,7 @@ describe('run review', () => {
       expect(r.causes.map((c) => c.lost)).toEqual([...r.causes.map((c) => c.lost)].sort((a, b) => b - a));
     }
     expect(pointed).toBeGreaterThan(5);
-  });
+  }, 60_000);
 
   it('a better-run plant scores and pays more', () => {
     const avg = (plant: Plant) => {
@@ -62,7 +62,7 @@ describe('run review', () => {
     const good = avg(strong);
     expect(good.score).toBeGreaterThan(weak.score + 20);
     expect(good.payout).toBeGreaterThan(weak.payout * 5);
-  });
+  }, 60_000);
 });
 
 describe('what to buy next', () => {

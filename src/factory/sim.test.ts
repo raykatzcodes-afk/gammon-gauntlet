@@ -155,7 +155,7 @@ describe('factory run', () => {
     expect(some).toBeGreaterThan(none * 2);
     expect(all).toBeGreaterThan(some);
     expect(all).toBeLessThan(150);
-  });
+  }, 60_000);
 });
 
 describe('test stations', () => {
@@ -268,5 +268,5 @@ describe('shop', () => {
       expect(levelsLeft + stationsLeft + productsLeft + mkLeft + materialsLeft + optionsLeft + gigaLeft, `line ${line}`).toBeGreaterThan(0);
       expect(PRODUCT[o.plant.product].tier, `line ${line}`).toBeGreaterThanOrEqual(2);
     }
-  });
+  }, 60_000);
 });

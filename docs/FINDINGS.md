@@ -49,6 +49,7 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-013 | MES | The MES threw away a big plant's fuller weeks: a week listing more than 50 kinds of defect failed validation | Fixed (on `feature/ci-plan`) | `src/telemetry/events.test.ts` |
 | F-014 | MES | A script that no longer exists was answered with the page (HTTP 200, HTML): an open tab could not load a lazily loaded part after a deploy | Fixed (on `feature/ci-plan`) | `server/api.test.ts` |
 | F-015 | CI | 35 test groups never ran in the GitLab unit jobs, and one job would have run nothing | Fixed (on `feature/ci-plan`) | `ci/checks.test.ts` |
+| F-016 | CI | The F-003 test timed out on GitHub's runner (7.6 s against a 5 s limit); it takes 2.5-3.4 s on this PC | Fixed (on `feature/ci-plan`) | `src/factory/sim.test.ts` (the test's own limit) |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -295,3 +296,16 @@ review, and on the MES's per-station counts. First run: 3 profiles x 300 seeds.
 - **Test:** `F-015: fails for a test group no job runs, and for a job that would run nothing`.
 - **Fix:** 16 new areas (29 in all); the check runs in GitLab's lint stage (`unit-areas`) and in the GitHub
   `checks` job. Every area was run locally with its own filter: each runs tests and passes.
+
+## GitHub checks on PR #4, 2026-12-18
+
+### F-016: a heavy simulation test times out on the CI runner
+- **Seen:** the `test` job failed on both runs for commit `c8f3067` with one failure:
+  `F-003: a headless line does not run out of things to buy within 50 runs, but does climb`,
+  `TestTimeoutError: Test timed out in 5000ms`, after 7,590 ms. 206 other tests passed. Locally the same test
+  takes 2.5-3.4 s. It plays 150 whole runs, and a run is far heavier than it was (up to 104 stations, a material
+  and a build spec chosen each week).
+- **Defect pinned:** the tests that play many whole runs relied on vitest's default 5 s limit, which a runner
+  two to three times slower than this PC exceeds.
+- **Fix:** F-003, F-008, the upgrade-length test and the two run-review tests that play 20-60 runs have an
+  explicit 60 s limit. No unit test pins a time limit; the pin is the limit on each of those tests.
