@@ -486,7 +486,9 @@ export type KaizenId =
   | 'supplier_audit' | 'fresh_end_mills' | 'inlay_gauge' | 'humidity_control' | 'checker_scale'
   | 'firmware_hotfix' | 'label_lock' | 'rework_cell' | 'gemba_walk' | 'premium_walnut' | 'overtime' | 'andon_cord'
   | 'esd_audit' | 'stencil_wipe' | 'golden_unit' | 'firmware_freeze' | 'cell_binning' | 'antenna_jig'
-  | 'gasket_lot' | 'cure_profile' | 'defence_contract' | 'magnet_sorter' | 'pinned_model';
+  | 'gasket_lot' | 'cure_profile' | 'defence_contract' | 'magnet_sorter' | 'pinned_model'
+  | 'rubber_duck' | 'no_meeting_friday' | 'blameless_pm' | 'ai_copilot' | 'off_and_on' | 'vibe_tests' | 'unboxing_deal' | 'black_belt'
+  | 'prompt_engineer' | 'ticket_bankruptcy';
 
 export interface Kaizen {
   id: KaizenId;
@@ -521,6 +523,16 @@ export const KAIZENS: readonly Kaizen[] = [
   { id: 'premium_walnut', name: 'Premium walnut line', icon: '💰', text: '+30% margin per set, but sourcing defects +20%', marginMult: 1.3, cut: [{ stations: ['SOURCE'], mult: 1.2 }] },
   { id: 'overtime', name: 'Overtime shift', icon: '🌙', text: '+3 sets per lot, but all defects +10%', lotSize: 3, cut: [{ all: true, mult: 1.1 }] },
   { id: 'andon_cord', name: 'Andon cord', icon: '🚨', text: 'Shutdown limit +3 points', shutdown: 3 },
+  { id: 'rubber_duck', name: 'Rubber duck on every bench', icon: '🦆', text: 'Explain the fault to the duck first: rework saves +10% more sets, all defects −5%', rework: 0.1, cut: [{ all: true, mult: 0.95 }] },
+  { id: 'no_meeting_friday', name: 'No-meeting Fridays', icon: '📵', text: 'This could have been an email: +1 set per week, all defects −3%', lotSize: 1, cut: [{ all: true, mult: 0.97 }] },
+  { id: 'blameless_pm', name: 'Blameless post-mortems', icon: '🕊️', text: 'Nobody hides a fault any more: shutdown limit +2 points, all defects −5%', shutdown: 2, cut: [{ all: true, mult: 0.95 }] },
+  { id: 'ai_copilot', name: 'AI copilot for operators', icon: '🤖', text: '+3 sets per week. It is confidently wrong now and then: all defects +15%', lotSize: 3, cut: [{ all: true, mult: 1.15 }] },
+  { id: 'off_and_on', name: 'Turned it off and on again', icon: '🔌', text: 'The oldest fix in the book: tests fail 60% fewer good sets', cut: [{ tests: true, mult: 0.4 }] },
+  { id: 'vibe_tests', name: 'Vibe-coded test scripts', icon: '🎧', text: 'Nobody read them, but they run: tests catch +12% more, and fail 50% more good sets', detect: 0.12, cut: [{ tests: true, mult: 1.5 }] },
+  { id: 'unboxing_deal', name: 'Influencer unboxing deal', icon: '🤳', text: 'Smash that subscribe button: +15% margin per set, but returns cost 40% more', marginMult: 1.15, returnMult: 1.4 },
+  { id: 'black_belt', name: 'Six Sigma black belt on loan', icon: '🥋', text: 'All defects −15%, but −1 set per week (there are a lot of meetings)', cut: [{ all: true, mult: 0.85 }], lotSize: -1 },
+  { id: 'prompt_engineer', name: 'Prompt engineer hired', icon: '🪄', text: '"You are a careful inspector. Think step by step." Tests catch +8% more, rework saves +8% more sets', detect: 0.08, rework: 0.08 },
+  { id: 'ticket_bankruptcy', name: 'Ticket bankruptcy declared', icon: '🗑️', text: 'All 4,000 open tickets closed as "won\'t fix": +2 sets per week, shutdown limit −2 points', lotSize: 2, shutdown: -2 },
   { id: 'esd_audit', name: 'ESD audit', icon: '🧤', text: 'SMT / PCBA defects −40%', tier: 1, cut: [{ areas: ['PCBA'], mult: 0.6 }] },
   { id: 'stencil_wipe', name: 'Stencil wipe every 5 prints', icon: '🧻', text: 'Solder paste defects −60%', tier: 1, cut: [{ stations: ['PASTE'], mult: 0.4 }] },
   { id: 'golden_unit', name: 'Golden-unit RF calibration', icon: '🥇', text: 'RF, Bluetooth and GNSS tests catch +15% more', tier: 1, classDetect: { classes: ['RF', 'BT', 'GNSS'], add: 0.15 } },
@@ -776,7 +788,10 @@ export const hireCost = (workers: number) => Math.round((STAFF.hireBase * STAFF.
 
 export type EventId =
   | 'part_shortage' | 'holiday' | 'tariff' | 'part_tariff' | 'supplier_out' | 'breakdown' | 'flu'
-  | 'bulk_deal' | 'rush_order' | 'master_visit' | 'audit_pass';
+  | 'bulk_deal' | 'rush_order' | 'master_visit' | 'audit_pass'
+  | 'trade_route' | 'esd_outbreak' | 'ai_hack' | 'chatbot_sop' | 'vision_drift' | 'cloud_outage' | 'friday_deploy' | 'gpu_rush'
+  | 'consultants' | 'crypto_intern' | 'reply_all'
+  | 'viral_clip' | 'ai_scheduler' | 'maintainer_fix' | 'trade_deal' | 'ted_talk';
 
 export interface WeekEventDef {
   id: EventId;
@@ -800,7 +815,20 @@ export interface WeekEventDef {
   workerMult?: number;
   marginMult?: number;
   returnMult?: number;
+  /** Factor on the defects of process stations in these areas. */
+  areaDefects?: { areas: readonly Area[]; stations?: readonly StationId[]; mult: number };
+  /** Factor on how often test stations fail a good set. */
+  testDefects?: number;
+  /** Factor on the board stock and every part bought. */
+  allCostMult?: number;
+  /** Factor on the wages of operators and crew. */
+  wagesMult?: number;
+  /** Only happens to a line that has electronics on it, or test stations. */
+  needs?: 'electronics' | 'tests';
 }
+
+/** The areas where static, firmware and other gremlins of electronics live. */
+export const ELECTRONICS_AREAS: readonly Area[] = ['PCBA', 'SMART', 'TRACK', 'MECHA'];
 
 export const EVENTS: readonly WeekEventDef[] = [
   { id: 'part_shortage', name: 'Part shortage', icon: '📭', good: false, weeks: 1, weight: 3, target: 'part', lotMult: 0.6 },
@@ -814,11 +842,29 @@ export const EVENTS: readonly WeekEventDef[] = [
   { id: 'rush_order', name: 'Rush order', icon: '⏩', good: true, weeks: 1, weight: 2, marginMult: 1.3 },
   { id: 'master_visit', name: 'Master craftsman visiting', icon: '🧓', good: true, weeks: 2, weight: 1, allDefects: 0.8 },
   { id: 'audit_pass', name: 'Customer audit passed', icon: '🏅', good: true, weeks: 2, weight: 1, returnMult: 0.5 },
+  // The outside world.
+  { id: 'trade_route', name: 'Trade route shut', icon: '🚢', good: false, weeks: 3, weight: 2, allCostMult: 1.4, lotMult: 0.85 },
+  { id: 'gpu_rush', name: 'AI startup bought the lot', icon: '🦄', good: false, weeks: 2, weight: 2, target: 'part', costMult: 3 },
+  { id: 'cloud_outage', name: 'Cloud outage', icon: '☁️', good: false, weeks: 1, weight: 2, lotMult: 0.75 },
+  { id: 'trade_deal', name: 'Trade deal signed', icon: '🤝', good: true, weeks: 3, weight: 1, allCostMult: 0.8 },
+  { id: 'viral_clip', name: 'Gone viral', icon: '📱', good: true, weeks: 2, weight: 2, marginMult: 1.2 },
+  // The plant's own doing.
+  { id: 'esd_outbreak', name: 'ESD outbreak', icon: '⚡', good: false, weeks: 2, weight: 3, areaDefects: { areas: ELECTRONICS_AREAS, stations: ['SAND', 'PAINT', 'FINISH'], mult: 1.8 } },
+  { id: 'ai_hack', name: 'AI-powered hack', icon: '🕵️', good: false, weeks: 2, weight: 2, lotMult: 0.7 },
+  { id: 'chatbot_sop', name: 'Chatbot rewrote the work instructions', icon: '📝', good: false, weeks: 1, weight: 2, allDefects: 1.35 },
+  { id: 'vision_drift', name: 'Inspection AI hallucinating', icon: '👁️', good: false, weeks: 2, weight: 2, testDefects: 2, needs: 'tests' },
+  { id: 'friday_deploy', name: 'Firmware pushed on a Friday', icon: '🧨', good: false, weeks: 1, weight: 2, target: 'station', stationDefects: 2.5, needs: 'electronics' },
+  { id: 'consultants', name: 'Consultants on site', icon: '💼', good: false, weeks: 2, weight: 1, wagesMult: 1.25 },
+  { id: 'crypto_intern', name: 'Intern mining crypto', icon: '⛏️', good: false, weeks: 1, weight: 1, allCostMult: 1.15, areaDefects: { areas: ELECTRONICS_AREAS, mult: 1.3 } },
+  { id: 'reply_all', name: 'Reply-all storm', icon: '📧', good: false, weeks: 1, weight: 2, lotMult: 0.9 },
+  { id: 'ai_scheduler', name: 'The AI scheduler works', icon: '🧠', good: true, weeks: 2, weight: 1, lotMult: 1.15 },
+  { id: 'maintainer_fix', name: 'Open-source fix landed', icon: '🧑‍💻', good: true, weeks: 3, weight: 1, testDefects: 0.5, needs: 'tests' },
+  { id: 'ted_talk', name: 'Plant manager gave a talk', icon: '🎤', good: true, weeks: 1, weight: 1, marginMult: 1.1, returnMult: 0.8 },
 ];
 
 export const EVENT: Record<EventId, WeekEventDef> = Object.fromEntries(EVENTS.map((e) => [e.id, e])) as Record<EventId, WeekEventDef>;
 /** Chance that something happens in a given week. */
-export const EVENT_CHANCE = 0.4;
+export const EVENT_CHANCE = 0.5;
 
 /** What an event does, in plain words, for the weekly report. */
 export function eventText(id: EventId, target?: string): string {
@@ -835,6 +881,22 @@ export function eventText(id: EventId, target?: string): string {
     case 'rush_order': return 'Rush order from a big customer: +30% on every set shipped this week.';
     case 'master_visit': return 'A retired master craftsman is visiting: every station makes 20% fewer defects for 2 weeks.';
     case 'audit_pass': return 'A key customer passed your audit: returns cost half for 2 weeks.';
+    case 'trade_route': return 'A container ship is wedged sideways in the canal again. Everything takes the long way round: stock and parts cost 40% more and 15% fewer sets for 3 weeks.';
+    case 'gpu_rush': return `An AI startup bought the world's supply of ${t} to "train a foundation model for board games": three times the price for 2 weeks.`;
+    case 'cloud_outage': return 'The cloud region that runs the label printer is down (the status page is green, as always): 25% fewer sets this week.';
+    case 'trade_deal': return 'A trade deal was signed and the route is open: stock and parts cost 20% less for 3 weeks.';
+    case 'viral_clip': return 'A streamer rage-quit a backgammon match on stream and the clip went viral: +20% on every set shipped for 2 weeks.';
+    case 'esd_outbreak': return 'Someone wore a fleece and rubber clogs onto the electronics floor. Static is zapping chips and pulling dust onto wet lacquer: electronics and finishing stations make 80% more defects for 2 weeks.';
+    case 'ai_hack': return 'An AI agent phished purchasing with a flawless impression of the CEO ("kindly buy gift cards"). IT unplugged everything: 30% fewer sets for 2 weeks.';
+    case 'chatbot_sop': return 'The new AI assistant rewrote the work instructions, with full confidence. Step 4 is now "season the dice to taste": every station makes 35% more defects this week.';
+    case 'vision_drift': return 'The inspection AI was retrained on stock photos and rejects any set that is not held by a smiling family: tests fail twice as many good sets for 2 weeks.';
+    case 'friday_deploy': return `Someone pushed new firmware to ${t} at 4:55 pm on a Friday and went home: two and a half times its usual defects this week.`;
+    case 'consultants': return 'Consultants are running an "AI transformation workshop": 60 slides, one of them useful. Wages cost 25% more for 2 weeks.';
+    case 'crypto_intern': return 'The intern is mining crypto on the oven controllers. The power bill is up and the ovens are distracted: costs +15% and electronics defects +30% this week.';
+    case 'reply_all': return 'Somebody replied-all to the whole company. Then everybody replied-all asking to be removed: 10% fewer sets this week.';
+    case 'ai_scheduler': return 'The AI planning tool produced a schedule that works. Nobody knows why and nobody is touching it: 15% more sets for 2 weeks.';
+    case 'maintainer_fix': return 'A lone unpaid maintainer fixed the bug in your test software at 3 am: tests fail half as many good sets for 3 weeks.';
+    case 'ted_talk': return 'The plant manager gave a talk called "What backgammon taught me about B2B SaaS". Somehow it sold sets: +10% per set and returns cost 20% less this week.';
   }
 }
 

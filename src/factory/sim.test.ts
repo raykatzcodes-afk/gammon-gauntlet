@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { FactoryRun, lineFor, defectRate, simulateRun, pressure, coverage, detectChance, type Plant } from './sim.ts';
 import { makeRng } from './rng.ts';
 import {
-  BASE, GIGAS, KAIZEN, KAIZEN_EVERY, KAIZENS, LOOKBACK_LOTS, MATERIALS, MAX_LEVEL, MAX_MK, OPTIONS, WORKSHOPS, PRODUCT, PRODUCTS, SHOP_STATIONS, STATION, STATIONS, UPGRADES,
+  GIGAS, KAIZEN, KAIZEN_EVERY, KAIZENS, LOOKBACK_LOTS, MATERIALS, MAX_LEVEL, MAX_MK, OPTIONS, WORKSHOPS, PRODUCT, PRODUCTS, SHOP_STATIONS, STATION, STATIONS, UPGRADES,
   routeFor, upgradeCost, type Levels, type ProductId,
 } from './content.ts';
 import { applyPurchase, buy, buyCheapest, buyProduct, buyStation, coverageReport, NEW_FACTORY, nextCost, nextPurchase, type Owned } from './progress.ts';
@@ -114,7 +114,8 @@ describe('factory run', () => {
       expect(run.lotsDone).toBeGreaterThanOrEqual(LOOKBACK_LOTS);
       const last = run.history.at(-1)!;
       expect(last.shutdown).toBe(true);
-      expect(last.rollingPct).toBeGreaterThanOrEqual(BASE.shutdownPct);
+      // (The limit of the line itself: an upgrade card can move it a point or two either way.)
+      expect(last.rollingPct).toBeGreaterThanOrEqual(run.line.shutdownPct);
       expect(() => run.nextLot(0)).toThrow(/over/);
     }
   });

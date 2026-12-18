@@ -2,70 +2,70 @@
 
 exports[`golden replays > a fresh factory plays the same as before for fixed seeds 1`] = `
 {
-  "0": "QUALITY_HOLD lots=10 shipped=71 capital=654 14669cd4",
-  "1": "QUALITY_HOLD lots=3 shipped=23 capital=201 8703338c",
-  "1000": "QUALITY_HOLD lots=8 shipped=71 capital=1055 654ba160",
-  "2": "QUALITY_HOLD lots=12 shipped=98 capital=1718 5ab156e8",
-  "2147483647": "QUALITY_HOLD lots=14 shipped=115 capital=2332 d05c1650",
-  "2147483648": "QUALITY_HOLD lots=6 shipped=52 capital=788 6183bb7c",
-  "3": "QUALITY_HOLD lots=11 shipped=97 capital=1381 be5c7e0e",
-  "42": "QUALITY_HOLD lots=6 shipped=49 capital=308 2f024949",
-  "4294967295": "QUALITY_HOLD lots=16 shipped=132 capital=2719 a51cda6a",
-  "65535": "QUALITY_HOLD lots=8 shipped=70 capital=1529 d8687226",
+  "0": "QUALITY_HOLD lots=10 shipped=106 capital=1329 43f86d0a",
+  "1": "QUALITY_HOLD lots=3 shipped=23 capital=258 f2d5c91a",
+  "1000": "QUALITY_HOLD lots=7 shipped=74 capital=1157 d8210cce",
+  "2": "QUALITY_HOLD lots=12 shipped=96 capital=1335 609da087",
+  "2147483647": "QUALITY_HOLD lots=10 shipped=77 capital=846 7647eb9e",
+  "2147483648": "QUALITY_HOLD lots=6 shipped=57 capital=707 f6216bb3",
+  "3": "QUALITY_HOLD lots=11 shipped=96 capital=1763 973e27c9",
+  "42": "QUALITY_HOLD lots=6 shipped=49 capital=1086 20025b84",
+  "4294967295": "QUALITY_HOLD lots=15 shipped=129 capital=1641 9c581a18",
+  "65535": "QUALITY_HOLD lots=8 shipped=76 capital=641 d63d784d",
 }
 `;
 
 exports[`golden replays > a maxed factory plays the same as before for fixed seeds 1`] = `
 {
-  "0": "QUALITY_HOLD lots=40 shipped=609 capital=21976 fe76191d",
-  "1": "QUALITY_HOLD lots=38 shipped=554 capital=22761 91371b31",
-  "1000": "QUALITY_HOLD lots=38 shipped=580 capital=25669 3386a0c2",
-  "2": "QUALITY_HOLD lots=40 shipped=595 capital=22617 77f32a87",
-  "2147483647": "QUALITY_HOLD lots=37 shipped=519 capital=18864 1005bbd0",
-  "2147483648": "QUALITY_HOLD lots=40 shipped=618 capital=25155 700af019",
-  "3": "QUALITY_HOLD lots=40 shipped=590 capital=23440 4d971c1d",
-  "42": "QUALITY_HOLD lots=39 shipped=615 capital=22943 c122dbc7",
-  "4294967295": "QUALITY_HOLD lots=36 shipped=523 capital=19158 ac05c600",
-  "65535": "QUALITY_HOLD lots=40 shipped=601 capital=27392 e4c1dc37",
+  "0": "QUALITY_HOLD lots=37 shipped=495 capital=19112 00492514",
+  "1": "QUALITY_HOLD lots=37 shipped=550 capital=18857 568708cc",
+  "1000": "QUALITY_HOLD lots=38 shipped=576 capital=17179 7aff6b03",
+  "2": "QUALITY_HOLD lots=32 shipped=505 capital=19479 e6c28eaf",
+  "2147483647": "QUALITY_HOLD lots=38 shipped=554 capital=17094 40a5fecd",
+  "2147483648": "QUALITY_HOLD lots=36 shipped=466 capital=16323 ea766f09",
+  "3": "QUALITY_HOLD lots=40 shipped=629 capital=24490 87ca3e9b",
+  "42": "QUALITY_HOLD lots=37 shipped=485 capital=22793 528e3372",
+  "4294967295": "QUALITY_HOLD lots=37 shipped=557 capital=20181 7f8d72a2",
+  "65535": "QUALITY_HOLD lots=40 shipped=643 capital=25130 7f7e4642",
 }
 `;
 
 exports[`golden replays > a polymer set with bought part options plays the same as before for fixed seeds 1`] = `
 {
-  "1": "QUALITY_HOLD lots=16 shipped=303 capital=4336 76d960f6",
-  "42": "QUALITY_HOLD lots=14 shipped=327 capital=3919 a5a3642d",
-  "4294967295": "QUALITY_HOLD lots=18 shipped=280 capital=4289 59b0ec3f",
+  "1": "QUALITY_HOLD lots=17 shipped=338 capital=6215 48554912",
+  "42": "QUALITY_HOLD lots=15 shipped=298 capital=3698 204b96f0",
+  "4294967295": "QUALITY_HOLD lots=15 shipped=338 capital=4040 05288b37",
 }
 `;
 
 exports[`golden replays > a short-handed mil-spec line plays the same as before for fixed seeds 1`] = `
 {
-  "1": "QUALITY_HOLD lots=3 shipped=14 capital=618 22bf7ddf",
-  "42": "QUALITY_HOLD lots=3 shipped=14 capital=1098 32a8e715",
-  "4294967295": "QUALITY_HOLD lots=4 shipped=22 capital=1290 78d800d9",
+  "1": "QUALITY_HOLD lots=3 shipped=14 capital=618 1aed5501",
+  "42": "QUALITY_HOLD lots=3 shipped=14 capital=1098 b768e875",
+  "4294967295": "QUALITY_HOLD lots=3 shipped=14 capital=618 85e20246",
 }
 `;
 
 exports[`golden replays > a smart line with its tests, a crew and robots plays the same as before for fixed seeds 1`] = `
 {
-  "1": "QUALITY_HOLD lots=13 shipped=133 capital=2057 caefaab1",
-  "42": "QUALITY_HOLD lots=15 shipped=183 capital=4493 405ba6a1",
-  "4294967295": "QUALITY_HOLD lots=11 shipped=109 capital=657 df980bc9",
+  "1": "QUALITY_HOLD lots=5 shipped=49 capital=373 3528cacf",
+  "42": "QUALITY_HOLD lots=15 shipped=147 capital=4096 a4a68507",
+  "4294967295": "QUALITY_HOLD lots=11 shipped=101 capital=477 3b75708c",
 }
 `;
 
 exports[`golden replays > a tracker line with giga projects plays the same as before for fixed seeds 1`] = `
 {
-  "1": "QUALITY_HOLD lots=3 shipped=30 capital=541 9bffe293",
-  "42": "QUALITY_HOLD lots=12 shipped=156 capital=5679 e6722d55",
-  "4294967295": "QUALITY_HOLD lots=7 shipped=87 capital=5419 e537e058",
+  "1": "QUALITY_HOLD lots=3 shipped=30 capital=541 0bc49bcf",
+  "42": "QUALITY_HOLD lots=10 shipped=135 capital=5933 6c1c4484",
+  "4294967295": "QUALITY_HOLD lots=12 shipped=159 capital=7445 3c986755",
 }
 `;
 
 exports[`golden replays > an autonomous line in carbon fibre plays the same as before for fixed seeds 1`] = `
 {
-  "1": "QUALITY_HOLD lots=3 shipped=42 capital=7413 5e02d045",
-  "42": "QUALITY_HOLD lots=4 shipped=46 capital=6606 91081517",
-  "4294967295": "QUALITY_HOLD lots=6 shipped=78 capital=11934 7aae9627",
+  "1": "QUALITY_HOLD lots=6 shipped=75 capital=10512 fe502a85",
+  "42": "QUALITY_HOLD lots=6 shipped=62 capital=10475 ecf5dcf4",
+  "4294967295": "QUALITY_HOLD lots=5 shipped=68 capital=9045 79ad7595",
 }
 `;

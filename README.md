@@ -126,7 +126,7 @@ The factory builds one of five products a run, each harder to make and worth mor
   mills, kitting, SMT lines...). A higher Mk makes more sets, fewer defects, needs fewer people and unlocks
   materials and options. The line needs **staff** (wages every week; short-handed lines make fewer sets and more
   defects; extra hands help less and less).
-- Every 2 weeks you pick **1 of 3 upgrade cards** (the code and the MES call them kaizens; 23 cards).
+- Every 2 weeks you pick **1 of 3 upgrade cards** (the code and the MES call them kaizens; 33 cards, some of them a mixed blessing).
 - The **shop is open during the run** (weekly profit goes to the bank as it is made): machines, improvement levels
   (13 improvements, 5 levels), test and aid stations, materials, part options and staff; what you buy is on the line
   from the next week. Between runs you can also tool up for the next **product** and build **giga projects** (own
