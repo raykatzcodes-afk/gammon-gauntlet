@@ -207,10 +207,14 @@ M-09, which are bugs it fixed.
 - **M-10 Empty unit jobs.** Each test area must run at least one test.
 - **M-11 Pipeline triggers.** Fails if a schedule, a merge-request trigger, per-job rules or a manual gate is added.
 
-**Still open from that review** (its improvement plan): a migration that fails halfway (item 6), a clean error
-when a line drops mid-command (9), rejecting a second connection from a tool ID that is already online (10),
-verifying the MySQL certificate (13), a pre-commit private-file check on the Windows PC (16), dropping
-end-of-life databases (17), and re-enabling the React refs lint rule in `FactoryView` (18).
+**That review's improvement plan, as of 2026-12-18** (branch `feature/ci-plan`, which merges `ci/gitlab` into the game):
+- Done: a migration that fails halfway resumes from the failed statement (item 6); a clean 409/504 when a line
+  drops or stalls mid-command (9); a second connection from a tool id that is already online is refused with
+  COMMACK 1 (10); a pre-commit private-file check for this PC, `.githooks/pre-commit`, turned on with
+  `git config core.hooksPath .githooks` (16); the reserved-word scan reads `ALTER TABLE` (19, the gammon part).
+- Still open: verifying the MySQL certificate (13); a gitleaks pass over the full history (rest of 16); dropping
+  end-of-life databases from the README and the CI matrix (17); re-enabling the React refs lint rule in
+  `FactoryView` (18); the restart test with 2 MES replicas (rest of 6).
 
 **To carry over when PR #3 is merged:** this branch added migration `004_lot_routes.sql` and new SQL in
 `mariaDbStore.ts`, new station ids and a route in the lot report (SOFTREV 0.4.0); the `ci/gitlab` checks

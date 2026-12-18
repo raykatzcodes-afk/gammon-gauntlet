@@ -1,0 +1,7 @@
+#!/bin/sh
+# Blocks a commit that would track a private file (interview and study notes,
+# .env files, keys, anything .gitignore names): the same check CI runs, before
+# the file ever reaches a commit. It looks at file paths only, never contents.
+#
+# Turn it on once per clone:  git config core.hooksPath .githooks
+exec node ci/check-tracked-files.ts

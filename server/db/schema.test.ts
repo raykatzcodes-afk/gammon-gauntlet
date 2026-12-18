@@ -87,6 +87,17 @@ function definedIdentifiers(sql: string): string[] {
       else names.push(first);
     }
   }
+  // ALTER TABLE: the columns and keys it adds, renames or changes (plan item 19: these were not looked at before).
+  for (const m of c.matchAll(/ALTER\s+TABLE\s+\w+([\s\S]*?)(?:;|$)/gi)) {
+    for (const clause of splitTopLevel(m[1])) {
+      const add = /^ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(\w+)/i.exec(clause);
+      if (add && !/^(PRIMARY|KEY|INDEX|UNIQUE|FULLTEXT|SPATIAL|FOREIGN|CONSTRAINT|CHECK|COLUMN)$/i.test(add[1])) names.push(add[1]);
+      const key = /^ADD\s+(?:UNIQUE\s+)?(?:KEY|INDEX)\s+(\w+)/i.exec(clause)?.[1] ?? /^ADD\s+CONSTRAINT\s+(\w+)/i.exec(clause)?.[1];
+      if (key) names.push(key);
+      const renamed = /^CHANGE\s+(?:COLUMN\s+)?\w+\s+(\w+)/i.exec(clause)?.[1] ?? /^RENAME\s+COLUMN\s+\w+\s+TO\s+(\w+)/i.exec(clause)?.[1] ?? /^RENAME\s+(?:TO\s+)?(\w+)$/i.exec(clause)?.[1];
+      if (renamed) names.push(renamed);
+    }
+  }
   for (const m of c.matchAll(/\bAS\s+(\w+)/gi)) if (!/^SELECT$/i.test(m[1])) names.push(m[1]);
   // Table aliases: FROM/JOIN <table> <alias>
   for (const m of c.matchAll(/\b(?:FROM|JOIN)\s+\w+\s+(\w+)/gi)) if (!/^(ON|WHERE|GROUP|ORDER|JOIN|CROSS|INNER|LEFT|RIGHT|LIMIT|AS|USING)$/i.test(m[1])) names.push(m[1]);
@@ -146,6 +157,16 @@ describe('migration SQL', () => {
     expect(names).toEqual(expect.arrayContaining(['t', 'escaped', 'rank', 'idx_a', 'fk_x', 'v', 'groups', 'd']));
     expect(names).not.toContain('order');
     expect(names.filter((n) => RESERVED.has(n.toUpperCase()))).toEqual(['escaped', 'rank', 'groups']);
+  });
+
+  it('reads the names an ALTER TABLE brings in (plan item 19)', () => {
+    const names = definedIdentifiers(`ALTER TABLE runs ADD COLUMN product VARCHAR(16) NOT NULL DEFAULT 'classic' AFTER upgrade_levels;
+      ALTER TABLE runs ADD KEY idx_runs_product (product);
+      ALTER TABLE run_stations ADD COLUMN route_no SMALLINT UNSIGNED NOT NULL DEFAULT 1 AFTER run_id, DROP PRIMARY KEY, ADD PRIMARY KEY (run_id, route_no, station);
+      ALTER TABLE lots ADD escaped INT, CHANGE COLUMN old_name window INT, RENAME COLUMN a TO rows;`);
+    expect(names).toEqual(expect.arrayContaining(['product', 'idx_runs_product', 'route_no', 'escaped', 'window', 'rows']));
+    expect(names).not.toContain('PRIMARY');
+    expect(names.filter((n) => RESERVED.has(n.toUpperCase())).sort()).toEqual(['escaped', 'rows', 'window']);
   });
 
   const views = Object.assign({}, ...migrations.map((m) => viewColumns(m.sql))) as Record<string, string[]>;

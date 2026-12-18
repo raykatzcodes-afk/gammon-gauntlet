@@ -116,6 +116,9 @@ the MES over HSMS and their lots must show up in the dashboard. `.gitlab-ci.yml`
 that runs on every merge to `main` (MariaDB 10.6-11.8 and MySQL 8.0/8.4, Node 22/24/26, seed soak, Docker smoke tests, security scans); see
 [docs/CI.md](docs/CI.md).
 
+Before your first commit in a clone, turn on the private-file check: `git config core.hooksPath .githooks`.
+It refuses a commit that would track a `.env` file, a key, or anything `.gitignore` names (paths only, never contents).
+
 ## Database
 
 `DATABASE_URL=mysql://user:pass@host:3306/db` selects MariaDB (10.6 or newer) or MySQL 8.0/8.4; the schema is
