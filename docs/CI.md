@@ -1,6 +1,6 @@
 # CI: the GitLab pipeline
 
-`.gitlab-ci.yml` runs **78 jobs** (73 must pass; 5 are report-only or early warnings and are marked
+`.gitlab-ci.yml` runs **95 jobs** (90 must pass; 5 are report-only or early warnings and are marked
 `allow_failure`). Each job group exists because it can fail for a reason the others would not catch. The
 GitHub Actions workflow (`.github/workflows/ci.yml`) runs on every push and pull request, before a merge (see
 below).
@@ -50,7 +50,11 @@ pulled by everything else).
 
 | Job | Area |
 |---|---|
+| `unit-areas` (lint stage) | A test group that no unit job runs, or a unit job whose filter matches nothing (`ci/check-unit-areas.ts`) |
 | `unit: [factory-sim]` | Factory rules: replay, accounting, shutdown rule, kaizens, upgrade effect |
+| `unit: [catalogue, upgrade-shop, weekly-play, build-spec, run-review, roulette]` | The week-by-week game: stations and routes, the shop, materials, machines, staff, events, deals, the cost of a set, giga projects, buying mid-run, robots, carry-over, station service, the run review and its advice, roulette |
+| `unit: [telemetry-client, game-log, run-watch, mes-routes, mes-run-log, swarm-harness, trend-report]` | The running log and the soak findings F-001 to F-007, routes that change mid-run, the dashboard's insights and history |
+| `unit: [game-ui-text, lazy-chunks, stylesheet, ci-checks]` | Staff wording (F-009), a part that cannot be fetched (F-014), the card class clash (F-011), and the unit-areas check itself (F-015) |
 | `unit: [upgrade-shop]` | Upgrade prices and buying |
 | `unit: [golden-replay]` | Fixed seeds still play exactly as before (snapshot); a rules/balance change shows up here |
 | `unit: [secs2-codec]` | SECS-II item bytes against SEMI E5 |
@@ -75,9 +79,15 @@ Each area job also fails if its test-name filter matches no test (`ci/assert-jun
 
 `seed-soak: [seed range, profile]`: 5,000 whole runs per job, each played twice
 (`server/soak.test.ts`). Every seed must replay identically, account for every set, end with totals that match
-its lots, pass the MES validator, survive the S6F11 encode/decode, and the MES totals must match. Ranges: from
-0, from 1,000,000, across the int32 sign boundary (2^31) and up to the top of the uint32 range; profiles: a new,
-a mid-upgraded and a maxed factory. About 10-25 s each.
+its lots, pass the MES validator, survive the S6F11 encode/decode, and the MES totals must match. Since the
+week-by-week game it also checks, every week: the books (profit = sales less parts, wages and returns), that the
+MES was told the route the material calls for, that every defect and catch happened at a station on it, that the
+material was one the plant could use, the events in force, and that the run review agrees with the run; and at the
+end, the MES's count of sets and defects at every station and that no run reached the week cap. Ranges: from
+0, from 1,000,000, across the int32 sign boundary (2^31) and up to the top of the uint32 range. Profiles are
+stages of a plant's life, and each seed plays one of five plants of that stage, so a shard covers every product,
+board material, part option, machine tier, staff class, robot and giga project: `fresh` (a new player's plant),
+`mid` (smart and tracker lines, Mk II machines, a crew) and `maxed` (everything owned, mil-spec and autonomous).
 
 ### integration (17 jobs)
 
@@ -160,7 +170,7 @@ Or run the jobs themselves with [gitlab-ci-local](https://github.com/firecow/git
 (`npm i -g gitlab-ci-local`):
 
 ```bash
-gitlab-ci-local --list                                  # validates the YAML and lists the 78 jobs
+gitlab-ci-local --list                                  # validates the YAML and lists the 95 jobs
 gitlab-ci-local --force-shell-executor --concurrency 1 --state-dir ../glcl-state eslint 'unit: [secs2-codec]'
 ```
 

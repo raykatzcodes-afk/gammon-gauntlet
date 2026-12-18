@@ -4,9 +4,9 @@
 // update the snapshot with `npx vitest run -u src/factory/replay.test.ts`.
 
 import { describe, expect, it } from 'vitest';
-import { FactoryRun, simulateRun } from './sim.ts';
+import { FactoryRun, simulateRun, type Plant } from './sim.ts';
 import { makeRng } from './rng.ts';
-import { MAX_LEVEL, UPGRADES, type Levels } from './content.ts';
+import { MAX_LEVEL, SHOP_STATIONS, UPGRADES, WORKSHOPS, type Levels, type MaterialId, type Spec } from './content.ts';
 import type { RunEvent } from '../telemetry/events.ts';
 
 /** FNV-1a, 32 bit: enough to notice any change in the stream. */
@@ -19,8 +19,8 @@ function fnv1a(s: string): string {
   return h.toString(16).padStart(8, '0');
 }
 
-function fingerprint(seed: number, levels: Levels): string {
-  const run = new FactoryRun({ runId: `golden-${seed}`, seed, plant: { product: 'classic', levels, installed: [] }, rng: makeRng(seed), source: 'web' });
+function fingerprint(seed: number, levels: Levels, over: Partial<Plant> = {}, start: { material?: MaterialId; spec?: Spec } = {}): string {
+  const run = new FactoryRun({ runId: `golden-${seed}`, seed, plant: { product: 'classic', levels, installed: [], ...over }, rng: makeRng(seed), source: 'web', ...start });
   const events: RunEvent[] = [];
   let t = 0;
   simulateRun(run, (e) => events.push(e), () => t++);
@@ -39,5 +39,19 @@ describe('golden replays', () => {
   it('a maxed factory plays the same as before for fixed seeds', () => {
     const maxed: Levels = Object.fromEntries(UPGRADES.map((u) => [u.id, MAX_LEVEL]));
     expect(Object.fromEntries(SEEDS.map((s) => [s, fingerprint(s, maxed)]))).toMatchSnapshot();
+  });
+
+  // The rest of the game, one golden each: a change to any of these systems shows up as a changed fingerprint.
+  const mk2 = Object.fromEntries(WORKSHOPS.map((w) => [w.id, 2]));
+  const FEW = [1, 42, 0xffffffff];
+  const cases: [string, Parameters<typeof fingerprint>[1], Partial<Plant>, { material?: MaterialId; spec?: Spec }][] = [
+    ['a smart line with its tests, a crew and robots', {}, { product: 'smart', installed: SHOP_STATIONS.filter((st) => st.tier <= 1 && st.kind === 'test').map((st) => st.id), workers: 12, crew: { engineer: 2, manager: 1, technician: 1, inspector: 1 }, robots: { roomba: 2, agv: 1, cobot: 1 } }, {}],
+    ['a polymer set with bought part options', {}, { mk: mk2, workers: 6, materials: ['wood', 'plastic'], options: ['pt_screen', 'ch_urea', 'fin_oil'] }, { material: 'plastic', spec: { points: 'pt_screen', checkers: 'ch_urea', finish: 'fin_oil' } }],
+    ['a tracker line with giga projects', {}, { product: 'tracker', mk: mk2, workers: 16, giga: ['sawmill', 'second_shift', 'academy', 'warehouse'] }, {}],
+    ['a short-handed mil-spec line', {}, { product: 'milspec', workers: 5 }, {}],
+    ['an autonomous line in carbon fibre', {}, { product: 'autonomous', mk: Object.fromEntries(WORKSHOPS.map((w) => [w.id, 3])), materials: ['wood', 'carbon'], workers: 30 }, { material: 'carbon' }],
+  ];
+  it.each(cases)('%s plays the same as before for fixed seeds', (_name, levels, over, start) => {
+    expect(Object.fromEntries(FEW.map((s) => [s, fingerprint(s, levels, over, start)]))).toMatchSnapshot();
   });
 });

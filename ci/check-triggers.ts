@@ -9,7 +9,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const yml = readFileSync(join(import.meta.dirname, '..', '.gitlab-ci.yml'), 'utf8');
+// (LF line ends: a Windows checkout may hold the file with CRLF, and the patterns below would miss.)
+const yml = readFileSync(join(import.meta.dirname, '..', '.gitlab-ci.yml'), 'utf8').replace(/\r\n/g, '\n');
 const errors: string[] = [];
 
 const workflow = /^workflow:\n((?:[ \t]+.*\n|\n)*)/m.exec(yml)?.[1] ?? '';

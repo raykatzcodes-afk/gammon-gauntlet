@@ -71,10 +71,11 @@ import type { RunEvent } from '../telemetry/events.ts';
 import { addScore, loadSave, plantOf, storeSave, type Save, type Score } from './save.ts';
 import { staffShort, staffSummary } from './staffText.ts';
 import { stageHeight } from './stageSize.ts';
+import { fresh } from './lazyChunk.ts';
 
 // three.js is most of the page's code: it is fetched when the first run starts, not with the page.
-const Stage3D = lazy(() => import('./Stage3D.tsx').then((m) => ({ default: m.Stage3D })));
-const Set3D = lazy(() => import('./Set3D.tsx').then((m) => ({ default: m.Set3D })));
+const Stage3D = lazy(fresh(() => import('./Stage3D.tsx').then((m) => ({ default: m.Stage3D }))));
+const Set3D = lazy(fresh(() => import('./Set3D.tsx').then((m) => ({ default: m.Set3D }))));
 import { useSound } from './sound.ts';
 import { PAYOUT, recommend, reviewRun, type Cause, type RunReview } from '../factory/review.ts';
 import { betName, colourOf, settle, spinWheel, SPINS_PER_HOLIDAY, type Bet } from '../factory/roulette.ts';

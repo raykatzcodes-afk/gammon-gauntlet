@@ -46,6 +46,9 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-010 | MES | A dashboard query used the MariaDB reserved word `escaped` as a column alias: the dashboard failed on a real database | Fixed (on `feature/complex-line`) | `server/mes/routes.test.ts` |
 | F-011 | Game UI | The station card's text was cut off for stations in the top row: the card was squeezed into a 38 px column | Fixed (on `feature/ci-plan`) | `tools/styles.test.ts` |
 | F-012 | MES | Re-running the views migration by hand rolled three reporting views back to the seven-station game | Fixed (on `feature/ci-plan`) | `server/db/schema.test.ts` |
+| F-013 | MES | The MES threw away a big plant's fuller weeks: a week listing more than 50 kinds of defect failed validation | Fixed (on `feature/ci-plan`) | `src/telemetry/events.test.ts` |
+| F-014 | MES | A script that no longer exists was answered with the page (HTTP 200, HTML): an open tab could not load a lazily loaded part after a deploy | Fixed (on `feature/ci-plan`) | `server/api.test.ts` |
+| F-015 | CI | 35 test groups never ran in the GitLab unit jobs, and one job would have run nothing | Fixed (on `feature/ci-plan`) | `ci/checks.test.ts` |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -249,3 +252,46 @@ F-001 to F-007 above, from the Windows soak of 2026-12-17 (set to 120 min, ran a
 - **Test:** `F-012: the newest reporting-views migration defines every view, so re-running it by hand restores them all`.
 - **Fix:** `005_reporting_views.sql` holds all eight views as they stand and is now the file to re-run; a later
   migration may only redefine a view in a new complete `NNN_reporting_views.sql`. Checked on MariaDB 11.
+
+## Seed soak rewritten for the whole game, 2026-12-18
+
+The Mac's seed soak played only the classic set with upgrade levels. Rewritten (`server/soak.test.ts`) so each
+profile's seeds play five different plants across every product, board material, part option, machine tier,
+staff class, robot and giga project, with new checks on each week's books, route, material, events and the run
+review, and on the MES's per-station counts. First run: 3 profiles x 300 seeds.
+
+### F-013: the MES rejects a big plant's fuller weeks
+- **Seen:** 10 of the first 65 seeds on the fully equipped autonomous plant failed with `event NN (LOT_COMPLETED)
+  fails the MES validator`. Seed 5, week 35: 94 sets, 66 defects of 52 different kinds.
+- **Defect pinned:** `parseEvent` allowed at most 50 entries in a lot's defect list, a limit set when a week was
+  10 sets. The MES answers such a report as invalid, so the whole week was lost (its sets, its money and its
+  defects), and a line would log an S9F7 for it.
+- **Test:** `F-013: takes a big week with more than 50 kinds of defect, but never more kinds than sets`; the
+  soak's `maxed` profile also covers it.
+- **Fix:** a week may list as many kinds of defect as it has sets (a set has at most one defect).
+- **Not a bug, soak corrected:** an event's station is not always on the current route (a tariff on kiln energy
+  outlasts a switch from walnut to polymer). The first version of the soak flagged that.
+
+### F-014: a missing script is answered with the page
+- **Seen:** `ci/e2e-static.ts`, extended to ask for a script that is not in the build
+  (`/assets/Stage3D-00000000.js`), got `200 text/html; charset=utf-8`.
+- **Defect pinned:** the static server's single-page-app fallback answered every unknown path with
+  `index.html`, files included. It did not matter while the page was one script. The 3D line, the rendered set
+  and the dashboard now load on demand, so a tab left open across a deploy asks for a chunk that is gone, gets
+  HTML, and the browser refuses to run it: the line or the dashboard never appears.
+- **Test:** `F-014: answers 404 for a script or stylesheet that is not there, never the page`.
+- **Fix:** a path with a file extension, or anything under `/assets/`, that does not exist is a 404; only
+  extension-less paths fall back to the app.
+
+### F-015: most of the new tests never ran on GitLab
+- **Seen:** `ci/check-unit-areas.ts` (new) against the merged branch: 27 test files, 13 unit areas, 36 errors.
+  The area `upgrade-shop` filtered on a test group name (`upgrade shop`) that the game's rewrite had renamed to
+  `shop`, so the job would have run nothing; 35 groups in 14 files were in no area at all, including the
+  regression tests for F-001 to F-007 (`client`, `gameLog`, `runLog`, `swarmCore`, `trendCore`) and everything
+  written for the week-by-week game.
+- **Defect pinned:** each GitLab unit job runs one file with a name filter from a hand-kept list. A new test
+  file or a renamed group silently drops out. (`npm test` on GitHub does run everything; M-10 would have failed
+  the one empty job, but nothing saw the 35 missing groups.)
+- **Test:** `F-015: fails for a test group no job runs, and for a job that would run nothing`.
+- **Fix:** 16 new areas (29 in all); the check runs in GitLab's lint stage (`unit-areas`) and in the GitHub
+  `checks` job. Every area was run locally with its own filter: each runs tests and passes.

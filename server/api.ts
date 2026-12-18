@@ -128,6 +128,10 @@ async function serveStatic(root: string, path: string, res: ServerResponse) {
   try {
     if ((await stat(file)).isDirectory()) file = join(file, 'index.html');
   } catch {
+    // A page the app routes itself (/mes) falls back to index.html. A file that is not there does not: a script
+    // or stylesheet answered with HTML cannot run, and with parts of the game loaded on demand an open tab does ask
+    // for last week's files after a deploy (finding F-014).
+    if (extname(file) !== '' || file.startsWith(join(base, 'assets') + sep)) return send(res, 404, { error: 'not_found' });
     file = join(base, 'index.html'); // single-page app
   }
   try {

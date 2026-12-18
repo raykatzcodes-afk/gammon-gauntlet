@@ -89,6 +89,32 @@ async function main() {
   for (const e of d.equipment) if (e.runs < RUNS) fail(`${e.toolId} reported ${e.runs} runs, expected ${RUNS}`);
   console.log(`OK ${LINES} line(s), ${d.kpis.runsStarted} runs, ${d.kpis.lotsCompleted} lots, line yield ${d.kpis.lineYieldPct}%`);
 
+  // The week-by-week game: a walnut classic set goes down 15 stations, and the MES counted every one of them for
+  // every set (the route travels with the run start, and with a lot when it changes).
+  const yields = new Map(d.stationYield.map((y) => [y.station, y]));
+  for (const st of ['SOURCE', 'KILN', 'GLUE', 'CNC', 'CARVE', 'SAND', 'PAINT', 'FINISH', 'CHECKERS', 'DICE', 'FASTEN', 'FELT', 'ASSY', 'TEST', 'PACK']) {
+    if (!yields.has(st)) fail(`the MES has no yield for ${st}: the route did not reach it`);
+  }
+  if (yields.get('CNC')!.sets !== d.kpis.setsStarted - before.kpis.setsStarted) fail(`CNC saw ${yields.get('CNC')!.sets} sets, the lines started ${d.kpis.setsStarted}`);
+  if (d.products.every((p) => p.product !== 'classic')) fail('no classic runs in the output by product');
+  // History and insights: the same runs again, by line and over time.
+  const ended = d.history.runs.length;
+  if (ended !== LINES * RUNS) fail(`history has ${ended} finished runs, expected ${LINES * RUNS}`);
+  if (d.history.timeline.reduce((sum, b) => sum + b.sets, 0) !== d.kpis.setsStarted) fail('the timeline does not add up to the sets started');
+  if (d.insights.lines.length !== LINES || d.insights.lines.some((l) => l.runs < RUNS)) fail(`output by line: ${JSON.stringify(d.insights.lines)}`);
+  if (d.insights.endReasons.some((r) => r.reason !== 'QUALITY_HOLD')) fail('a run ended some other way than a quality hold');
+  if (d.equipment.some((e) => !/^0\.4\./.test(e.softrev))) fail(`a line reports softrev ${d.equipment.map((e) => e.softrev)}`);
+  console.log(`OK routes, history and insights: ${yields.size} stations, ${ended} runs in the record`);
+
+  // A second line under an id that is already online is turned away, and the first is left alone.
+  const twin = start('twin', 'tools/line.ts', { HOST: '127.0.0.1', HSMS_PORT: String(hsms), DEVICE_ID: '1', RUNS: '1', PACE_MS: '0' });
+  await until('the duplicate LINE-01 to be refused', async () => (output.some((l) => /^twin\|.*COMMACK 1/.test(l)) ? true : undefined));
+  twin.kill('SIGTERM');
+  const afterTwin = await dashboard();
+  if (afterTwin.equipment.find((e) => e.toolId === 'LINE-01')?.state !== 'ONLINE') fail('the duplicate took LINE-01 offline');
+  if (afterTwin.kpis.runsStarted !== want) fail('the duplicate line got a run into the MES');
+  console.log('OK a duplicate DEVICE_ID is refused (COMMACK 1)');
+
   // Remote command: S2F41 START 1 run on LINE-01.
   const r = await fetch(`${api}/api/tools/LINE-01/START?runs=1`, { method: 'POST' });
   const { hcack } = (await r.json()) as { hcack: number };
@@ -108,7 +134,8 @@ async function main() {
   if (LINES > 1 && (await dashboard()).equipment.filter((e) => e.state === 'ONLINE').length !== LINES - 1) fail('other lines dropped');
   console.log('OK a disconnected line goes OFFLINE');
 
-  const problems = output.filter((l) => /failed validation|S9F|run aborted|ACKC6 [^0]|Error|refused/.test(l));
+  // (The duplicate line's refusal is expected: its own lines and the host's note about it are left out.)
+  const problems = output.filter((l) => /failed validation|S9F|run aborted|ACKC6 [^0]|Error|refused/.test(l) && !/^twin\||LINE-01 refused/.test(l));
   if (problems.length) fail(`problems in the logs:\n${problems.join('\n')}`);
 }
 

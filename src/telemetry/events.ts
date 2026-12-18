@@ -115,7 +115,9 @@ export function parseEvent(raw: unknown): RunEvent | null {
         int('capital', -1_000_000, 1_000_000) &&
         int('cycleMs', 0, 86_400_000) &&
         Array.isArray(e.defects) &&
-        e.defects.length <= 50 &&
+        // A set has at most one defect, so a week cannot list more kinds than it has sets (it was a flat 50 when a
+        // week was 10 sets; a big plant makes over 90, and the MES threw away its fuller weeks: finding F-013).
+        e.defects.length <= (e.sets as number) &&
         e.defects.every(
           (d: unknown) =>
             typeof d === 'object' && d !== null &&

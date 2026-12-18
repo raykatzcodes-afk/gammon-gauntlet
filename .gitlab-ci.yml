@@ -190,6 +190,13 @@ node-versions:
   script:
     - node ci/check-versions.ts
 
+unit-areas:
+  # Every test group runs in some unit AREA, and no AREA runs nothing.
+  stage: lint
+  needs: []
+  script:
+    - node ci/check-unit-areas.ts
+
 runtime-deps:
   stage: lint
   needs: []
@@ -255,25 +262,42 @@ unit:
   extends: [.npm, .junit]
   parallel:
     matrix:
-      - AREA: [factory-sim, upgrade-shop, golden-replay, secs2-codec, hsms-framing, gem-reports, telemetry-validation, mes-memory-store, http-api, line-ids, hsms-host, db-connection, migration-sql]
+      # Every test group must be in one of these (ci/check-unit-areas.ts fails the pipeline if one is not).
+      - AREA: [factory-sim, catalogue, upgrade-shop, weekly-play, build-spec, run-review, roulette, golden-replay, secs2-codec, hsms-framing, gem-reports, telemetry-validation, telemetry-client, game-log, run-watch, game-ui-text, lazy-chunks, stylesheet, mes-memory-store, mes-routes, mes-run-log, http-api, line-ids, hsms-host, db-connection, migration-sql, swarm-harness, trend-report, ci-checks]
   variables:
     TZ: UTC
   script:
     - |
       case "$AREA" in
         factory-sim)          TESTS=src/factory/sim.test.ts;      FILTER='factory run' ;;
-        upgrade-shop)         TESTS=src/factory/sim.test.ts;      FILTER='upgrade shop' ;;
+        catalogue)            TESTS=src/factory/sim.test.ts;      FILTER='catalogue|test stations' ;;
+        upgrade-shop)         TESTS=src/factory/sim.test.ts;      FILTER='shop' ;;
+        weekly-play)          TESTS=src/factory/weeks.test.ts;    FILTER='materials|workshops|staff|weekly events|deals' ;;
+        build-spec)           TESTS=src/factory/overhaul.test.ts; FILTER='catalogue of choices|the cost of a set|giga projects|buying while a run is going|staff classes and robots|what a shutdown takes and keeps|station health|long runs' ;;
+        run-review)           TESTS=src/factory/review.test.ts;   FILTER='run review|what to buy next' ;;
+        roulette)             TESTS=src/factory/roulette.test.ts; FILTER='roulette' ;;
         golden-replay)        TESTS=src/factory/replay.test.ts;   FILTER='golden replays' ;;
         secs2-codec)          TESTS=server/secs/secs.test.ts;     FILTER='SECS-II items' ;;
         hsms-framing)         TESTS=server/secs/secs.test.ts;     FILTER='HSMS frames' ;;
         gem-reports)          TESTS=server/secs/secs.test.ts;     FILTER='GEM reports' ;;
         telemetry-validation) TESTS=src/telemetry/events.test.ts; FILTER='telemetry validation' ;;
+        telemetry-client)     TESTS=src/telemetry/client.test.ts; FILTER='telemetry client' ;;
+        game-log)             TESTS=src/telemetry/gameLog.test.ts; FILTER='game log' ;;
+        run-watch)            TESTS=src/telemetry/runLog.test.ts; FILTER='run watch' ;;
+        game-ui-text)         TESTS=src/ui/staffText.test.ts;     FILTER='staff in words' ;;
+        lazy-chunks)          TESTS=src/ui/lazyChunk.test.ts;     FILTER='a part of the game' ;;
+        stylesheet)           TESTS=tools/styles.test.ts;         FILTER='class names on the stage' ;;
         mes-memory-store)     TESTS=server/mes/store.test.ts;     FILTER='MemoryStore|SPC helpers' ;;
+        mes-routes)           TESTS=server/mes/routes.test.ts;    FILTER='routes that change mid-run|dashboard insights|SQL the store sends|history buckets' ;;
+        mes-run-log)          TESTS=server/runLog.test.ts;        FILTER='MES running log|POST /api/log entries' ;;
         http-api)             TESTS=server/api.test.ts;           FILTER='MES HTTP API' ;;
         line-ids)             TESTS=tools/device.test.ts;         FILTER='line device ids' ;;
         hsms-host)            TESTS=server/host.test.ts;          FILTER='HSMS host links' ;;
         db-connection)        TESTS=server/mes/connection.test.ts; FILTER='database connection options' ;;
-        migration-sql)        TESTS=server/db/schema.test.ts;     FILTER='migration SQL' ;;
+        migration-sql)        TESTS=server/db/schema.test.ts;     FILTER='migration SQL|splitting a migration' ;;
+        swarm-harness)        TESTS=tools/swarmCore.test.ts;      FILTER='swarm harness|harness lines' ;;
+        trend-report)         TESTS=tools/trendCore.test.ts;      FILTER='trend report' ;;
+        ci-checks)            TESTS=ci/checks.test.ts;            FILTER='unit areas check' ;;
         *) echo "unknown AREA $AREA"; exit 1 ;;
       esac
     - npx vitest run "$TESTS" -t "$FILTER" --reporter=default --reporter=junit --outputFile.junit="reports/junit-$AREA.xml"

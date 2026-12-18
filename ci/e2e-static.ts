@@ -6,7 +6,7 @@
 //   npm run build && node ci/e2e-static.ts
 
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 
@@ -39,8 +39,13 @@ try {
   const html = await page.text();
   if (page.headers.get('content-type') !== 'text/html; charset=utf-8') errors.push(`/ served as ${page.headers.get('content-type')}`);
   if (!html.includes('<div id="root">')) errors.push('index.html has no #root');
-  const refs = [...html.matchAll(/(?:src|href)="(\/[^"]+)"/g)].map((m) => m[1]);
-  if (!refs.some((r) => r.endsWith('.js'))) errors.push('index.html loads no script');
+  const named = [...html.matchAll(/(?:src|href)="(\/[^"]+)"/g)].map((m) => m[1]);
+  if (!named.some((r) => r.endsWith('.js'))) errors.push('index.html loads no script');
+  // The page names only its first script. The 3D line, the rendered set and the dashboard are fetched later
+  // (import()), so every file of the build is asked for, not only the ones the page names.
+  const later = readdirSync(join(ROOT, 'dist', 'assets')).map((f) => `/assets/${f}`).filter((f) => !named.includes(f));
+  if (!later.some((f) => f.endsWith('.js'))) errors.push('the build has no lazily loaded script: is the 3D code back in the first load?');
+  const refs = [...named, ...later];
   const TYPE: Record<string, string> = { js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml' };
   for (const ref of refs) {
     const r = await fetch(base + ref);
@@ -56,7 +61,11 @@ try {
   if (!head.ok) errors.push(`HEAD / -> ${head.status}`);
   const dash = await fetch(`${base}/api/dashboard`);
   if (!dash.ok || !('kpis' in ((await dash.json()) as object))) errors.push('dashboard API not answering next to the static files');
-  console.log(`checked / and ${refs.length} referenced file(s)`);
+  // A script that is gone (an old tab asking for last week's chunk) must be a 404, never the page: the browser
+  // would try to run HTML as a module.
+  const gone = await fetch(`${base}/assets/Stage3D-00000000.js`);
+  if (gone.status !== 404) errors.push(`a missing script answers ${gone.status} (${gone.headers.get('content-type')}), not 404`);
+  console.log(`checked / and ${refs.length} file(s): ${named.length} named by the page, ${later.length} loaded later`);
 } finally {
   server.kill('SIGTERM');
 }

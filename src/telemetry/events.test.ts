@@ -2,6 +2,7 @@
 // turns away. Both the HTTP API and the HSMS host rely on it.
 
 import { describe, expect, it } from 'vitest';
+import { STATIONS } from '../factory/content.ts';
 import { parseEvent, type RunEvent } from './events.ts';
 
 const at = Date.UTC(2026, 11, 16, 12);
@@ -58,6 +59,16 @@ describe('telemetry validation', () => {
     expect(bad(lot, { defects: [{ station: 'NOT_A_STATION', code: 'TOOL_CHATTER', count: 1 }] })).toBeNull();
     expect(bad(lot, { defects: [{ station: 'CNC', code: 'NOT_A_CODE', count: 1 }] })).toBeNull();
     expect(bad(lot, { defects: [{ station: 'CNC', code: 'TOOL_CHATTER', count: 0 }] })).toBeNull();
+  });
+
+  it('F-013: takes a big week with more than 50 kinds of defect, but never more kinds than sets', () => {
+    // 60 different station-and-cause pairs, one set each, in a 94-set week (a fully equipped autonomous plant).
+    const kinds = STATIONS.flatMap((st) => st.defects.map((d) => ({ station: st.id, code: d.code, count: 1 }))).slice(0, 60);
+    expect(kinds).toHaveLength(60);
+    const big = { ...lot, sets: 94, good: 34, reworked: 40, scrapped: 15, escaped: 5, defects: kinds };
+    expect(parseEvent(wire(big))).not.toBeNull();
+    // The same list in a 50-set week names more kinds of defect than there are sets: not a real week.
+    expect(parseEvent(wire({ ...big, sets: 50, good: 10, reworked: 25, scrapped: 10, escaped: 5 }))).toBeNull();
     expect(bad(lot, { defects: Array.from({ length: 51 }, () => ({ station: 'CNC', code: 'TOOL_CHATTER', count: 1 })) })).toBeNull();
   });
 

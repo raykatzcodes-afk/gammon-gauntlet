@@ -30,6 +30,8 @@ jobs:
         run: node ci/check-triggers.ts
       - name: Node versions agree
         run: node ci/check-versions.ts
+      - name: Every test group runs in a GitLab unit job
+        run: node ci/check-unit-areas.ts
       - name: Runtime dependencies
         run: node ci/check-runtime-deps.ts
       - name: Migrations (never edit one already on main)

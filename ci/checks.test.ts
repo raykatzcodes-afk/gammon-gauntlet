@@ -1,0 +1,49 @@
+// The checks that guard the pipeline are code too.
+import { describe, expect, it } from 'vitest';
+import { areasOf, check, groupsOf, matrixOf } from './check-unit-areas.ts';
+
+const yml = (areas: string, cases: string) => `unit:
+  parallel:
+    matrix:
+      - AREA: [${areas}]
+  script:
+    - |
+      case "$AREA" in
+${cases}
+      esac
+`;
+const line = (area: string, tests: string, filter: string) => `        ${area})  TESTS=${tests};  FILTER='${filter}' ;;`;
+const file = (...groups: string[]) => groups.map((g) => `describe('${g}', () => {});`).join('\n');
+
+describe('unit areas check', () => {
+  it('reads the matrix, the cases and the groups', () => {
+    const y = yml('a, b', [line('a', 'x.test.ts', 'one|two'), line('b', 'y.test.ts', 'three')].join('\n'));
+    expect(matrixOf(y)).toEqual(['a', 'b']);
+    expect(areasOf(y).map((a) => [a.area, a.tests, a.filter.source])).toEqual([['a', 'x.test.ts', 'one|two'], ['b', 'y.test.ts', 'three']]);
+    expect(groupsOf("describe('one', () => {});\ndescribe.each(list)('two %s', () => {});\ndescribe.skip(`three`, () => {});\n  describe('nested', () => {});")).toEqual(['one', 'two %s', 'three']);
+  });
+
+  it('F-015: fails for a test group no job runs, and for a job that would run nothing', () => {
+    const y = yml('a, dead', [line('a', 'x.test.ts', 'one'), line('dead', 'x.test.ts', 'renamed away')].join('\n'));
+    const errors = check(y, { 'x.test.ts': file('one', 'two'), 'new.test.ts': file('brand new') });
+    expect(errors).toEqual([
+      'area dead: filter /renamed away/ matches no test group in x.test.ts: the job would run nothing',
+      'x.test.ts: "two" is run by no unit area',
+      'new.test.ts: "brand new" is run by no unit area',
+    ]);
+  });
+
+  it('fails for an area missing from the matrix, a case missing for a matrix entry, and a file that is gone', () => {
+    const y = yml('a, ghost', [line('a', 'x.test.ts', 'one'), line('b', 'gone.test.ts', 'one')].join('\n'));
+    expect(check(y, { 'x.test.ts': file('one') })).toEqual([
+      'area b has a case but is not in the AREA matrix: it never runs',
+      'AREA ghost is in the matrix but has no case',
+      'area b runs gone.test.ts, which does not exist',
+    ]);
+  });
+
+  it('passes when every group has a job; the soak, the migration test and database groups run elsewhere', () => {
+    const y = yml('a', line('a', 'x.test.ts', 'one|two'));
+    expect(check(y, { 'x.test.ts': file('one', 'two', 'MariaDbStore'), 'server/soak.test.ts': file('seed soak'), 'server/db/migrate.test.ts': file('migrations') })).toEqual([]);
+  });
+});

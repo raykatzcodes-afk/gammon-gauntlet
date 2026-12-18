@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const ROOT = join(import.meta.dirname, '..');
-const read = (f: string) => readFileSync(join(ROOT, f), 'utf8');
+const read = (f: string) => readFileSync(join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
 const pkg = JSON.parse(read('package.json'));
 
 const engine = /^>=\s*(\d+)/.exec(pkg.engines?.node ?? '')?.[1];

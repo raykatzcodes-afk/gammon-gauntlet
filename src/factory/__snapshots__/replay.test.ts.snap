@@ -29,3 +29,43 @@ exports[`golden replays > a maxed factory plays the same as before for fixed see
   "65535": "QUALITY_HOLD lots=40 shipped=601 capital=27392 e4c1dc37",
 }
 `;
+
+exports[`golden replays > a polymer set with bought part options plays the same as before for fixed seeds 1`] = `
+{
+  "1": "QUALITY_HOLD lots=16 shipped=303 capital=4336 76d960f6",
+  "42": "QUALITY_HOLD lots=14 shipped=327 capital=3919 a5a3642d",
+  "4294967295": "QUALITY_HOLD lots=18 shipped=280 capital=4289 59b0ec3f",
+}
+`;
+
+exports[`golden replays > a short-handed mil-spec line plays the same as before for fixed seeds 1`] = `
+{
+  "1": "QUALITY_HOLD lots=3 shipped=14 capital=618 22bf7ddf",
+  "42": "QUALITY_HOLD lots=3 shipped=14 capital=1098 32a8e715",
+  "4294967295": "QUALITY_HOLD lots=4 shipped=22 capital=1290 78d800d9",
+}
+`;
+
+exports[`golden replays > a smart line with its tests, a crew and robots plays the same as before for fixed seeds 1`] = `
+{
+  "1": "QUALITY_HOLD lots=13 shipped=133 capital=2057 caefaab1",
+  "42": "QUALITY_HOLD lots=15 shipped=183 capital=4493 405ba6a1",
+  "4294967295": "QUALITY_HOLD lots=11 shipped=109 capital=657 df980bc9",
+}
+`;
+
+exports[`golden replays > a tracker line with giga projects plays the same as before for fixed seeds 1`] = `
+{
+  "1": "QUALITY_HOLD lots=3 shipped=30 capital=541 9bffe293",
+  "42": "QUALITY_HOLD lots=12 shipped=156 capital=5679 e6722d55",
+  "4294967295": "QUALITY_HOLD lots=7 shipped=87 capital=5419 e537e058",
+}
+`;
+
+exports[`golden replays > an autonomous line in carbon fibre plays the same as before for fixed seeds 1`] = `
+{
+  "1": "QUALITY_HOLD lots=3 shipped=42 capital=7413 5e02d045",
+  "42": "QUALITY_HOLD lots=4 shipped=46 capital=6606 91081517",
+  "4294967295": "QUALITY_HOLD lots=6 shipped=78 capital=11934 7aae9627",
+}
+`;

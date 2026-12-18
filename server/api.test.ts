@@ -95,6 +95,19 @@ describe('MES HTTP API', () => {
     expect((await fetch(`${base}/api/nope`)).status).toBe(404);
   });
 
+  it('F-014: answers 404 for a script or stylesheet that is not there, never the page', async () => {
+    // An open tab asks for last week's lazily loaded chunk after a deploy. HTML with a 200 cannot run as a module.
+    for (const path of ['/assets/Stage3D-00000000.js', '/assets/gone.css', '/old/bundle.js', '/favicon.ico']) {
+      const r = await fetch(`${base}${path}`);
+      expect(r.status, path).toBe(404);
+      expect(r.headers.get('content-type'), path).not.toContain('text/html');
+    }
+    // A page the app routes itself still gets the app.
+    const page = await fetch(`${base}/mes`);
+    expect(page.status).toBe(200);
+    expect(page.headers.get('content-type')).toContain('text/html');
+  });
+
   it('does not serve files outside the static folder', async () => {
     for (const path of ['/..%2fgg-api-secret.txt', '/assets/..%2f..%2fgg-api-secret.txt', '/%2e%2e%2fgg-api-secret.txt']) {
       const r = await fetch(base + path);

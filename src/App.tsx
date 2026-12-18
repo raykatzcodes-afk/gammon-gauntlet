@@ -2,10 +2,11 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { FactoryView } from './ui/FactoryView.tsx';
 import { THEMES, useTheme, type ThemeId } from './ui/theme.ts';
 import { fitToWindow } from './ui/fit.ts';
+import { fresh } from './ui/lazyChunk.ts';
 import './styles.css';
 
 // The dashboard's code is fetched the first time its tab is opened.
-const DashboardView = lazy(() => import('./ui/DashboardView.tsx').then((m) => ({ default: m.DashboardView })));
+const DashboardView = lazy(fresh(() => import('./ui/DashboardView.tsx').then((m) => ({ default: m.DashboardView }))));
 
 type Tab = 'factory' | 'mes';
 

@@ -15,8 +15,7 @@ import {
   parseAlarm,
   parseEstablishComms,
   parseEventReport,
-  HCACK,
-} from './secs/gem.ts';
+  HCACK, SOFTREV } from './secs/gem.ts';
 import { parseEvent } from '../src/telemetry/events.ts';
 import type { Store } from './mes/store.ts';
 
@@ -103,7 +102,7 @@ export function startHost({ port, store, log = console.log, linktestMs = 1000 }:
         conn.session = m.session;
         links.set(toolId, conn);
         await store.toolOnline(toolId, mdln, softrev, at);
-        conn.reply(m, L(B(0), L(A('GG-MES'), A('0.2.0'))));
+        conn.reply(m, L(B(0), L(A('GG-MES'), A(SOFTREV))));
         log(`${toolId} online (${mdln} ${softrev})`);
         return;
       }
@@ -114,7 +113,7 @@ export function startHost({ port, store, log = console.log, linktestMs = 1000 }:
       }
       switch (key) {
         case 'S1F1':
-          conn.reply(m, L(A('GG-MES'), A('0.2.0')));
+          conn.reply(m, L(A('GG-MES'), A(SOFTREV)));
           return;
         case 'S6F11': {
           const event = parseEvent(parseEventReport(m.body, toolId));
