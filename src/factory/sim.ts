@@ -26,7 +26,7 @@
 
 import {
   BASE, basePrice, CREW, EVENT, EVENT_CHANCE, EVENTS, GIGA, KAIZEN, KAIZEN_EVERY, KAIZENS, LOOKBACK_LOTS, MATERIAL, MATERIALS, MK_DEFECTS, MK_THROUGHPUT,
-  OPTION, OPTIONS, POTTED_CLASSES, PRODUCT, ROBOTS, ROLES, SERVICE, SLOTS, TIER_PRICE, STAFF, STANDARD, STATION, UPGRADES, WORKSHOPS, routeFor,
+  OPTION, OPTIONS, POTTED_CLASSES, PRODUCT, ROBOTS, ROLES, SERVICE, SLOTS, TIER_PRICE, WORK_DAYS, STAFF, STANDARD, STATION, UPGRADES, WORKSHOPS, routeFor,
   type Crew, type DefectClass, type EventId, type Fleet, type Giga, type GigaId, type KaizenId, type Levels, type Material, type MaterialId, type Mk, type OptionId, type PartOption, type Product, type ProductId, type SlotId, type Spec,
   type Station, type StationId, type WorkshopId,
 } from './content.ts';
@@ -371,6 +371,8 @@ export interface LotResult {
   events: ActiveEvent[];
   /** What starts next week, if anything. */
   news: ActiveEvent | null;
+  /** What the servicers did after this week, day by day, ready for the next. */
+  maintenance: { day: number; station: StationId; kind: 'repair' | 'service' }[];
   staff: Line['staff'];
   warning: boolean;
   shutdown: boolean;
@@ -589,21 +591,66 @@ export class FactoryRun {
   wearOf(station: StationId): number {
     return Math.max(0, this.lots.length - (this.servicedWeeks[station] ?? 0));
   }
-  /** What a service of the station costs now: more the more worn it is, and more for dearer equipment. Null when there is nothing to service. */
+  /**
+   * Weeks of wear a service would take off a station now: half its wear, but never below SERVICE.floor of the
+   * weeks the run has lasted (a serviced machine is not a new one).
+   */
+  serviceGain(station: StationId): number {
+    const wear = this.wearOf(station);
+    return Math.max(0, Math.min(Math.ceil(wear / 2), wear - Math.ceil(SERVICE.floor * this.lots.length)));
+  }
+  /** What a service of the station costs now: more the more worn it is, and more for dearer equipment. Null when a service would gain nothing. */
   serviceCost(station: StationId): number | null {
     const st = STATION[station];
     const wear = this.wearOf(station);
-    if (!st || st.kind === 'aid' || wear < 2 || !this.line.route.some((s) => s.id === station)) return null;
+    if (!st || st.kind === 'aid' || wear < 2 || this.serviceGain(station) < 1 || !this.line.route.some((s) => s.id === station)) return null;
     return Math.round((SERVICE.perWeek * TIER_PRICE[st.tier] * wear) / 10) * 10;
   }
-  /** Services a station: half its wear is gone from next week. Returns what it cost, or null. */
+  private applyService(station: StationId): void {
+    this.servicedWeeks = { ...this.servicedWeeks, [station]: (this.servicedWeeks[station] ?? 0) + this.serviceGain(station) };
+    this.lineCache = null;
+  }
+  /** Services a station: up to half its wear is gone from next week. Returns what it cost, or null. */
   service(station: StationId): number | null {
     const cost = this.serviceCost(station);
     if (cost === null) return null;
-    this.servicedWeeks = { ...this.servicedWeeks, [station]: (this.servicedWeeks[station] ?? 0) + Math.ceil(this.wearOf(station) / 2) };
-    this.lineCache = null;
+    this.applyService(station);
     return cost;
   }
+  /**
+   * The servicers' week: each looks after one machine a day. A broken-down machine comes first (repaired, so the
+   * breakdown is over before it costs anything); otherwise the machine with the highest defect rate that has at
+   * least two weeks of wear is serviced. No dice are rolled, so a run still replays from its seed.
+   */
+  private servicersRound(): LotResult['maintenance'] {
+    const servicers = this.plant.crew?.servicer ?? 0;
+    const done: LotResult['maintenance'] = [];
+    for (let day = 0; day < WORK_DAYS; day++) {
+      for (let s = 0; s < servicers; s++) {
+        const broken = this.going.find((e) => e.id === 'breakdown' && e.station);
+        if (broken?.station) {
+          this.going = this.going.filter((e) => e !== broken);
+          this.lineCache = null;
+          done.push({ day, station: broken.station, kind: 'repair' });
+          continue;
+        }
+        const line = this.line;
+        const week = this.lots.length + 1;
+        let worst: StationId | null = null;
+        let worstRate = 0;
+        for (const st of line.route) {
+          if (st.kind === 'aid' || this.wearOf(st.id) < 2 || this.serviceGain(st.id) < 1) continue;
+          const rate = defectRate(line, st.id, week);
+          if (rate > worstRate) [worst, worstRate] = [st.id, rate];
+        }
+        if (!worst) continue;
+        this.applyService(worst);
+        done.push({ day, station: worst, kind: 'service' });
+      }
+    }
+    return done;
+  }
+
   /** The breakdown at a station, if one is on. */
   breakdownAt(station: StationId): ActiveEvent | undefined {
     return this.going.find((e) => e.id === 'breakdown' && e.station === station);
@@ -671,6 +718,7 @@ export class FactoryRun {
       material: this.current,
       events: this.going.map((e) => ({ ...e })),
       news: null,
+      maintenance: [],
       staff: line.staff,
       warning: rollingPct >= line.warnPct,
       // Judged only on a full window: one unlucky first lot is not a trend.
@@ -679,7 +727,10 @@ export class FactoryRun {
     this.lots.push(lot);
     this.shippedTotal += good + reworked;
     this.capitalTotal += capital;
-    if (!lot.shutdown) lot.news = this.nextWeek(line.route);
+    if (!lot.shutdown) {
+      lot.news = this.nextWeek(line.route);
+      lot.maintenance = this.servicersRound();
+    }
 
     // A new material or a station bought mid-run changes the route: tell the MES which stations this lot saw.
     const route = line.route.map((s) => s.id);

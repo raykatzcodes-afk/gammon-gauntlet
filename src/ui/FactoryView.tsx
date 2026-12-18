@@ -13,6 +13,7 @@ import {
   BASE,
   CLASS_LABEL,
   DEFECT_LABEL,
+  DAY_NAMES,
   EVENT,
   GIGAS,
   GIGA,
@@ -102,6 +103,11 @@ type Phase = 'between' | 'running' | 'week';
 const AUTO_WEEK_MS = 2500;
 const ROMAN = ['', 'I', 'II', 'III'];
 const ownedOf = (s: Save): Owned => ({ plant: plantOf(s), products: s.products, known: s.known });
+
+/** What the servicers did in a week, day by day: "Mon repaired CNC routing, Tue serviced Carving". */
+function maintenanceText(lot: LotResult): string {
+  return lot.maintenance.map((m) => `${DAY_NAMES[m.day]} ${m.kind === 'repair' ? 'repaired' : 'serviced'} ${STATION[m.station].name}`).join(', ');
+}
 
 /** An event in plain words, its target named. */
 function eventLine(e: ActiveEvent): string {
@@ -286,6 +292,7 @@ export function FactoryView({ active }: { active: boolean }) {
     }
     if (l.warning) say(`⚠️ Quality warning: failure rate ${l.rollingPct}% over the last ${LOOKBACK_LOTS} weeks.`);
     if (l.news) say(`${EVENT[l.news.id].good ? '🟢' : '🔴'} ${EVENT[l.news.id].icon} ${eventLine(l.news)}`);
+    if (l.maintenance.length) say(`🧰 Servicers this week: ${maintenanceText(l)}.`);
     // The supplier of the material in use went down: start next week on the best one left.
     if (!run.materialOk(run.material)) {
       const was = run.material;
@@ -1271,6 +1278,11 @@ function WeekReport(p: {
           <p className="small">
             <b>On the payroll now:</b> {staffSummary(line.staff, run.plant.crew)}.
           </p>
+          {lot.maintenance.length > 0 && (
+            <p className="small">
+              <b>🧰 Servicers, one machine a day:</b> {maintenanceText(lot)}.
+            </p>
+          )}
         </section>
       </div>
 

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { canUseOption, FactoryRun, lineFor, plantHealth, simulateRun, stationHealth, type Plant } from './sim.ts';
 import { makeRng } from './rng.ts';
 import {
-  basePrice, GIGAS, roleCap, MATERIAL, RESTOCK, STAFF, MATERIALS, MAX_LEVEL, OPTION, OPTIONS, partsCost, PRODUCT, PRODUCTS, routeFor, SHOP_STATIONS, SLOTS, STANDARD, STATION, UPGRADES, WORKSHOPS,
+  basePrice, GIGAS, roleCap, MATERIAL, RESTOCK, SERVICE, STAFF, WORK_DAYS, MATERIALS, MAX_LEVEL, OPTION, OPTIONS, partsCost, PRODUCT, PRODUCTS, routeFor, SHOP_STATIONS, SLOTS, STANDARD, STATION, UPGRADES, WORKSHOPS,
 } from './content.ts';
 import { carryOver, listPrice, MID_RUN, NEW_FACTORY, purchase, type Owned } from './progress.ts';
 import { parseEvent, type RunEvent } from '../telemetry/events.ts';
@@ -234,11 +234,15 @@ describe('station health, service and repair', () => {
     expect(cost).toBe(Math.round((15 * run.lotsDone) / 10) * 10);
     expect(run.service('CNC')).toBe(cost);
     const after = stationHealth(run, 'CNC')!;
-    expect(after.wearWeeks).toBe(run.lotsDone - Math.ceil(run.lotsDone / 2));
-    expect(after.rate).toBeLessThan(before.rate * 0.7);
+    // Up to half the wear, but never below half the weeks the run has lasted: a serviced machine is not a new one.
+    const floor = Math.ceil(SERVICE.floor * run.lotsDone);
+    expect(after.wearWeeks).toBe(Math.max(floor, run.lotsDone - Math.ceil(run.lotsDone / 2)));
+    expect(after.rate).toBeLessThan(before.rate * 0.85);
+    // At the floor there is nothing more to gain: no second service is sold.
+    expect(run.serviceCost('CNC')).toBeNull();
+    expect(run.service('CNC')).toBeNull();
     // Only that station: the one next to it is as worn as before.
     expect(stationHealth(run, 'CARVE')!.wearWeeks).toBe(run.lotsDone);
-    expect(run.serviceCost('CNC')!).toBeLessThan(cost);
   });
 
   it('a breakdown marks the station as failing, and a repair ends it', () => {
@@ -271,6 +275,75 @@ describe('station health, service and repair', () => {
     const run = newRun(plant({ workers: 5 }), 3);
     run.start(0);
     for (const h of plantHealth(run).values()) expect(h).toMatchObject({ level: 'ok', issue: null, serviceCost: null, repairCost: null });
+  });
+});
+
+describe('servicers', () => {
+  const weeks = (p: Plant, seed: number, n: number) => {
+    const run = newRun(p, seed);
+    run.start(0);
+    const lots = [];
+    for (let i = 0; i < n && !run.over; i++) lots.push(run.nextLot(i).lot);
+    return { run, lots };
+  };
+
+  it('each servicer looks after one machine a day, five a week, and none without one', () => {
+    expect(weeks(plant({ workers: 5 }), 8, 6).lots.every((l) => l.maintenance.length === 0)).toBe(true);
+    const one = weeks(plant({ workers: 5, crew: { servicer: 1 } }), 8, 6).lots;
+    const two = weeks(plant({ workers: 5, crew: { servicer: 2 } }), 8, 6).lots;
+    // Nothing has two weeks of wear after week 1. After week 2 every machine can be serviced, so the week is full.
+    expect(one[0].maintenance).toEqual([]);
+    expect(one[1].maintenance.map((m) => m.day)).toEqual([0, 1, 2, 3, 4]);
+    expect(two[1].maintenance).toHaveLength(2 * WORK_DAYS);
+    // Never more than one machine a day each, however many machines want looking at.
+    for (const l of one) for (let day = 0; day < WORK_DAYS; day++) expect(l.maintenance.filter((m) => m.day === day).length).toBeLessThanOrEqual(1);
+    for (const l of two) for (let day = 0; day < WORK_DAYS; day++) expect(l.maintenance.filter((m) => m.day === day).length).toBeLessThanOrEqual(2);
+    // And no machine is serviced that has nothing to gain (it is already at its floor).
+    expect(two.slice(1).reduce((n, l) => n + l.maintenance.length, 0)).toBeGreaterThan(2 * WORK_DAYS);
+  });
+
+  it('services the machine that is failing most, and takes half its wear off', () => {
+    const { run, lots } = weeks(plant({ workers: 5, crew: { servicer: 1 } }), 8, 3);
+    const first = lots[1].maintenance[0];
+    expect(first.kind).toBe('service');
+    // Serviced stations carry less wear than the weeks played; an untouched one carries them all.
+    const served = new Set(lots.flatMap((l) => l.maintenance.map((m) => m.station)));
+    for (const st of served) expect(run.wearOf(st), st).toBeLessThan(run.lotsDone);
+    const untouched = run.line.route.find((st) => st.kind !== 'aid' && !served.has(st.id))!;
+    expect(run.wearOf(untouched.id)).toBe(run.lotsDone);
+  });
+
+  it('repairs a breakdown before anything else, so it never costs a week', () => {
+    let seen = 0;
+    for (let seed = 1; seed <= 120 && seen < 3; seed++) {
+      const { lots } = weeks(plant({ workers: 5, crew: { servicer: 1 } }), seed, 10);
+      lots.forEach((l, i) => {
+        if (l.news?.id !== 'breakdown') return;
+        seen++;
+        expect(l.maintenance[0]).toEqual({ day: 0, station: l.news.station, kind: 'repair' });
+        // The week after has no breakdown in force.
+        if (lots[i + 1]) expect(lots[i + 1].events.some((e) => e.id === 'breakdown')).toBe(false);
+      });
+    }
+    expect(seen).toBeGreaterThan(0);
+  });
+
+  it('keep a plant running longer, and a run still replays exactly', () => {
+    const avg = (p: Plant) => {
+      let sum = 0;
+      for (let seed = 1; seed <= 60; seed++) sum += weeks(p, seed, 200).run.lotsDone;
+      return sum / 60;
+    };
+    expect(avg(plant({ workers: 5, crew: { servicer: 1 } }))).toBeGreaterThan(avg(plant({ workers: 5 })) * 1.1);
+    const again = () => weeks(plant({ workers: 5, crew: { servicer: 2 } }), 9, 200).lots.map((l) => [l.capital, l.maintenance]);
+    expect(again()).toEqual(again());
+  }, 60_000);
+
+  it('are a staff class like the others: hired per line, paid every week, gone after a shutdown', () => {
+    const hired = purchase(NEW_FACTORY, 'crew', 'servicer', 1e9)!.owned;
+    expect(hired.plant.crew?.servicer).toBe(1);
+    expect(lineFor(hired.plant, []).payroll.crew).toBe(26);
+    expect(carryOver(hired).plant.crew).toEqual({});
   });
 });
 

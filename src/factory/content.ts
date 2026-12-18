@@ -903,7 +903,11 @@ export const GIGA: Record<GigaId, Giga> = Object.fromEntries(GIGAS.map((g) => [g
 
 // ---- staff classes: operators man the line; the others each bring a buff ------
 
-export type RoleId = 'engineer' | 'manager' | 'technician' | 'inspector';
+export type RoleId = 'engineer' | 'manager' | 'technician' | 'inspector' | 'servicer';
+
+/** Working days in a week: a servicer looks after one machine a day. */
+export const WORK_DAYS = 5;
+export const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'] as const;
 
 export interface Role {
   id: RoleId;
@@ -928,6 +932,8 @@ export const ROLES: readonly Role[] = [
     text: 'Rework saves 3% more of the sets the tests catch, per technician.' },
   { id: 'inspector', name: 'Quality inspector', plural: 'Inspectors', icon: '🕵️', wage: 14, hireBase: 250, perStations: 8, max: 6,
     text: 'Every test station catches 1.5% more, per inspector.' },
+  { id: 'servicer', name: 'Servicer', plural: 'Servicers', icon: '🧰', wage: 26, hireBase: 600, perStations: 30, max: 2,
+    text: 'Walks the floor and looks after one machine a day, five a week, at no charge: repairs a breakdown first, otherwise services whichever machine is failing most (up to half its wear off; a machine is never serviced back to new).' },
 ];
 
 export const ROLE: Record<RoleId, Role> = Object.fromEntries(ROLES.map((r) => [r.id, r])) as Record<RoleId, Role>;
@@ -991,4 +997,9 @@ export const SERVICE = {
   perWeek: 15,
   /** Calling the repair crew to end a breakdown. */
   repair: 120,
+  /**
+   * A serviced machine is never as good as new: service cannot take a station's wear below this share of the
+   * weeks the run has lasted. Without it, enough servicing kept a well-equipped plant running for ever (F-008).
+   */
+  floor: 0.5,
 } as const;

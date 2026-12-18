@@ -273,7 +273,7 @@ unit:
         catalogue)            TESTS=src/factory/sim.test.ts;      FILTER='catalogue|test stations' ;;
         upgrade-shop)         TESTS=src/factory/sim.test.ts;      FILTER='shop' ;;
         weekly-play)          TESTS=src/factory/weeks.test.ts;    FILTER='materials|workshops|staff|weekly events|deals' ;;
-        build-spec)           TESTS=src/factory/overhaul.test.ts; FILTER='catalogue of choices|the cost of a set|giga projects|buying while a run is going|staff classes and robots|what a shutdown takes and keeps|station health|long runs' ;;
+        build-spec)           TESTS=src/factory/overhaul.test.ts; FILTER='catalogue of choices|the cost of a set|giga projects|buying while a run is going|staff classes and robots|what a shutdown takes and keeps|station health|servicers|long runs' ;;
         run-review)           TESTS=src/factory/review.test.ts;   FILTER='run review|what to buy next' ;;
         roulette)             TESTS=src/factory/roulette.test.ts; FILTER='roulette' ;;
         golden-replay)        TESTS=src/factory/replay.test.ts;   FILTER='golden replays' ;;

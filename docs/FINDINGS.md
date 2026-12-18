@@ -309,3 +309,14 @@ review, and on the MES's per-station counts. First run: 3 profiles x 300 seeds.
   two to three times slower than this PC exceeds.
 - **Fix:** F-003, F-008, the upgrade-length test and the two run-review tests that play 20-60 runs have an
   explicit 60 s limit. No unit test pins a time limit; the pin is the limit on each of those tests.
+
+### F-008 again: servicers kept the fully equipped plant running for ever (caught before it shipped)
+- **Seen:** the first version of the servicer (up to 4, each halving a machine's wear once a day) in the seed
+  soak's `maxed` profile: 74 of 600 runs on the fully equipped autonomous plant reached the 200-week cap; the
+  longest other plant lasted 44 weeks.
+- **Defect pinned:** servicing could take any machine's wear down without limit, so with enough of it wear
+  never built up and nothing ended the run (the same hole as F-008).
+- **Test:** the soak's `expect(stoppedAtCap).toBe(0)` (it is what caught this), and
+  `a station wears week by week; a service takes half the wear off...`, which now also checks the floor.
+- **Fix:** service cannot take a machine's wear below half the weeks the run has lasted (`SERVICE.floor`), for
+  the servicer and for a paid service alike, and a line has room for at most 2 servicers. 1,800 seeds: none at the cap.
