@@ -19,8 +19,9 @@ a stack for each run (`npm run stack`); the failover unit tests and the Docker d
       the same machine as the test; Docker-in-Docker has neither). GitHub Actions runs it. The new GitLab pieces
       (4 unit areas, hadolint and shellcheck on `docker/db`, the longer compose smoke test) are unverified there
       like the rest of that pipeline.
-- [ ] The first GitHub run with the new compose stack: watch the `docker` job's time (it now builds the
-      ColumnStore image and runs the drill) and whether the 2-core runner starts the analytics node in time.
+- [x] The first GitHub runs with the new compose stack (pull request #7, 2026-12-18): the `docker` job takes
+      2 min 20 s (smoke test 70 s, failover drill 37 s: failover done 4.1 s after the first failed check).
+      The first run failed on the drill (`EACCES` making `shared/failover-drill`: finding F-021), fixed in `131e78f`.
 - [ ] One failover controller, no quorum (see `docs/DATABASE.md`, Limits). A second controller with a lease in
       the database, or MaxScale, if this ever leaves one PC.
 - [ ] Backups stay on the same PC as the data; nothing copies `shared/<stack>/backups` anywhere else. No
