@@ -86,7 +86,7 @@ What a machine needs before anything here runs:
 | **npm** | the one that ships with Node 24 | Installing the packages below |
 | **Git** | any recent | Getting the code; the commit hook |
 | A browser with **WebGL** | Chrome, Edge, Firefox or Safari, current | The 3D line and the rendered set. Without WebGL the game still plays: it falls back to the flat station grid and a flat picture of the set. |
-| **Docker** with Compose | optional | `docker compose up`: MariaDB 11, the MES and two lines in containers |
+| **Docker** with Compose | optional | `docker compose up`: front end, backend, a MariaDB cluster (1 primary + 3 backups with failover and backups), an analytics node and two lines, each in its own container ([docs/DATABASE.md](docs/DATABASE.md)) |
 | **MariaDB** 10.6+ or **MySQL** 8.0/8.4 | optional | Keeping MES data between restarts (`DATABASE_URL`). Without it the MES keeps data in memory. Migrations 004 and 005 have so far been run only on MariaDB 11 (see `docs/TODO.md`). |
 
 First-time setup, on Windows, macOS or Linux:
@@ -142,14 +142,20 @@ curl -X POST "localhost:8080/api/tools/LINE-02/START?runs=3"  # host command (S2
 
 The dashboard is the **MES dashboard** tab, or `/#mes`.
 
-With Docker, the whole factory (MariaDB + MES + two lines):
+With Docker, the whole factory, each service in its own container: the front end (nginx), the backend (the MES),
+the database cluster (`db-1` .. `db-4`: 1 primary + 3 backups, a failover controller, periodic backups), an
+analytics node and two lines:
 
 ```bash
-docker compose up --build
+docker compose up --build             # the first build takes a few minutes
 docker compose up --scale line=5      # more lines
+npm run stack -- up soak-1            # a stack of its own for a run: own ports, volumes and shared folder
+npm run stack -- down soak-1
 ```
 
-Then open http://localhost:8080 (game) or http://localhost:8080/#mes.
+Then open http://localhost:8080 (game) or http://localhost:8080/#mes. The API is also on 8081, the database nodes
+on 3311-3314 and the analytics node on 3315 (this PC only). Logs and database backups land in `shared/<stack>/`.
+What each container does, how failover works and how to try it: [docs/DATABASE.md](docs/DATABASE.md).
 
 ## Tests
 
@@ -159,11 +165,16 @@ npm run typecheck
 npm run lint
 TEST_DATABASE_URL=mysql://user:pass@localhost:3306/scratch npm test   # also runs the MariaDB store tests (wipes its tables)
 TEST_MIGRATE_DATABASE_URL=mysql://user:pass@localhost:3306/scratch2 npx vitest run server/db   # migrations (drops everything)
+TEST_DOCKER_FAILOVER=1 npx vitest run server/db/cluster/failover.docker.test.ts   # needs Docker: kills the primary database of a stack of its own
 ```
 
+`npm test` also runs the failover rules, the controller and the MES's database router against a cluster of nodes
+in memory that the tests kill and restart (`server/db/cluster/failover.test.ts`).
+
 CI (`.github/workflows/ci.yml`) runs the type check and every test, including the MariaDB store against a real
-MariaDB 11 service container, then builds the Docker image and smoke-tests the Compose stack: lines must reach
-the MES over HSMS and their lots must show up in the dashboard. `.gitlab-ci.yml` is a larger GitLab pipeline
+MariaDB 11 service container, then builds the Docker image, smoke-tests the Compose stack (lines must reach
+the MES over HSMS and their lots must show up in the dashboard) and runs the failover drill (the primary database
+is killed while runs keep coming; a backup must take over and no run may be lost). `.gitlab-ci.yml` is a larger GitLab pipeline
 that runs on every merge to `main` (MariaDB 10.6-11.8 and MySQL 8.0/8.4, Node 22/24/26, seed soak, Docker smoke tests, security scans); see
 [docs/CI.md](docs/CI.md).
 
@@ -171,6 +182,12 @@ Before your first commit in a clone, turn on the private-file check: `git config
 It refuses a commit that would track a `.env` file, a key, or anything `.gitignore` names (paths only, never contents).
 
 ## Database
+
+In Docker the MES runs on a cluster: one primary and three backups that copy from it, a controller that promotes a
+backup when the primary is lost, periodic backups to the shared folder, and four storage engines (InnoDB for the
+books, MyRocks for the event log, ColumnStore and Spider for the reporting copy). Every finished run gets one row
+in `run_results`. All of it is in [docs/DATABASE.md](docs/DATABASE.md). `DATABASE_NODES=db-1,db-2,db-3,db-4` tells
+the MES the cluster's nodes; without it the MES uses the one server in `DATABASE_URL`:
 
 `DATABASE_URL=mysql://user:pass@host:3306/db` selects MariaDB (10.6 or newer) or MySQL 8.0/8.4; the schema is
 migrated at start-up. MySQL 8 logs users in with `caching_sha2_password`, which over a plain connection needs
@@ -192,6 +209,10 @@ tool needs it), or give the user `mysql_native_password` on MySQL 8.0.
 | `server/host.ts` | The HSMS host: establish comms, event reports, alarms, remote commands |
 | `server/mes/` | The MES store interface, in-memory and MariaDB implementations, Pareto, RTY and I-chart maths |
 | `server/db/migrations/` | Schema and reporting views, applied at start-up |
+| `server/db/cluster/` | The database cluster: failover rules (`topology.ts`), the controller, the MES's router, their log |
+| `server/db/engines.ts`, `server/db/analytics/` | Which table lives in which storage engine; the loader that fills the ColumnStore copy over a Spider link |
+| `docker/db/`, `docker/frontend/` | The database images (cluster node, analytics node), the backup script, the front end's nginx settings |
+| `docker-compose.yml`, `tools/stack.ts` | Every service in its own container; a stack for each run (`npm run stack`) |
 | `tools/line.ts` | A headless production line (equipment) |
 
 ## SECS/GEM details

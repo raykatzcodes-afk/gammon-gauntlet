@@ -3,8 +3,10 @@
 // (or the server's RSA key): the ssl option in the URL must reach mysql2.
 
 import { describe, expect, it } from 'vitest';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import mysql from 'mysql2/promise';
-import { poolOptions } from './mariaDbStore.ts';
+import { nodeUrls, poolOptions } from './mariaDbStore.ts';
 
 /** The connection config mysql2 actually uses (no connection is opened). */
 async function effective(url: string) {
@@ -26,6 +28,33 @@ describe('database connection options', () => {
   it('pass TLS settings through in the form the README shows', async () => {
     const c = await effective('mysql://mes:ci@db:3306/mes?ssl={"rejectUnauthorized":false}');
     expect(c.ssl).toEqual({ rejectUnauthorized: false });
+  });
+
+  it('give every node of a cluster the same account, database and options', () => {
+    expect(nodeUrls('mysql://mes:pw@db-1:3306/mes', ['db-1', 'db-2', 'db-3:3307'])).toEqual([
+      { name: 'db-1', url: 'mysql://mes:pw@db-1:3306/mes' },
+      { name: 'db-2', url: 'mysql://mes:pw@db-2:3306/mes' },
+      { name: 'db-3', url: 'mysql://mes:pw@db-3:3307/mes' },
+    ]);
+    // The options after ? reach every node exactly as written (the TLS form above).
+    expect(nodeUrls('mysql://mes:ci@db/mes?ssl={"rejectUnauthorized":false}', ['a', 'b'])[1].url).toBe('mysql://mes:ci@b/mes?ssl={"rejectUnauthorized":false}');
+    expect(() => nodeUrls('not a url', ['a'])).toThrow(/not a URL/);
+  });
+
+  it('fail fast on a node that is gone, so the router can look for the new primary', async () => {
+    const c = await effective('mysql://mes:ci@db/mes');
+    expect(c.connectTimeout).toBe(5000);
+  });
+
+  it('F-019: test files that fill the throwaway database take turns', () => {
+    // store.test.ts and routes.test.ts both emptied and filled the TEST_DATABASE_URL database, and vitest runs
+    // files side by side: on a fast machine each saw the other's rows ("expected 34 to be 24"). Every file that
+    // opens the store on that database must go through openTestStore, which holds the database until it closes.
+    const dir = import.meta.dirname;
+    const direct = readdirSync(dir)
+      .filter((f) => f.endsWith('.test.ts'))
+      .filter((f) => /TEST_DATABASE_URL/.test(readFileSync(join(dir, f), 'utf8')) && /MariaDbStore\.connect\(/.test(readFileSync(join(dir, f), 'utf8')));
+    expect(direct).toEqual([]);
   });
 
   it('keep the settings the store depends on', async () => {

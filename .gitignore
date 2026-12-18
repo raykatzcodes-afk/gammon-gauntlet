@@ -43,3 +43,7 @@ captures
 coverage
 reports
 .npm
+
+# The Docker stacks' shared folder: logs and database backups (docker-compose.yml)
+shared/*
+!shared/.gitkeep

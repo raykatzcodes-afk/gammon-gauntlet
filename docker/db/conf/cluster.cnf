@@ -1,0 +1,42 @@
+# Settings every node of the MES database cluster shares (docker/db/Dockerfile).
+# server_id and report_host are per node: docker-compose.yml passes them on the command line.
+
+[mariadb]
+character_set_server = utf8mb4
+skip_name_resolve    = ON
+
+# Every node starts read-only. Only the failover controller (server/db/cluster/)
+# makes one node writable, so a primary that comes back after a failover cannot
+# take writes beside the new one (split brain).
+read_only = ON
+
+# Replication: row-based binary log with global transaction ids, so a replica can
+# follow any other node from the position it has reached. MyRocks needs ROW.
+log_bin            = mariadb-bin
+binlog_format      = ROW
+log_slave_updates  = ON
+gtid_strict_mode   = ON
+relay_log          = relay-bin
+binlog_expire_logs_seconds = 604800
+max_binlog_size    = 128M
+
+# Durability: a committed transaction is on disk and in the binary log.
+sync_binlog                    = 1
+innodb_flush_log_at_trx_commit = 1
+rocksdb_flush_log_at_trx_commit = 1
+
+# Semi-synchronous replication: a commit returns once one replica has it.
+# After 2 s with no replica answering, the primary carries on alone (asynchronous)
+# and goes back to semi-sync when a replica catches up.
+rpl_semi_sync_master_enabled    = ON
+rpl_semi_sync_slave_enabled     = ON
+rpl_semi_sync_master_timeout    = 2000
+rpl_semi_sync_master_wait_point = AFTER_SYNC
+
+# A replica gives up on a silent primary quickly and retries often.
+slave_net_timeout = 6
+
+# Small containers: many run side by side (one stack for each run).
+innodb_buffer_pool_size  = 256M
+rocksdb_block_cache_size = 128M
+max_connections          = 200

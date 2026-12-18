@@ -1,50 +1,293 @@
-# The whole factory: MariaDB, the MES server and two production lines.
-#   docker compose up --build
-#   docker compose up --scale line=5     (more lines)
-# Game + dashboard: http://localhost:8080   (dashboard: http://localhost:8080/#mes)
+# The whole factory in containers, each service in its own:
+#
+#   frontend             the game and the dashboard (nginx); passes /api to the backend
+#   backend              the MES: HTTP API + HSMS host
+#   db-1 .. db-4         the MES database: 1 primary + 3 backups (replicas), MariaDB 11.4
+#                        with InnoDB, MyRocks and Spider. db-1 starts as the primary;
+#                        after a failover it is whichever node was promoted
+#   db-failover          the failover controller: chooses the primary, promotes a backup
+#                        when the primary is lost, lets a returning node rejoin
+#   db-backup-2 .. -4    each backup node's periodic copies, into the shared folder
+#   db-analytics         the reporting node: ColumnStore, fed through a Spider link
+#   db-analytics-loader  loads finished runs into it
+#   line                 headless production lines (the factory's equipment)
+#
+#   docker compose up --build                      the default stack
+#   npm run stack -- up soak-1                     a stack of its own for a run: own name,
+#                                                  own ports, own volumes, own shared folder
+#   docker compose up --scale line=5               more lines
+#
+# Game:      http://localhost:8080        (dashboard: http://localhost:8080/#mes)
+# API:       http://localhost:8081/api/health
+# HSMS:      localhost:5000
+# Databases: localhost:3311-3314 (db-1 .. db-4), 3315 (analytics); account mes
+#
+# Every ${GG_...} has a default, so plain `docker compose up` works; tools/stack.ts sets
+# them to give each run its own ports and folder. The passwords here are for development.
+# See docs/DATABASE.md.
+
+x-db-env: &db-env
+  MARIADB_DATABASE: mes
+  MARIADB_USER: mes
+  MARIADB_PASSWORD: ${GG_DB_PASSWORD:-mes-dev-password}
+  MARIADB_ROOT_PASSWORD: ${GG_DB_ROOT_PASSWORD:-root-dev-password}
+  GG_REPL_PASSWORD: ${GG_DB_REPL_PASSWORD:-repl-dev-password}
+  GG_ADMIN_PASSWORD: ${GG_DB_ADMIN_PASSWORD:-admin-dev-password}
+  GG_BACKUP_PASSWORD: ${GG_DB_BACKUP_PASSWORD:-backup-dev-password}
+  GG_LINK_PASSWORD: ${GG_DB_LINK_PASSWORD:-link-dev-password}
+
+# The name of a container that was killed takes Docker 4 s to fail to resolve. Everything
+# that talks to the database nodes gives up on a name after 1 s, once, so a dead node is
+# noticed quickly and the others are not kept waiting behind it (docs/FINDINGS.md F-018).
+x-fast-dns: &fast-dns
+  - timeout:1
+  - attempts:1
+
+# One node of the cluster. Every node is built the same and starts read-only;
+# the failover controller decides which one takes writes.
+x-db-node: &db-node
+  image: gammon-gauntlet-db:local
+  build:
+    context: docker/db
+    target: node
+  environment: *db-env
+  # A node gets 30 s to shut down cleanly (flush its logs) before Docker kills it.
+  stop_grace_period: 30s
+  dns_opt: *fast-dns
+
+# The backend image with another command (a controller, a loader, a line).
+x-backend-image: &backend-image
+  image: gammon-gauntlet:local
+  build: .
+  dns_opt: *fast-dns
+
+x-backup: &db-backup
+  image: gammon-gauntlet-db:local
+  # root: reads the node's data files and writes into the shared folder.
+  user: root
+  entrypoint: ["gg-backup"]
+  command: ["loop"]
+  healthcheck:
+    disable: true
+  restart: unless-stopped
 
 services:
-  db:
-    image: mariadb:11
+  # ---------------------------------------------------------------- front end
+  frontend:
+    image: gammon-gauntlet-web:local
+    build:
+      context: .
+      target: frontend
     environment:
-      MARIADB_DATABASE: mes
-      MARIADB_USER: mes
-      MARIADB_PASSWORD: mes-dev-password
-      MARIADB_ROOT_PASSWORD: root-dev-password
-    volumes:
-      - dbdata:/var/lib/mysql
-    healthcheck:
-      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
-
-  mes:
-    build: .
-    environment:
-      DATABASE_URL: mysql://mes:mes-dev-password@db:3306/mes
-    volumes:
-      # The running log, readable on the host: logs/game-YYYY-MM-DD.jsonl
-      - ./logs:/app/logs
+      BACKEND_URL: http://backend:8080
     ports:
-      - "8080:8080"
-      - "5000:5000"
+      - "${GG_WEB_PORT:-8080}:8080"
     depends_on:
-      db:
+      backend:
         condition: service_healthy
 
+  # ---------------------------------------------------------------- backend
+  backend:
+    <<: *backend-image
+    environment:
+      # The account, database and options; the hosts are DATABASE_NODES.
+      DATABASE_URL: mysql://mes:${GG_DB_PASSWORD:-mes-dev-password}@db-1:3306/mes
+      DATABASE_NODES: db-1,db-2,db-3,db-4
+      # Written on every run result: which stack (which test run) recorded it.
+      STACK_NAME: ${GG_STACK:-default}
+    volumes:
+      # The shared folder's logs: game-*.jsonl and db-router-*.jsonl, readable on the host.
+      - ${GG_SHARED:-./shared/default}/logs:/app/logs
+    ports:
+      - "${GG_API_PORT:-8081}:8080"
+      - "${GG_HSMS_PORT:-5000}:5000"
+    depends_on:
+      shared-init:
+        condition: service_completed_successfully
+      db-1:
+        condition: service_healthy
+      db-2:
+        condition: service_healthy
+      db-3:
+        condition: service_healthy
+      db-4:
+        condition: service_healthy
+
+  # ---------------------------------------------------------------- database cluster
+  db-1:
+    <<: *db-node
+    command: ["--server-id=1", "--report-host=db-1"]
+    volumes:
+      - db-1:/var/lib/mysql
+    ports:
+      - "127.0.0.1:${GG_DB1_PORT:-3311}:3306"
+
+  db-2:
+    <<: *db-node
+    command: ["--server-id=2", "--report-host=db-2"]
+    volumes:
+      - db-2:/var/lib/mysql
+    ports:
+      - "127.0.0.1:${GG_DB2_PORT:-3312}:3306"
+
+  db-3:
+    <<: *db-node
+    command: ["--server-id=3", "--report-host=db-3"]
+    volumes:
+      - db-3:/var/lib/mysql
+    ports:
+      - "127.0.0.1:${GG_DB3_PORT:-3313}:3306"
+
+  db-4:
+    <<: *db-node
+    command: ["--server-id=4", "--report-host=db-4"]
+    volumes:
+      - db-4:/var/lib/mysql
+    ports:
+      - "127.0.0.1:${GG_DB4_PORT:-3314}:3306"
+
+  db-failover:
+    <<: *backend-image
+    command: ["node", "server/db/cluster/main.ts"]
+    environment:
+      # First choice for primary first.
+      DB_NODES: db-1,db-2,db-3,db-4
+      DB_ADMIN_PASSWORD: ${GG_DB_ADMIN_PASSWORD:-admin-dev-password}
+      DB_REPL_PASSWORD: ${GG_DB_REPL_PASSWORD:-repl-dev-password}
+      # Checked every 2 s; 3 failed checks in a row and a backup is promoted.
+      DB_CHECK_MS: "2000"
+      DB_FAIL_AFTER: "3"
+    volumes:
+      # db-failover-*.jsonl
+      - ${GG_SHARED:-./shared/default}/logs:/app/logs
+    healthcheck:
+      disable: true
+    restart: unless-stopped
+    depends_on:
+      shared-init:
+        condition: service_completed_successfully
+
+  # Each backup node takes its own copies, 5 minutes apart from the next, so there is
+  # a fresh one every 5 minutes: <shared>/backups/<node>/<time>.tar.gz
+  db-backup-2:
+    <<: *db-backup
+    environment:
+      BACKUP_NODE: db-2
+      BACKUP_PASSWORD: ${GG_DB_BACKUP_PASSWORD:-backup-dev-password}
+      BACKUP_INTERVAL_S: ${GG_BACKUP_INTERVAL_S:-900}
+      BACKUP_OFFSET_S: "60"
+      BACKUP_KEEP: ${GG_BACKUP_KEEP:-4}
+    volumes:
+      - db-2:/var/lib/mysql
+      - ${GG_SHARED:-./shared/default}:/shared
+    depends_on:
+      db-2:
+        condition: service_healthy
+
+  db-backup-3:
+    <<: *db-backup
+    environment:
+      BACKUP_NODE: db-3
+      BACKUP_PASSWORD: ${GG_DB_BACKUP_PASSWORD:-backup-dev-password}
+      BACKUP_INTERVAL_S: ${GG_BACKUP_INTERVAL_S:-900}
+      BACKUP_OFFSET_S: "360"
+      BACKUP_KEEP: ${GG_BACKUP_KEEP:-4}
+    volumes:
+      - db-3:/var/lib/mysql
+      - ${GG_SHARED:-./shared/default}:/shared
+    depends_on:
+      db-3:
+        condition: service_healthy
+
+  db-backup-4:
+    <<: *db-backup
+    environment:
+      BACKUP_NODE: db-4
+      BACKUP_PASSWORD: ${GG_DB_BACKUP_PASSWORD:-backup-dev-password}
+      BACKUP_INTERVAL_S: ${GG_BACKUP_INTERVAL_S:-900}
+      BACKUP_OFFSET_S: "660"
+      BACKUP_KEEP: ${GG_BACKUP_KEEP:-4}
+    volumes:
+      - db-4:/var/lib/mysql
+      - ${GG_SHARED:-./shared/default}:/shared
+    depends_on:
+      db-4:
+        condition: service_healthy
+
+  # ---------------------------------------------------------------- analytics
+  db-analytics:
+    image: gammon-gauntlet-db-analytics:local
+    build:
+      context: docker/db
+      target: analytics
+    environment:
+      MARIADB_USER: mes
+      MARIADB_PASSWORD: ${GG_DB_PASSWORD:-mes-dev-password}
+      MARIADB_ROOT_PASSWORD: ${GG_DB_ROOT_PASSWORD:-root-dev-password}
+      GG_ADMIN_PASSWORD: ${GG_DB_ADMIN_PASSWORD:-admin-dev-password}
+    # ColumnStore's processes talk to each other through shared memory.
+    shm_size: 512m
+    stop_grace_period: 30s
+    volumes:
+      - analytics-sql:/var/lib/mysql
+      - analytics-columns:/var/lib/columnstore
+    ports:
+      - "127.0.0.1:${GG_ANALYTICS_PORT:-3315}:3306"
+
+  db-analytics-loader:
+    <<: *backend-image
+    command: ["node", "server/db/analytics/main.ts"]
+    environment:
+      ANALYTICS_HOST: db-analytics
+      ANALYTICS_ADMIN_PASSWORD: ${GG_DB_ADMIN_PASSWORD:-admin-dev-password}
+      DB_NODES: db-1,db-2,db-3,db-4
+      DB_LINK_PASSWORD: ${GG_DB_LINK_PASSWORD:-link-dev-password}
+    volumes:
+      # db-analytics-*.jsonl
+      - ${GG_SHARED:-./shared/default}/logs:/app/logs
+    healthcheck:
+      disable: true
+    restart: unless-stopped
+    depends_on:
+      shared-init:
+        condition: service_completed_successfully
+      db-analytics:
+        condition: service_healthy
+
+  # ---------------------------------------------------------------- production lines
   line:
-    build: .
+    <<: *backend-image
     command: ["node", "tools/line.ts"]
     environment:
-      HOST: mes
+      HOST: backend
       HSMS_PORT: "5000"
       RUNS: "3"
       PACE_MS: "400"
+    healthcheck:
+      disable: true
     deploy:
       replicas: 2
     depends_on:
-      - mes
+      - backend
+
+  # ---------------------------------------------------------------- shared folder
+  # Makes the shared folder's parts if they are not there and lets every service write to
+  # them (the Node services are not root; the folder stays the host user's). Runs once and exits.
+  shared-init:
+    <<: *backend-image
+    user: root
+    command: ["sh", "-c", "mkdir -p /shared/logs /shared/backups && chmod 0777 /shared/logs /shared/backups"]
+    volumes:
+      - ${GG_SHARED:-./shared/default}:/shared
+    healthcheck:
+      disable: true
 
 volumes:
-  dbdata:
+  # One data volume for each database node (named <stack>_db-1, ...), so a node keeps
+  # its data when its container is killed, removed or rebuilt.
+  db-1:
+  db-2:
+  db-3:
+  db-4:
+  analytics-sql:
+  analytics-columns:
