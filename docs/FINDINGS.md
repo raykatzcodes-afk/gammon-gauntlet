@@ -41,6 +41,20 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-005 | Soak harness | Seven windows failing together were all relaunched at once and none came back | Open | `tools/swarmCore.test.ts` |
 | F-006 | Soak harness | Page actions and screenshots time out under 12-window load | Open | `tools/swarmCore.test.ts` |
 | F-007 | Soak harness | Desktop capture stopped after 10 minutes, without a word in the log | Open | `tools/swarmCore.test.ts` |
+| F-008 | Game balance | A fully equipped plant never shuts down: a run reached the 200-week cap | Fixed (on `feature/complex-line`, not yet committed) | `src/factory/overhaul.test.ts` |
+| F-009 | Game UI | A hire made from the weekly report did not show: the report and HUD kept last week's headcount | Fixed (on `feature/complex-line`, not yet committed) | `src/ui/staffText.test.ts` |
+| F-010 | MES | A dashboard query used the MariaDB reserved word `escaped` as a column alias: the dashboard failed on a real database | Fixed (on `feature/complex-line`) | `server/mes/routes.test.ts` |
+| M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
+| M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
+| M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
+| M-04 | MES | Reserved word `escaped` as a column name broke the MariaDB migrations | Fixed in PR #1; scan added on `ci/gitlab` | `server/db/schema.test.ts` |
+| M-05 | MES | `v_high_scores` lacked the `status` column the store reads | Fixed in PR #1; check added on `ci/gitlab` | `server/db/schema.test.ts` |
+| M-06 | Repo | Private files (ignored files, interview and study docs, `.env`, keys) could leak into git | Check added on `ci/gitlab` (PR #3) | `ci/check-tracked-files.ts` |
+| M-07 | Repo | Node 22 works but is not supported; the Node version was named in five places | Check added on `ci/gitlab` (PR #3) | `ci/check-versions.ts` |
+| M-08 | MES | Starting a line that is not connected returned 500 (now 404) | Fixed on `ci/gitlab` (PR #3) | `server/api.test.ts` |
+| M-09 | MES | Two MES servers starting on a fresh database both ran migration 001 and crashed | Fixed on `ci/gitlab` (PR #3) | `server/db/migrate.test.ts` |
+| M-10 | CI | A unit job could pass without running a single test | Check added on `ci/gitlab` (PR #3) | `ci/assert-junit.ts` |
+| M-11 | CI | Pipelines could drift back to schedules or merge-request runs | Check added on `ci/gitlab` (PR #3) | `ci/check-triggers.ts` |
 
 ---
 
@@ -125,3 +139,80 @@ What held up: the MES (Docker, MariaDB) took about 1,713 lots a minute from the 
   locked (see F-004), so `CopyFromScreen` failed. Not confirmed, because lock auditing is off.
 - **Test:** `F-007: a desktop capture that fails is reported, not silently skipped`.
 - **Fix idea:** reject on a non-zero exit code or a missing file, and log it once per minute at most.
+
+## Balance simulation 2026-12-17 (headless career, 3 lines x 60 runs, after adding tools, giga projects and part options)
+
+### F-008: a fully equipped plant never shuts down
+- **Seen:** line 3's run 50 (autonomous, every station, 24 machines at Mk III, 11 giga projects) ran 200
+  weeks, the simulator's cap, and earned $18,859,055; lines 1 and 2 earned $6.1M and $3.6M in 61 and 53
+  weeks. Before the change a maxed plant lasted 36-66 weeks.
+- **Defect pinned:** once nearly every set has a defect and the tests catch nearly all of them, the failure
+  rate settles at what rework scraps (15% with an early catch), below the 20% shutdown limit, and an Andon
+  card lifts the limit further. Nothing made a long run get worse.
+- **Test:** `F-008: even a fully equipped plant shuts down well before the 200-week cap`.
+- **Fix:** from week 30 rework saves 3% fewer sets each week (`BASE.fatigueFrom`, `BASE.fatigue`); Mk tiers,
+  the second shift, lights-out, the academy and the clean room were also toned down.
+
+## Player report 2026-12-17 ("i bought staff it didnt incriment the count")
+
+### F-009: a hire made mid-run does not show
+- **Seen:** the player hired staff and saw no count go up. In a browser check the payroll itself did rise
+  (4 to 8, saved and applied to the run), then the button stopped at the cap of twice what the line needs.
+  What did not change: the weekly report's Staff box, which printed the finished week's headcount
+  (`lot.staff`), and the HUD, which showed operators in this week over operators needed (so a hire during a
+  flu week, or past the need, changed nothing visible) and never the payroll.
+- **Defect pinned:** headcount on screen was read from a past week's figures instead of the run's current line.
+- **Test:** `F-009: someone hired while the weekly report is up shows at once, not after the next week`.
+- **Fix:** `src/ui/staffText.ts` builds the HUD and report text from the run's current line; the report now
+  says "On the payroll now"; the Staff tab shows a count badge per class.
+
+## MariaDB check of the new dashboard figures, 2026-12-18
+
+### F-010: the dashboard query used a reserved word as an alias
+- **Seen:** against a throwaway MariaDB 11, every dashboard read failed with `You have an error in your SQL
+  syntax ... near 'escaped, COALESCE(SUM(capital), 0) AS capital FROM lots'`; 3 tests failed there and none in
+  the in-memory suite, which never parses SQL.
+- **Defect pinned:** `... AS escaped` in `mariaDbStore.ts`. `ESCAPED` is reserved in MariaDB (the same word as
+  M-04, in a query this time, where the migration scan does not look).
+- **Test:** `F-010: no column alias is a MariaDB reserved word`; it reads the store's source, so it runs without
+  a database.
+- **Fix:** the alias is `escapes`. Checked again on MariaDB 11: 11 passed.
+
+## Handoff from the Mac session: CI review, 2026-12-17
+
+Source: the artifact "CI Findings Review" (17 Dec 2026), the Mac session's review of building the GitLab
+pipelines for this repo. Its 11 gammon-gauntlet findings are logged here as M-01 to M-11 so both sessions share
+one log. They were found on the **older line** (the seven-station game, before the 104-station rework on
+`feature/complex-line`). Their tests live on the branch `ci/gitlab` (**PR #3, 18 commits, open and not merged**),
+not on `main` or `feature/complex-line`: all eleven test files were checked to exist on `origin/ci/gitlab` on
+2026-12-18. The artifact says each test was proved by putting the bug back and watching it fail, except M-08 and
+M-09, which are bugs it fixed.
+
+- **M-01 Duplicate line IDs.** Scaled lines picked IDs from 1-99; with 5 lines two collided about 10% of the
+  time and the MES merged them into one tool. Test checks 2,000 seeded six-line start-ups.
+- **M-02 Stale HSMS link.** The old link's close event overwrote the new link's state, so a reconnected tool
+  showed OFFLINE. Tested over real TCP.
+- **M-03 MySQL 8 needs TLS.** A fresh MySQL 8 server refuses a connection without TLS.
+- **M-04 Reserved word `escaped`.** The test now scans every migration for reserved words (see F-010 for the
+  same word in a query).
+- **M-05 `v_high_scores` missing `status`.** The test compares the view's columns with what the store reads.
+- **M-06 Private files in git.** The check looks at paths only, over the full history.
+- **M-07 Node versions.** `engines`, `.nvmrc`, the Dockerfile and both CI systems must name the same version.
+- **M-08 500 for a line that is not connected.** Now 404. A line that drops between the check and the command
+  still returns 500 (open, the artifact's plan item 9).
+- **M-09 Two servers, one fresh database.** Migrations now take a per-database lock; tested on MariaDB
+  10.6-13.1 and MySQL 8.0/8.4.
+- **M-10 Empty unit jobs.** Each test area must run at least one test.
+- **M-11 Pipeline triggers.** Fails if a schedule, a merge-request trigger, per-job rules or a manual gate is added.
+
+**Still open from that review** (its improvement plan): a migration that fails halfway (item 6), a clean error
+when a line drops mid-command (9), rejecting a second connection from a tool ID that is already online (10),
+verifying the MySQL certificate (13), a pre-commit private-file check on the Windows PC (16), dropping
+end-of-life databases (17), and re-enabling the React refs lint rule in `FactoryView` (18).
+
+**To carry over when PR #3 is merged:** this branch added migration `004_lot_routes.sql` and new SQL in
+`mariaDbStore.ts`, new station ids and a route in the lot report (SOFTREV 0.4.0); the `ci/gitlab` checks
+(reserved-word scan, view-column check, HSMS host tests) have not been run against them.
+
+Not in that artifact: any findings from a 3-hour swarm run on the Mac. The only swarm findings on record are
+F-001 to F-007 above, from the Windows soak of 2026-12-17 (set to 120 min, ran about 3 hours 7 minutes).

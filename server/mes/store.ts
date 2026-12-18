@@ -93,6 +93,55 @@ export interface Dashboard {
   equipment: Tool[];
   recentRuns: RunRow[];
   highScores: RunRow[];
+  insights: Insights;
+}
+
+/** The plant's books and habits: where the sets went, how fast, how long runs last, and whether investment pays. */
+export interface Insights {
+  outcomes: { good: number; reworked: number; scrapped: number; escaped: number };
+  /** Profit of every lot added up (a run's own total never goes below zero; this can). */
+  capital: number;
+  /** Sets per minute over the last THROUGHPUT_MINUTES minutes that had lots, oldest first. `minute` is the minute's start, epoch ms. */
+  throughput: { minute: number; sets: number; shipped: number }[];
+  /** Finished runs by how many lots they lasted, in bands of RUN_BAND lots. */
+  runLengths: { from: number; to: number; runs: number }[];
+  endReasons: { reason: 'QUALITY_HOLD' | 'STOPPED'; runs: number }[];
+  /** Finished runs by upgrade levels owned at the start, in bands of LEVEL_BAND. */
+  investment: { from: number; to: number; runs: number; avgShipped: number; avgLots: number }[];
+  /** Output by production line (headless lines only). */
+  lines: { toolId: string; runs: number; shipped: number; capital: number }[];
+}
+
+export const THROUGHPUT_MINUTES = 30;
+export const RUN_BAND = 5;
+export const LEVEL_BAND = 10;
+
+const round1 = (x: number) => Math.round(x * 10) / 10;
+
+/** Finished runs in bands of how many lots they lasted. */
+export function runLengthBands(lots: readonly number[]): Insights['runLengths'] {
+  const m = new Map<number, number>();
+  for (const n of lots) {
+    const from = Math.floor(Math.max(0, n - 1) / RUN_BAND) * RUN_BAND + 1;
+    m.set(from, (m.get(from) ?? 0) + 1);
+  }
+  return [...m].sort((a, b) => a[0] - b[0]).map(([from, runs]) => ({ from, to: from + RUN_BAND - 1, runs }));
+}
+
+/** Finished runs in bands of upgrade levels, with what a run in each band shipped and how long it lasted. */
+export function investmentBands(runs: readonly { upgradeLevels: number; shipped: number; lots: number }[]): Insights['investment'] {
+  const m = new Map<number, { runs: number; shipped: number; lots: number }>();
+  for (const r of runs) {
+    const from = Math.floor(r.upgradeLevels / LEVEL_BAND) * LEVEL_BAND;
+    const b = m.get(from) ?? { runs: 0, shipped: 0, lots: 0 };
+    b.runs++;
+    b.shipped += r.shipped;
+    b.lots += r.lots;
+    m.set(from, b);
+  }
+  return [...m]
+    .sort((a, b) => a[0] - b[0])
+    .map(([from, b]) => ({ from, to: from + LEVEL_BAND - 1, runs: b.runs, avgShipped: Math.round(b.shipped / b.runs), avgLots: round1(b.lots / b.runs) }));
 }
 
 export interface Store {

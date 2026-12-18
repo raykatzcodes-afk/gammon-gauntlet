@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { FactoryRun, lineFor, defectRate, simulateRun, pressure, coverage, detectChance, type Plant } from './sim.ts';
 import { makeRng } from './rng.ts';
 import {
-  BASE, KAIZEN, KAIZEN_EVERY, KAIZENS, LOOKBACK_LOTS, MAX_LEVEL, PRODUCT, PRODUCTS, SHOP_STATIONS, STATION, STATIONS, UPGRADES,
+  BASE, GIGAS, KAIZEN, KAIZEN_EVERY, KAIZENS, LOOKBACK_LOTS, MATERIALS, MAX_LEVEL, MAX_MK, OPTIONS, WORKSHOPS, PRODUCT, PRODUCTS, SHOP_STATIONS, STATION, STATIONS, UPGRADES,
   routeFor, upgradeCost, type Levels, type ProductId,
 } from './content.ts';
 import { applyPurchase, buy, buyCheapest, buyProduct, buyStation, coverageReport, NEW_FACTORY, nextCost, nextPurchase, type Owned } from './progress.ts';
@@ -57,7 +57,16 @@ describe('catalogue', () => {
   });
 
   it('builds each product down its own route', () => {
-    expect(routeFor('classic', []).map((s) => s.id)).toEqual(['SOURCE', 'CNC', 'CARVE', 'FINISH', 'ASSY', 'TEST', 'PACK']);
+    // A walnut classic set: the board, then the pieces and hardware, then assembly, test and packing.
+    expect(routeFor('classic', []).map((s) => s.id)).toEqual([
+      'SOURCE', 'KILN', 'GLUE', 'CNC', 'CARVE', 'SAND', 'PAINT', 'FINISH', 'CHECKERS', 'DICE', 'FASTEN', 'FELT', 'ASSY', 'TEST', 'PACK',
+    ]);
+    // Each material makes its board blank its own way.
+    const polymer = routeFor('classic', [], 'plastic').map((s) => s.id);
+    expect(polymer).toEqual(expect.arrayContaining(['RESIN', 'MOULD']));
+    expect(polymer).not.toEqual(expect.arrayContaining(['KILN']));
+    expect(routeFor('classic', [], 'metal').map((s) => s.id)).toContain('BILLET');
+    expect(routeFor('classic', [], 'gemstone').map((s) => s.id)).toContain('SLAB');
     const smart = routeFor('smart', []).map((s) => s.id);
     expect(smart).toEqual(expect.arrayContaining(['PASTE', 'REFLOW', 'FCT', 'BLE', 'LEDBAR']));
     expect(smart).not.toContain('GASKET');
@@ -252,7 +261,11 @@ describe('shop', () => {
       const levelsLeft = UPGRADES.reduce((n, u) => n + MAX_LEVEL - (o.plant.levels[u.id] ?? 0), 0);
       const stationsLeft = SHOP_STATIONS.length - o.plant.installed.length;
       const productsLeft = PRODUCTS.length - o.products.length;
-      expect(levelsLeft + stationsLeft + productsLeft, `line ${line}`).toBeGreaterThan(0);
+      const mkLeft = WORKSHOPS.reduce((n, w) => n + MAX_MK - (o.plant.mk?.[w.id] ?? 1), 0);
+      const materialsLeft = MATERIALS.length - (o.plant.materials?.length ?? 1);
+      const optionsLeft = OPTIONS.filter((op) => op.unlockCost > 0).length - (o.plant.options?.length ?? 0);
+      const gigaLeft = GIGAS.length - (o.plant.giga?.length ?? 0);
+      expect(levelsLeft + stationsLeft + productsLeft + mkLeft + materialsLeft + optionsLeft + gigaLeft, `line ${line}`).toBeGreaterThan(0);
       expect(PRODUCT[o.plant.product].tier, `line ${line}`).toBeGreaterThanOrEqual(2);
     }
   });

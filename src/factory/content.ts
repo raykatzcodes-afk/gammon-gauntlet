@@ -38,15 +38,15 @@ export const PRODUCTS: readonly Product[] = [
     blurb: 'A PCBA under the board lights legal moves on 24 LED points and talks Bluetooth to an app.',
   },
   {
-    id: 'tracker', tier: 2, name: 'Tracked travel set', icon: '📡', margin: 120, returnCost: 220, unlockCost: 120000,
+    id: 'tracker', tier: 2, name: 'Tracked travel set', icon: '📡', margin: 120, returnCost: 220, unlockCost: 200000,
     blurb: 'Adds a GNSS + LTE-M tracker, battery pack and eSIM: find your set anywhere, geofence alerts.',
   },
   {
-    id: 'milspec', tier: 3, name: 'Mil-spec sealed set', icon: '🛡️', margin: 240, returnCost: 480, unlockCost: 600000,
+    id: 'milspec', tier: 3, name: 'Mil-spec sealed set', icon: '🛡️', margin: 240, returnCost: 480, unlockCost: 1200000,
     blurb: 'Machined, hard-anodised IP67 case, potted electronics, encrypted tracker. Survives a drop from a Humvee.',
   },
   {
-    id: 'autonomous', tier: 4, name: 'Autonomous magnetic set', icon: '🧲', margin: 450, returnCost: 900, unlockCost: 2500000,
+    id: 'autonomous', tier: 4, name: 'Autonomous magnetic set', icon: '🧲', margin: 450, returnCost: 900, unlockCost: 5000000,
     blurb: 'Magnetic checkers moved by an XY gantry under the board, Hall sensors, a dice camera and an AI opponent.',
   },
 ];
@@ -64,7 +64,7 @@ export type DefectClass =
   | 'MAGNET' | 'MOTION' | 'SENSOR' | 'AI';
 
 export const CLASS_LABEL: Record<DefectClass, string> = {
-  WOOD: 'Wood stock', DIM: 'Dimensions', FINISH: 'Finish', MECH: 'Mechanical', COUNT: 'Piece count', PACK: 'Packing & label',
+  WOOD: 'Board stock', DIM: 'Dimensions', FINISH: 'Finish', MECH: 'Mechanical', COUNT: 'Piece count', PACK: 'Packing & label',
   SOLDER: 'Solder joints', COMP: 'Components', ELEC: 'Electrical', FW: 'Firmware', LED: 'LEDs', BT: 'Bluetooth', RF: 'RF',
   GNSS: 'GNSS', NET: 'Cellular', BATT: 'Battery',
   COAT: 'Coatings', SEAL: 'Sealing (IP67)', SHOCK: 'Shock & vibration', SEC: 'Crypto keys',
@@ -123,6 +123,12 @@ export interface Station {
   aids?: { stations: StationId[]; mult: number };
   /** Electronics are sealed in from here on (see POTTED_CLASSES). */
   seals?: boolean;
+  /** Parts and consumables used here, in dollars per set started (the board stock itself is the material's cost). */
+  cost?: number;
+  /** What the parts are, for the cost breakdown. */
+  parts?: string;
+  /** Only on the route when the board is made of one of these (absent = every material). */
+  materials?: readonly MaterialId[];
 }
 
 type Defs = [code: string, label: string, cls: DefectClass][];
@@ -131,7 +137,7 @@ type Defs = [code: string, label: string, cls: DefectClass][];
  * Station prices below are in classic-line dollars; equipment for a higher
  * tier costs this many times more, in step with what that tier earns.
  */
-export const TIER_PRICE = [1, 3, 10, 30, 80] as const;
+export const TIER_PRICE = [1, 3, 10, 30, 150] as const;
 
 const proc = (id: string, name: string, icon: string, area: Area, tier: number, baseDefect: number, does: string, defs: Defs, extra: Partial<Station> = {}): Station => ({
   id, name, icon, area, tier, kind: 'process', does, baseDefect, defects: defs.map(([code, label, cls]) => ({ code, label, cls })), ...extra,
@@ -154,21 +160,50 @@ const aid = (id: string, name: string, icon: string, area: Area, tier: number, p
 /** Every station, in process order. */
 export const STATIONS: readonly Station[] = [
   // Board shop: the classic set's wooden board.
-  proc('SOURCE', 'Sourcing', '🪵', 'WOOD', 0, 0.02, 'Receive hardwood blanks, checkers, dice and hinges', [
+  proc('SOURCE', 'Board stock', '🪵', 'WOOD', 0, 0.012, 'Receive and inspect the board stock: walnut boards, resin, billet or stone', [
     ['WARPED_STOCK', 'Warped stock', 'WOOD'], ['CRACKED_BLANK', 'Cracked blank', 'WOOD']]),
   test('MOIST', 'Moisture meter', '💧', 'WOOD', 0, 500, 'Pin-meter every blank: kiln-dried stock only', { WOOD: 0.55 },
     [r('Moisture', '%', 6, 9, 7.5, 0.5)], 0.003),
-  proc('CNC', 'CNC routing', '⚙️', 'WOOD', 0, 0.025, 'Mill the board panels, the playing field and the hinge pockets', [
-    ['OUT_OF_TOLERANCE', 'Out of tolerance', 'DIM'], ['TOOL_CHATTER', 'Tool chatter', 'FINISH']]),
+  // The stock becomes a board blank a different way for each material.
+  proc('KILN', 'Kiln drying', '🔥', 'WOOD', 0, 0.004, 'Dry the walnut to 7% moisture', [['CASE_HARDEN', 'Case-hardened board', 'WOOD']],
+    { cost: 0.4, parts: 'kiln energy', materials: ['wood', 'bamboo', 'mahogany'] }),
+  proc('GLUE', 'Panel glue-up', '🪢', 'WOOD', 0, 0.005, 'Edge-glue and clamp the board panels', [['GLUE_LINE', 'Open glue line', 'WOOD']],
+    { cost: 0.3, parts: 'PVA glue', materials: ['wood', 'bamboo', 'mahogany'] }),
+  proc('RESIN', 'Polymer compounding', '🧪', 'WOOD', 0, 0.007, 'Melt-blend ABS pellets with pigment and UV stabiliser', [
+    ['RESIN_CONTAM', 'Contaminated resin', 'WOOD'], ['COLOUR_OFF', 'Colour off-shade', 'FINISH']], { cost: 0.8, parts: 'pigment, UV stabiliser', materials: ['plastic'] }),
+  proc('MOULD', 'Injection moulding', '🏭', 'WOOD', 0, 0.008, 'Mould the board halves in a 2-cavity tool', [
+    ['SHORT_SHOT', 'Short shot', 'DIM'], ['SINK_MARK', 'Sink marks', 'FINISH']], { cost: 0.6, parts: 'press time, tool wear', materials: ['plastic'] }),
+  proc('BILLET', 'Billet saw', '🪚', 'WOOD', 0, 0.006, 'Saw the 6061 billet into case plates and stress-relieve them', [
+    ['POROSITY', 'Billet porosity', 'WOOD'], ['PLATE_BOW', 'Bowed plate', 'DIM']], { cost: 1, parts: 'saw blades, furnace', materials: ['metal'] }),
+  proc('SLAB', 'Stone slabbing', '🪨', 'WOOD', 0, 0.01, 'Wire-saw the malachite and onyx, then lap the slabs flat', [
+    ['FISSURE', 'Hidden fissure', 'WOOD'], ['SLAB_CHIP', 'Chipped slab', 'FINISH']], { cost: 6, parts: 'diamond wire, lapping grit', materials: ['gemstone'] }),
+  proc('LAYUP', 'Prepreg layup', '🧵', 'WOOD', 0, 0.012, 'Lay up the carbon prepreg plies and cure them under vacuum', [
+    ['DELAMINATION', 'Delaminated plies', 'WOOD'], ['RESIN_STARVED', 'Dry, resin-starved patch', 'FINISH']], { cost: 5, parts: 'vacuum bags, release film, cure energy', materials: ['carbon'] }),
+  proc('CNC', 'CNC routing', '⚙️', 'WOOD', 0, 0.02, 'Mill the board panels, the playing field and the hinge pockets', [
+    ['OUT_OF_TOLERANCE', 'Out of tolerance', 'DIM'], ['TOOL_CHATTER', 'Tool chatter', 'FINISH']], { cost: 0.3, parts: 'cutters' }),
   test('CMM', 'Coordinate measuring machine', '📐', 'WOOD', 0, 1200, 'Probe flatness, pocket depth and hinge bores', { DIM: 0.75 },
     [r('Flatness', 'mm', null, 0.3, 0.12, 0.05, 2), r('Pocket depth', 'mm', 5.9, 6.1, 6, 0.03, 2)], 0.004),
-  proc('CARVE', 'Carving', '🪚', 'WOOD', 0, 0.03, 'Carve the 24 points and set the contrasting inlay', [
-    ['INLAY_GAP', 'Inlay gap', 'FINISH'], ['TEAR_OUT', 'Tear-out', 'WOOD']]),
-  aid('CLEANRM', 'Clean spray room', '🌬️', 'WOOD', 0, 900, 'Filtered, positive-pressure booth for finishing', ['FINISH'], 0.6),
-  proc('FINISH', 'Finishing', '🎨', 'WOOD', 0, 0.02, 'Sand, stain and lacquer the board', [
-    ['FINISH_RUN', 'Lacquer run', 'FINISH'], ['DUST_NIB', 'Dust in finish', 'FINISH']]),
+  proc('CARVE', 'Carving', '🪚', 'WOOD', 0, 0.024, 'Carve the 24 points and set the contrasting inlay', [
+    ['INLAY_GAP', 'Inlay gap', 'FINISH'], ['TEAR_OUT', 'Tear-out', 'WOOD']], { cost: 0.9, parts: 'inlay veneer' }),
+  proc('SAND', 'Sanding', '🧽', 'WOOD', 0, 0.004, 'Sand to 320 grit and tack off the dust', [['SAND_THROUGH', 'Sanded through the veneer', 'FINISH']],
+    { cost: 0.3, parts: 'abrasives', materials: ['wood', 'bamboo', 'mahogany', 'metal', 'gemstone', 'carbon'] }),
+  proc('PAINT', 'Point painting', '🖌️', 'WOOD', 0, 0.006, 'Mask and spray the 24 points in two colours', [
+    ['PAINT_BLEED', 'Paint bled under the mask', 'FINISH'], ['WRONG_COLOUR', 'Points in the wrong colour', 'FINISH']], { cost: 0.8, parts: 'paint, masking film' }),
+  aid('CLEANRM', 'Clean spray room', '🌬️', 'WOOD', 0, 900, 'Filtered, positive-pressure booth for finishing', ['FINISH', 'PAINT'], 0.6),
+  proc('FINISH', 'Finishing', '🎨', 'WOOD', 0, 0.016, 'Stain and lacquer the board (anodise or polish for metal and stone)', [
+    ['FINISH_RUN', 'Lacquer run', 'FINISH'], ['DUST_NIB', 'Dust in finish', 'FINISH']], { cost: 1.2, parts: 'stain, lacquer' }),
   test('VISION', 'Finish vision system', '📷', 'WOOD', 0, 1500, 'Line-scan camera grades the lacquer and the inlay', { FINISH: 0.7, WOOD: 0.3 },
     [r('Gloss', 'GU', 80, null, 88, 2.5, 0), r('Blemishes', '', null, 2, 0.4, 0.5, 0)], 0.006),
+
+  // The pieces and the hardware, made or bought in alongside the board.
+  proc('CHECKERS', 'Checker moulding', '⚪', 'WOOD', 0, 0.006, 'Mould and polish the 30 checkers in two colours', [
+    ['CHIPPED_CHECKER', 'Chipped checker', 'FINISH'], ['CHECKER_SHORT', 'Checker set short', 'COUNT']], { cost: 2.4, parts: '30 checkers' }),
+  proc('DICE', 'Dice & cube', '🎲', 'WOOD', 0, 0.004, 'Tumble the 4 dice and the doubling cube, fill the pips', [
+    ['LOADED_DIE', 'Unbalanced die', 'DIM'], ['PIP_MISS', 'Pip not filled', 'FINISH']], { cost: 0.9, parts: '4 dice, doubling cube' }),
+  proc('FASTEN', 'Hardware kitting', '🔩', 'WOOD', 0, 0.004, 'Kit the hinges, latch and 8 brass screws for each set', [
+    ['WRONG_SCREW', 'Wrong screw in the kit', 'MECH'], ['LATCH_MISSING', 'Latch missing from the kit', 'COUNT']], { cost: 1.6, parts: 'hinges, latch, screws' }),
+  proc('FELT', 'Felt & cups', '🟩', 'WOOD', 0, 0.004, 'Line the case with felt and make the 2 dice cups', [
+    ['FELT_BUBBLE', 'Felt bubble', 'FINISH'], ['CUP_MISSING', 'Dice cup missing', 'COUNT']], { cost: 0.7, parts: 'felt, leather cups' }),
 
   // SMT / PCBA: the electronics under the smart board.
   aid('ESD', 'ESD-safe floor', '🧤', 'PCBA', 1, 1800, 'Conductive floor, ionisers and wrist-strap checkers', ['KIT', 'PASTE', 'PNP', 'REFLOW', 'THT', 'DEPANEL', 'FLASH'], 0.8),
@@ -176,20 +211,20 @@ export const STATIONS: readonly Station[] = [
   proc('KIT', 'Kitting', '🧾', 'PCBA', 1, 0.003, 'Kit reels and trays for the build, verify part numbers', [
     ['WRONG_REEL', 'Wrong reel loaded', 'COMP'], ['MSL_EXPOSED', 'Moisture-exposed part', 'SOLDER']]),
   proc('PASTE', 'Solder paste print', '🖨️', 'PCBA', 1, 0.006, 'Stencil-print lead-free paste onto the panel', [
-    ['INSUFFICIENT_PASTE', 'Insufficient paste', 'SOLDER'], ['PASTE_BRIDGE', 'Paste bridge', 'SOLDER']]),
+    ['INSUFFICIENT_PASTE', 'Insufficient paste', 'SOLDER'], ['PASTE_BRIDGE', 'Paste bridge', 'SOLDER']], { cost: 0.3, parts: 'solder paste' }),
   test('SPI', '3D solder paste inspection', '🔍', 'PCBA', 1, 2500, 'Measure paste height and volume on every pad', { SOLDER: 0.55 },
     [r('Paste height', 'µm', 100, 160, 128, 8, 0), r('Volume', '%', 70, 130, 101, 7, 0)]),
   proc('PNP', 'Pick and place', '🤖', 'PCBA', 1, 0.005, 'Place the MCU, the BLE radio and 24 LED drivers', [
-    ['MISSING_PART', 'Missing part', 'COMP'], ['REVERSED_POLARITY', 'Reversed polarity', 'COMP']]),
+    ['MISSING_PART', 'Missing part', 'COMP'], ['REVERSED_POLARITY', 'Reversed polarity', 'COMP']], { cost: 6, parts: 'MCU, BLE radio, LED drivers' }),
   aid('N2', 'Nitrogen reflow', '🫧', 'PCBA', 1, 3000, 'N₂ atmosphere in the oven: shinier, stronger joints', ['REFLOW'], 0.5),
   proc('REFLOW', 'Reflow oven', '🔥', 'PCBA', 1, 0.006, '10-zone convection reflow, 245 °C peak', [
-    ['COLD_JOINT', 'Cold joint', 'SOLDER'], ['TOMBSTONE', 'Tombstoned part', 'SOLDER'], ['BGA_VOID', 'BGA voiding', 'SOLDER']]),
+    ['COLD_JOINT', 'Cold joint', 'SOLDER'], ['TOMBSTONE', 'Tombstoned part', 'SOLDER'], ['BGA_VOID', 'BGA voiding', 'SOLDER']], { cost: 0.2, parts: 'nitrogen' }),
   test('AOI', 'Automated optical inspection', '👁️', 'PCBA', 1, 3000, 'Camera checks every joint, part and polarity mark', { SOLDER: 0.65, COMP: 0.7 },
     [r('Joints flagged', '', null, 0, 0, 0, 0)], 0.008),
   test('XRAY', 'X-ray inspection', '☢️', 'PCBA', 1, 6000, 'Looks through the BGA for voids and bridges', { SOLDER: 0.6 },
     [r('BGA voiding', '%', null, 25, 9, 4, 0)]),
   proc('THT', 'Selective solder', '♨️', 'PCBA', 1, 0.003, 'Solder the USB-C, battery connector and buzzer', [
-    ['DRY_JOINT', 'Dry joint', 'SOLDER'], ['SOLDER_BALL', 'Solder ball short', 'ELEC']]),
+    ['DRY_JOINT', 'Dry joint', 'SOLDER'], ['SOLDER_BALL', 'Solder ball short', 'ELEC']], { cost: 1, parts: 'USB-C, connectors, buzzer' }),
   proc('DEPANEL', 'Depanel router', '✂️', 'PCBA', 1, 0.002, 'Route the boards out of the panel', [['MLCC_CRACK', 'Cracked capacitor', 'ELEC']]),
   test('ICT', 'In-circuit test', '🛏️', 'PCBA', 1, 4000, 'Bed of nails: every net, resistor and capacitor', { ELEC: 0.7, COMP: 0.6, SOLDER: 0.3 },
     [r('Shorts', '', null, 0, 0, 0, 0), r('Opens', '', null, 0, 0, 0, 0)]),
@@ -198,7 +233,7 @@ export const STATIONS: readonly Station[] = [
   test('BSCAN', 'Boundary scan', '🔗', 'PCBA', 1, 1500, 'JTAG chain test of the MCU and radio pins', { ELEC: 0.3, FW: 0.25 },
     [r('Chain length', 'bits', 1234, 1234, 1234, 0, 0)], 0.003),
   proc('FLASH', 'Flash & serialise', '💾', 'PCBA', 1, 0.0025, 'Program firmware, serial number and BLE keys', [
-    ['BAD_IMAGE', 'Bad firmware image', 'FW'], ['DUP_SERIAL', 'Duplicate serial', 'FW']]),
+    ['BAD_IMAGE', 'Bad firmware image', 'FW'], ['DUP_SERIAL', 'Duplicate serial', 'FW']], { cost: 0.1, parts: 'licence' }),
   test('FCT', 'Functional test', '🧪', 'PCBA', 1, undefined, 'Power rails, LEDs, buttons and the radio wake up', { ELEC: 0.5, FW: 0.5, COMP: 0.3, LED: 0.3 },
     [r('3V3 rail', 'V', 3.2, 3.4, 3.3, 0.02, 2), r('Boot', 'ms', null, 400, 210, 30, 0)]),
   test('BURNIN', 'Burn-in rack', '🌡️', 'PCBA', 1, 5000, '8 hours powered at 55 °C to shake out infant failures', { ELEC: 0.4, BATT: 0.35, LED: 0.25, SOLDER: 0.2 },
@@ -208,13 +243,13 @@ export const STATIONS: readonly Station[] = [
 
   // Smart board: the electronics go into the board.
   proc('LEDBAR', 'LED light pipes', '💡', 'SMART', 1, 0.004, 'Fit light pipes under the 24 points and the bar', [
-    ['LED_DEAD', 'Dead LED', 'LED'], ['PIPE_MISALIGN', 'Light pipe misaligned', 'LED']]),
+    ['LED_DEAD', 'Dead LED', 'LED'], ['PIPE_MISALIGN', 'Light pipe misaligned', 'LED']], { cost: 3, parts: '24 LEDs, light pipes' }),
   test('LEDTEST', 'LED spectrometer', '🌈', 'SMART', 1, 1500, 'Colour and brightness of every point', { LED: 0.8 },
     [r('Brightness', 'cd/m²', 180, 260, 220, 12, 0), r('Colour Δu′v′', '', null, 0.007, 0.003, 0.0012, 4)]),
   proc('HARNESS', 'Wire harness', '🔌', 'SMART', 1, 0.003, 'Route the harness, USB-C port and hinge flex cable', [
-    ['MISWIRE', 'Miswired harness', 'ELEC'], ['PINCHED_CABLE', 'Pinched flex cable', 'ELEC']]),
+    ['MISWIRE', 'Miswired harness', 'ELEC'], ['PINCHED_CABLE', 'Pinched flex cable', 'ELEC']], { cost: 1.5, parts: 'harness, flex cable' }),
   proc('BLE', 'Bluetooth module', '📶', 'SMART', 1, 0.0035, 'Fit the antenna, tune the match, store pairing keys', [
-    ['BT_FREQ_ERROR', 'Radio off frequency', 'RF'], ['PAIRING_FAIL', 'Will not pair', 'BT']]),
+    ['BT_FREQ_ERROR', 'Radio off frequency', 'RF'], ['PAIRING_FAIL', 'Will not pair', 'BT']], { cost: 2.5, parts: 'antenna, shield can' }),
   test('BTTEST', 'Bluetooth test', '📲', 'SMART', 1, 2000, 'Pair with a golden phone, read RSSI at 1 m', { BT: 0.8, RF: 0.25 },
     [r('Pairing', 's', null, 3, 1.2, 0.3), r('RSSI @1 m', 'dBm', -65, null, -52, 3, 0)]),
   test('RFTEST', 'RF test', '📻', 'SMART', 1, 4500, 'Conducted test: carrier frequency error, noise floor and TX power', { RF: 0.8, BT: 0.35 },
@@ -222,10 +257,10 @@ export const STATIONS: readonly Station[] = [
 
   // Tracker.
   proc('BATT', 'Battery pack', '🔋', 'TRACK', 2, 0.004, 'Spot-weld the cells, fit the BMS and fuel gauge', [
-    ['WEAK_WELD', 'Weak cell weld', 'BATT'], ['CELL_IMBALANCE', 'Cell imbalance', 'BATT']]),
+    ['WEAK_WELD', 'Weak cell weld', 'BATT'], ['CELL_IMBALANCE', 'Cell imbalance', 'BATT']], { cost: 7, parts: 'cells, BMS' }),
   proc('GNSSMOD', 'GNSS + LTE module', '🛰️', 'TRACK', 2, 0.004, 'Fit the GNSS/LTE-M module and the patch antenna', [
-    ['ANT_DETUNED', 'Antenna detuned', 'GNSS'], ['UFL_UNSEATED', 'U.FL not seated', 'RF']]),
-  proc('SIM', 'eSIM provisioning', '📇', 'TRACK', 2, 0.003, 'Download the eSIM profile, register on the network', [['PROVISION_FAIL', 'eSIM not provisioned', 'NET']]),
+    ['ANT_DETUNED', 'Antenna detuned', 'GNSS'], ['UFL_UNSEATED', 'U.FL not seated', 'RF']], { cost: 14, parts: 'GNSS/LTE-M module, patch antenna' }),
+  proc('SIM', 'eSIM provisioning', '📇', 'TRACK', 2, 0.003, 'Download the eSIM profile, register on the network', [['PROVISION_FAIL', 'eSIM not provisioned', 'NET']], { cost: 1.5, parts: 'eSIM profile' }),
   proc('TRKFW', 'Tracker firmware', '🗺️', 'TRACK', 2, 0.0025, 'Load geofence and tamper-alert firmware', [['GEOFENCE_BUG', 'Geofence firmware bug', 'FW']]),
   test('BATTEST', 'Battery test', '🪫', 'TRACK', 2, 3000, 'Charge, discharge and fuel-gauge accuracy', { BATT: 0.8 },
     [r('Capacity', 'mAh', 3200, null, 3420, 60, 0), r('Gauge error', '%', -3, 3, 0, 0.8)]),
@@ -242,14 +277,14 @@ export const STATIONS: readonly Station[] = [
 
   // Rugged case and protected electronics.
   proc('MACH', 'Case machining', '🏭', 'CASE', 3, 0.004, 'Machine the 6061 aluminium case halves', [
-    ['CASE_BURR', 'Burr on sealing face', 'SEAL'], ['CASE_OOT', 'Case out of tolerance', 'DIM']]),
-  proc('ANOD', 'Hard anodise', '🧪', 'CASE', 3, 0.0025, 'MIL-A-8625 Type III hard anodise, 50 µm', [['THIN_ANODISE', 'Anodise too thin', 'COAT']]),
+    ['CASE_BURR', 'Burr on sealing face', 'SEAL'], ['CASE_OOT', 'Case out of tolerance', 'DIM']], { cost: 18, parts: '6061 case stock' }),
+  proc('ANOD', 'Hard anodise', '🧪', 'CASE', 3, 0.0025, 'MIL-A-8625 Type III hard anodise, 50 µm', [['THIN_ANODISE', 'Anodise too thin', 'COAT']], { cost: 4, parts: 'anodise bath' }),
   test('SALT', 'Salt fog chamber', '🧂', 'CASE', 3, 5000, 'MIL-STD-810H method 509, coupons from each batch', { COAT: 0.8 },
     [r('Coating', 'µm', 40, null, 51, 3, 0), r('Corrosion spots', '', null, 0, 0, 0, 0)]),
   aid('PLASMA', 'Plasma treatment', '⚡', 'CASE', 3, 2500, 'Plasma-clean surfaces so coatings and gaskets stick', ['CONF', 'POT', 'GASKET'], 0.6),
-  proc('CONF', 'Conformal coating', '🖌️', 'CASE', 3, 0.0025, 'Spray conformal coat over the PCBA', [['COAT_SKIP', 'Coating skip', 'COAT']]),
-  proc('POT', 'Potting', '🫙', 'CASE', 3, 0.003, 'Pot the tracker and battery in epoxy (no rework after this)', [['POT_VOID', 'Void in potting', 'SHOCK']], { seals: true }),
-  proc('SECURE', 'Secure element', '🔐', 'CASE', 3, 0.002, 'Inject the tracker\'s crypto keys into the secure element', [['KEY_INJECT_FAIL', 'Key injection failed', 'SEC']]),
+  proc('CONF', 'Conformal coating', '🖌️', 'CASE', 3, 0.0025, 'Spray conformal coat over the PCBA', [['COAT_SKIP', 'Coating skip', 'COAT']], { cost: 1.5, parts: 'conformal coat' }),
+  proc('POT', 'Potting', '🫙', 'CASE', 3, 0.003, 'Pot the tracker and battery in epoxy (no rework after this)', [['POT_VOID', 'Void in potting', 'SHOCK']], { seals: true, cost: 3, parts: 'potting epoxy' }),
+  proc('SECURE', 'Secure element', '🔐', 'CASE', 3, 0.002, 'Inject the tracker\'s crypto keys into the secure element', [['KEY_INJECT_FAIL', 'Key injection failed', 'SEC']], { cost: 2, parts: 'secure element' }),
   test('CRYPTEST', 'Crypto attestation', '🗝️', 'CASE', 3, 3000, 'Challenge the secure element and verify the certificate chain', { SEC: 0.9 },
     [r('Attest', 'ms', null, 500, 180, 40, 0)], 0.002),
   test('TEMPEST', 'TEMPEST emission scan', '🕵️', 'CASE', 3, 12000, 'Scan for compromising emanations from the electronics', { SEC: 0.3, RF: 0.5, ELEC: 0.2 },
@@ -257,17 +292,17 @@ export const STATIONS: readonly Station[] = [
 
   // Mechatronics: magnets, gantry, sensors and the AI.
   proc('MAGNET', 'Magnet insertion', '🧲', 'MECHA', 4, 0.005, 'Press N52 magnets into all 30 checkers', [
-    ['MAG_POLARITY', 'Magnet upside down', 'MAGNET'], ['WEAK_MAGNET', 'Weak magnet', 'MAGNET']]),
+    ['MAG_POLARITY', 'Magnet upside down', 'MAGNET'], ['WEAK_MAGNET', 'Weak magnet', 'MAGNET']], { cost: 9, parts: '30 N52 magnets' }),
   test('MAGTEST', 'Magnet pull-force gauge', '🧷', 'MECHA', 4, 3000, 'Pull force and polarity of every checker', { MAGNET: 0.9 },
     [r('Pull force', 'N', 9, null, 11.5, 0.6), r('Polarity', '', 30, 30, 30, 0, 0)]),
   proc('GANTRY', 'XY gantry', '🏗️', 'MECHA', 4, 0.005, 'Build the belt-driven XY gantry under the playfield', [
-    ['BELT_SLACK', 'Belt slack', 'MOTION'], ['RAIL_MISALIGN', 'Rail misaligned', 'MOTION']]),
-  proc('STEPPER', 'Stepper drives', '🔄', 'MECHA', 4, 0.003, 'Fit the stepper motors and silent drivers', [['MOTOR_STALL', 'Motor stalls', 'MOTION']]),
-  proc('HALL', 'Hall-sensor array', '🧭', 'MECHA', 4, 0.003, 'Hall sensors under all 24 points and the bar', [['DEAD_SENSOR', 'Dead Hall sensor', 'SENSOR']]),
+    ['BELT_SLACK', 'Belt slack', 'MOTION'], ['RAIL_MISALIGN', 'Rail misaligned', 'MOTION']], { cost: 22, parts: 'rails, belts, carriage' }),
+  proc('STEPPER', 'Stepper drives', '🔄', 'MECHA', 4, 0.003, 'Fit the stepper motors and silent drivers', [['MOTOR_STALL', 'Motor stalls', 'MOTION']], { cost: 12, parts: '2 steppers, drivers' }),
+  proc('HALL', 'Hall-sensor array', '🧭', 'MECHA', 4, 0.003, 'Hall sensors under all 24 points and the bar', [['DEAD_SENSOR', 'Dead Hall sensor', 'SENSOR']], { cost: 6, parts: '26 Hall sensors' }),
   test('HALLTEST', 'Hall-array map test', '🗺️', 'MECHA', 4, 2500, 'Sweep a magnet over the board and map every sensor', { SENSOR: 0.85 },
     [r('Sensors OK', '', 26, null, 26, 0, 0)]),
-  proc('CAM', 'Dice camera', '🎥', 'MECHA', 4, 0.0025, 'Fit and focus the camera that reads the dice', [['CAM_FOCUS', 'Camera out of focus', 'SENSOR']]),
-  proc('NPU', 'AI module', '🧠', 'MECHA', 4, 0.0025, 'Fit the NPU and load the move-engine model', [['MODEL_MISMATCH', 'Wrong AI model build', 'AI']]),
+  proc('CAM', 'Dice camera', '🎥', 'MECHA', 4, 0.0025, 'Fit and focus the camera that reads the dice', [['CAM_FOCUS', 'Camera out of focus', 'SENSOR']], { cost: 7, parts: 'camera module' }),
+  proc('NPU', 'AI module', '🧠', 'MECHA', 4, 0.0025, 'Fit the NPU and load the move-engine model', [['MODEL_MISMATCH', 'Wrong AI model build', 'AI']], { cost: 28, parts: 'NPU module' }),
   proc('CALIB', 'Gantry calibration', '🎯', 'MECHA', 4, 0.004, 'Home the gantry and teach the 26 checker positions', [['CALIB_DRIFT', 'Calibration drift', 'MOTION']]),
   test('GANTRYT', 'Gantry repeatability', '📍', 'MECHA', 4, 5000, '1,000 moves, measure where each checker lands', { MOTION: 0.8 },
     [r('Repeatability', 'mm', null, 0.5, 0.21, 0.06, 2), r('Missed moves', '', null, 0, 0, 0, 0)]),
@@ -281,7 +316,7 @@ export const STATIONS: readonly Station[] = [
     [r('Games', '', 200, null, 200, 0, 0), r('Faults', '', null, 0, 0, 0, 0)], 0.003),
 
   // Assembly.
-  proc('ASSY', 'Assembly', '🔩', 'ASSY', 0, 0.02, 'Fit hinges and latch; add 30 checkers, 4 dice, the cube and 2 cups', [
+  proc('ASSY', 'Assembly', '🔧', 'ASSY', 0, 0.016, 'Fit hinges and latch; add 30 checkers, 4 dice, the cube and 2 cups', [
     ['MISSING_PIECE', 'Missing piece', 'COUNT'], ['HINGE_MISALIGN', 'Hinge misaligned', 'MECH']]),
   test('WEIGH', 'Checkweigher', '⚖️', 'ASSY', 0, 800, 'Weigh each set: a missing checker shows', { COUNT: 0.8 },
     [r('Weight', 'kg', 2.38, 2.46, 2.42, 0.01, 3)], 0.004),
@@ -291,15 +326,15 @@ export const STATIONS: readonly Station[] = [
   // Sealing the rugged case.
   aid('ROBOGLUE', 'Robot dispenser', '🦾', 'SEAL', 3, 4000, '6-axis robot lays the gasket bead', ['GASKET'], 0.5),
   proc('GASKET', 'Gasket dispensing', '➰', 'SEAL', 3, 0.006, 'Dispense the form-in-place silicone gasket', [
-    ['GASKET_GAP', 'Gap in gasket', 'SEAL'], ['BEAD_BREAK', 'Broken gasket bead', 'SEAL']]),
+    ['GASKET_GAP', 'Gap in gasket', 'SEAL'], ['BEAD_BREAK', 'Broken gasket bead', 'SEAL']], { cost: 1.2, parts: 'silicone' }),
   test('GASKTEST', 'Gasket compression test', '🗜️', 'SEAL', 3, 2500, 'Compression and set of the gasket bead', { SEAL: 0.5 },
     [r('Compression', '%', 20, 35, 27, 2.5, 0), r('Bead width', 'mm', 2.6, 3.4, 3, 0.12, 2)]),
-  proc('VENT', 'Vent membrane', '🫁', 'SEAL', 3, 0.0025, 'Fit the ePTFE pressure-equalising vent', [['VENT_TORN', 'Torn vent membrane', 'SEAL']]),
+  proc('VENT', 'Vent membrane', '🫁', 'SEAL', 3, 0.0025, 'Fit the ePTFE pressure-equalising vent', [['VENT_TORN', 'Torn vent membrane', 'SEAL']], { cost: 1.5, parts: 'ePTFE vent' }),
   aid('SMARTDRV', 'Smart torque drivers', '🪛', 'SEAL', 3, 1500, 'Drivers that log every screw and refuse a bad one', ['TORQUE'], 0.4),
   proc('TORQUE', 'Case closing', '🔧', 'SEAL', 3, 0.003, 'Torque 12 case screws with threadlocker', [
-    ['UNDER_TORQUE', 'Screw under-torqued', 'SEAL'], ['STRIPPED_THREAD', 'Stripped thread', 'MECH']]),
-  proc('LATCH', 'Rugged latches', '🔒', 'SEAL', 3, 0.0025, 'Fit the latches, hinges and lanyard points', [['LATCH_LOOSE', 'Loose latch', 'SHOCK']]),
-  proc('FOAM', 'Foam inserts', '🧽', 'SEAL', 3, 0.002, 'Cut-and-pluck foam that holds every piece', [['FOAM_MISCUT', 'Foam miscut', 'COUNT']]),
+    ['UNDER_TORQUE', 'Screw under-torqued', 'SEAL'], ['STRIPPED_THREAD', 'Stripped thread', 'MECH']], { cost: 0.5, parts: '12 screws, threadlocker' }),
+  proc('LATCH', 'Rugged latches', '🔒', 'SEAL', 3, 0.0025, 'Fit the latches, hinges and lanyard points', [['LATCH_LOOSE', 'Loose latch', 'SHOCK']], { cost: 5, parts: 'rugged latches, hinges' }),
+  proc('FOAM', 'Foam inserts', '🧽', 'SEAL', 3, 0.002, 'Cut-and-pluck foam that holds every piece', [['FOAM_MISCUT', 'Foam miscut', 'COUNT']], { cost: 2.5, parts: 'foam' }),
 
   // Environmental lab.
   test('PRESS', 'Pressure chamber', '🎈', 'ENV', 3, 4000, 'Pressure-decay leak test at 300 mbar', { SEAL: 0.7 },
@@ -330,8 +365,8 @@ export const STATIONS: readonly Station[] = [
 
   // Pack and ship.
   aid('LASER', 'Laser marking', '🔦', 'PACK', 0, 1200, 'Laser-mark serials and barcodes: no labels to peel or swap', ['PACK'], 0.6),
-  proc('PACK', 'Pack & label', '📦', 'PACK', 0, 0.015, 'Box, label and scan each set for shipping', [
-    ['LABEL_MISMATCH', 'Label mismatch', 'PACK'], ['BOX_DAMAGE', 'Box damage', 'PACK']]),
+  proc('PACK', 'Pack & label', '📦', 'PACK', 0, 0.012, 'Box, label and scan each set for shipping', [
+    ['LABEL_MISMATCH', 'Label mismatch', 'PACK'], ['BOX_DAMAGE', 'Box damage', 'PACK']], { cost: 0.9, parts: 'box, insert, label' }),
   test('LABELV', 'Label verifier', '🏷️', 'PACK', 0, 700, 'Grade the barcode and match it to the serial', { PACK: 0.6 },
     [r('Barcode grade', '', 3, null, 3.6, 0.2)], 0.003),
   test('DROP', 'Packaged drop test', '📉', 'PACK', 0, 1500, 'ISTA 3A drops on sampled boxes', { PACK: 0.4, SHOCK: 0.2 },
@@ -348,10 +383,28 @@ export const SHOP_STATIONS: readonly Station[] = STATIONS.filter((s) => s.price 
 export const DEFECT_LABEL: Record<string, string> = Object.fromEntries(STATIONS.flatMap((s) => s.defects.map((d) => [d.code, d.label])));
 
 /** The stations a run of `product` goes through, given the stations bought. */
-export function routeFor(product: ProductId, installed: readonly StationId[]): Station[] {
+export function routeFor(product: ProductId, installed: readonly StationId[], material: MaterialId = 'wood'): Station[] {
   const tier = PRODUCT[product].tier;
-  return STATIONS.filter((s) => s.tier <= tier && (s.price === undefined || installed.includes(s.id)));
+  return STATIONS.filter(
+    (s) => s.tier <= tier && (s.price === undefined || installed.includes(s.id)) && (!s.materials || s.materials.includes(material)),
+  );
 }
+
+/**
+ * The seven-station classic line that clients from before products and routes
+ * ran: a run start that names no route went down this one.
+ */
+export const LEGACY_ROUTE: readonly StationId[] = ['SOURCE', 'CNC', 'CARVE', 'FINISH', 'ASSY', 'TEST', 'PACK'];
+
+/** Parts and consumables of a route, per set (before tariffs and deals). */
+export const partsCost = (route: readonly Station[]) => route.reduce((sum, s) => sum + (s.cost ?? 0), 0);
+
+/**
+ * What a set sells for, before lean and the material's premium: the product's
+ * margin plus the parts of its basic walnut build, so the parts are paid back
+ * on every set shipped (and lost on every set scrapped).
+ */
+export const basePrice = (product: ProductId) => PRODUCT[product].margin + Math.round(partsCost(routeFor(product, [], 'wood')));
 
 /** Line settings before any upgrade. */
 export const BASE = {
@@ -368,6 +421,9 @@ export const BASE = {
   packCheck: 0,
   /** Best catch chance any one test station can reach. */
   maxDetect: 0.95,
+  /** From this week on the rework crew falls behind the worn-out line: each week it saves this share of what it saved the week before. */
+  fatigueFrom: 30,
+  fatigue: 0.97,
   /** Failure rate over the last LOOKBACK_LOTS lots that shuts the factory down. */
   shutdownPct: 20,
   /** Failure rate that raises the quality warning alarm. */
@@ -377,13 +433,13 @@ export const BASE = {
 } as const;
 
 export const LOOKBACK_LOTS = 3;
-/** A kaizen card is offered after every this many lots. */
-export const KAIZEN_EVERY = 3;
+/** An upgrade card (a kaizen, in the code and the MES) is offered after every this many weeks. */
+export const KAIZEN_EVERY = 2;
 
 // ---- permanent upgrades (bought with capital after a shutdown) -------------
 
 export type UpgradeId =
-  | 'sourcing' | 'cnc' | 'carving' | 'finishing' | 'assembly' | 'firmware' | 'quality' | 'packaging' | 'lean'
+  | 'sourcing' | 'cnc' | 'carving' | 'finishing' | 'assembly' | 'pieces' | 'firmware' | 'quality' | 'packaging' | 'lean'
   | 'electronics' | 'sealing' | 'mechatronics';
 
 export interface Upgrade {
@@ -402,18 +458,19 @@ export interface Upgrade {
 export const MAX_LEVEL = 5;
 
 export const UPGRADES: readonly Upgrade[] = [
-  { id: 'sourcing', name: 'Kiln-dried hardwood supplier', icon: '🪵', perLevel: 'Sourcing defects −15%', baseCost: 300, tier: 0, cut: { stations: ['SOURCE'], mult: 0.85 } },
+  { id: 'sourcing', name: 'Kiln-dried hardwood supplier', icon: '🪵', perLevel: 'Stock and blank-making defects −15%', baseCost: 300, tier: 0, cut: { stations: ['SOURCE', 'KILN', 'GLUE', 'RESIN', 'MOULD', 'BILLET', 'LAYUP', 'SLAB'], mult: 0.85 } },
   { id: 'cnc', name: 'Carbide tooling + tool-wear monitoring', icon: '⚙️', perLevel: 'CNC defects −18%', baseCost: 350, tier: 0, cut: { stations: ['CNC'], mult: 0.82 } },
   { id: 'carving', name: 'Carving & inlay automation', icon: '🪚', perLevel: 'Carving defects −18%', baseCost: 400, tier: 0, cut: { stations: ['CARVE'], mult: 0.82 } },
-  { id: 'finishing', name: 'Spray booth + dust control', icon: '🎨', perLevel: 'Finishing defects −18%', baseCost: 300, tier: 0, cut: { stations: ['FINISH'], mult: 0.82 } },
+  { id: 'finishing', name: 'Spray booth + dust control', icon: '🎨', perLevel: 'Sanding, painting and finishing defects −18%', baseCost: 300, tier: 0, cut: { stations: ['FINISH', 'SAND', 'PAINT'], mult: 0.82 } },
   { id: 'assembly', name: 'Poka-yoke assembly jigs', icon: '🔩', perLevel: 'Assembly defects −18%', baseCost: 300, tier: 0, cut: { stations: ['ASSY'], mult: 0.82 } },
+  { id: 'pieces', name: 'Piece shop process control', icon: '♟️', perLevel: 'Checker, dice, hardware and lining defects −18%', baseCost: 300, tier: 0, cut: { stations: ['CHECKERS', 'DICE', 'FASTEN', 'FELT'], mult: 0.82 } },
   { id: 'firmware', name: 'Test station firmware', icon: '🔬', perLevel: 'Every test station catches +6% more, false fails −30%', baseCost: 450, tier: 0 },
   { id: 'quality', name: 'Quality system (SPC, training)', icon: '📈', perLevel: 'Rework saves +8% more sets; defect rates climb 4% slower', baseCost: 500, tier: 0 },
   { id: 'packaging', name: 'Packaging & labelling automation', icon: '📦', perLevel: 'Packing defects −20%; label scan catches +15%', baseCost: 300, tier: 0, cut: { stations: ['PACK'], mult: 0.8 } },
   { id: 'lean', name: 'Lean line balancing', icon: '⏱️', perLevel: '+1 set per lot, +8% margin per set', baseCost: 600, tier: 0 },
   { id: 'electronics', name: 'Electronics process control', icon: '🔌', perLevel: 'SMT, smart-board and tracker defects −15%', baseCost: 3000, tier: 1, cut: { areas: ['PCBA', 'SMART', 'TRACK'], mult: 0.85 } },
   { id: 'sealing', name: 'Rugged build discipline', icon: '🛡️', perLevel: 'Case and sealing defects −15%', baseCost: 40000, tier: 3, cut: { areas: ['CASE', 'SEAL'], mult: 0.85 } },
-  { id: 'mechatronics', name: 'Mechatronics engineering', icon: '🧲', perLevel: 'Magnet, gantry, sensor and AI defects −15%', baseCost: 150000, tier: 4, cut: { areas: ['MECHA'], mult: 0.85 } },
+  { id: 'mechatronics', name: 'Mechatronics engineering', icon: '🧲', perLevel: 'Magnet, gantry, sensor and AI defects −15%', baseCost: 300000, tier: 4, cut: { areas: ['MECHA'], mult: 0.85 } },
 ];
 
 export const UPGRADE: Record<UpgradeId, Upgrade> = Object.fromEntries(UPGRADES.map((u) => [u.id, u])) as Record<UpgradeId, Upgrade>;
@@ -478,3 +535,460 @@ export const KAIZENS: readonly Kaizen[] = [
 ];
 
 export const KAIZEN: Record<KaizenId, Kaizen> = Object.fromEntries(KAIZENS.map((k) => [k.id, k])) as Record<KaizenId, Kaizen>;
+
+// ---- materials: what the board and case are made of, picked week by week ----
+
+export type MaterialId = 'wood' | 'bamboo' | 'mahogany' | 'plastic' | 'metal' | 'carbon' | 'gemstone';
+/** A workshop is the machine at a station: its id is the station's. */
+export type WorkshopId = StationId;
+
+export interface Material {
+  id: MaterialId;
+  name: string;
+  icon: string;
+  blurb: string;
+  /** One-off cost to qualify the material (0 = you start with it). */
+  unlockCost: number;
+  /** Added to the sale price of each set shipped. */
+  price: number;
+  /** Material bought for each set started, shipped or not. */
+  cost: number;
+  /** Factor on sets made per week. */
+  throughput: number;
+  /** Factor on the board-shop stations' defect rates. */
+  boardDefects: number;
+  /** Workshop machines it needs, at least this Mk. */
+  needs: { workshop: WorkshopId; mk: number }[];
+}
+
+export const MATERIALS: readonly Material[] = [
+  {
+    id: 'wood', name: 'Walnut', icon: '🪵', unlockCost: 0, price: 6, cost: 6, throughput: 1, boardDefects: 1, needs: [],
+    blurb: 'The classic. Warps and cracks now and then.',
+  },
+  {
+    id: 'bamboo', name: 'Laminated bamboo', icon: '🎍', unlockCost: 2500, price: -2, cost: 3, throughput: 1.15, boardDefects: 1.15, needs: [],
+    blurb: 'Cheap and quick to machine, a little more scrap, sells for slightly less.',
+  },
+  {
+    id: 'mahogany', name: 'Mahogany & maple', icon: '🌰', unlockCost: 15000, price: 20, cost: 14, throughput: 0.95, boardDefects: 1.1,
+    needs: [{ workshop: 'KILN', mk: 2 }],
+    blurb: 'A premium hardwood set. Needs slow, careful drying.',
+  },
+  {
+    id: 'plastic', name: 'Moulded polymer', icon: '🧴', unlockCost: 6000, price: -4, cost: 2, throughput: 1.4, boardDefects: 0.7,
+    needs: [{ workshop: 'MOULD', mk: 2 }],
+    blurb: '40% more sets a week and fewer cracks, but each set sells for less.',
+  },
+  {
+    id: 'metal', name: 'Anodised aluminium', icon: '🥈', unlockCost: 40000, price: 50, cost: 20, throughput: 0.8, boardDefects: 0.85,
+    needs: [{ workshop: 'BILLET', mk: 2 }, { workshop: 'CNC', mk: 2 }, { workshop: 'FINISH', mk: 2 }],
+    blurb: 'Sells well and machines cleanly, but slower to cut and finish.',
+  },
+  {
+    id: 'carbon', name: 'Carbon fibre', icon: '🏁', unlockCost: 150000, price: 130, cost: 45, throughput: 0.7, boardDefects: 1.25,
+    needs: [{ workshop: 'LAYUP', mk: 2 }, { workshop: 'CNC', mk: 2 }, { workshop: 'FINISH', mk: 2 }],
+    blurb: 'Light, stiff and expensive. Slow to lay up and cure, and plies can delaminate.',
+  },
+  {
+    id: 'gemstone', name: 'Malachite & onyx', icon: '💎', unlockCost: 300000, price: 220, cost: 90, throughput: 0.5, boardDefects: 1.6,
+    needs: [{ workshop: 'SLAB', mk: 2 }, { workshop: 'CNC', mk: 3 }, { workshop: 'CARVE', mk: 3 }, { workshop: 'FINISH', mk: 2 }],
+    blurb: 'A luxury set. Half the output, brittle, and every scrapped blank is $90 gone.',
+  },
+];
+
+/**
+ * Board materials and part options are stock in house: a shutdown clears them
+ * out. One the plant has qualified before is restocked for this share of its price.
+ */
+export const RESTOCK = 0.25;
+
+export const MATERIAL: Record<MaterialId, Material> = Object.fromEntries(MATERIALS.map((m) => [m.id, m])) as Record<MaterialId, Material>;
+export const MATERIAL_IDS = MATERIALS.map((m) => m.id);
+
+// ---- workshops: machines with Mk tiers, like a crafting bench you level up ----
+
+export interface Workshop {
+  /** The station this machine stands at. */
+  id: WorkshopId;
+  /** Lowest product tier whose line has the station. */
+  tier: number;
+  /** The improvement (upgrade levels) that belongs to this workshop; its level is capped by the Mk. */
+  upgrade?: UpgradeId;
+  tiers: { name: string; cost: number; text: string }[];
+}
+
+export const MAX_MK = 3;
+
+type Tool = [name: string, text: string, cost?: number];
+/** A machine ladder; Mk II and III prices are in classic dollars, scaled by the product tier like station prices. */
+const ws = (id: WorkshopId, tier: number, upgrade: UpgradeId | undefined, ...tools: [Tool, Tool, Tool]): Workshop => ({
+  id, tier, upgrade,
+  tiers: tools.map(([name, text, cost = 0]) => ({ name, text, cost: cost * TIER_PRICE[tier] })),
+});
+
+export const WORKSHOPS: readonly Workshop[] = [
+  ws('SOURCE', 0, undefined, ['Hand goods-in', 'Count and eyeball'], ['Barcoded goods-in', 'Every lot traced to its supplier', 4000], ['Automated store', 'Robot crane, first-in first-out', 250000]),
+  ws('KILN', 0, undefined, ['Solar kiln', 'Slow and weather-dependent'], ['Dehumidifier kiln', 'Dries mahogany without checking', 6000], ['Vacuum kiln', 'Days, not weeks', 300000]),
+  ws('MOULD', 0, undefined, ['Benchtop press', 'Prototype shots only'], ['120 t servo press', 'Production polymer boards', 5000], ['Two-shot hot-runner cell', 'Two colours in one shot', 400000]),
+  ws('BILLET', 0, undefined, ['Band saw', 'Rough cuts'], ['CNC plate saw', 'Square aluminium plates', 8000], ['Waterjet', 'Cuts any plate cold', 350000]),
+  ws('LAYUP', 0, undefined, ['Hand layup & oven', 'Samples only'], ['Vacuum-bag autoclave', 'Production carbon panels', 60000], ['Automated fibre placement', 'A robot lays every ply', 900000]),
+  ws('SLAB', 0, undefined, ['Wet tile saw', 'Small offcuts only'], ['Diamond wire saw', 'Slabs malachite and onyx', 120000], ['CNC lapping line', 'Mirror-flat slabs', 700000]),
+  ws('CNC', 0, 'cnc', ['Wood router', 'Cuts wood and bamboo'], ['Rigid gantry mill', 'Cuts aluminium and carbon too', 12000], ['5-axis diamond mill', 'Cuts stone and gem', 600000]),
+  ws('CARVE', 0, 'carving', ['Carving bench', 'Hand-carved points'], ['Laser engraver', 'Engraves any surface', 15000], ['Diamond-wire inlay cell', 'Inlays stone and gem', 500000]),
+  ws('SAND', 0, undefined, ['Orbital sanders', 'By hand'], ['Wide-belt sander', 'Flat every time', 5000], ['Robot sanding cell', 'Force-controlled, no sand-through', 280000]),
+  ws('PAINT', 0, undefined, ['Masking & spray gun', 'Two colours by hand'], ['Screen-print table', 'Prints the points', 7000], ['UV flatbed printer', 'Any artwork, cured instantly', 380000]),
+  ws('FINISH', 0, 'finishing', ['Spray booth', 'Stain and lacquer'], ['Anodise & polish line', 'Finishes metal, carbon and stone', 20000], ['Robotic finishing cell', 'Robot spraying, piano gloss', 900000]),
+  ws('CHECKERS', 0, undefined, ['Hand lathe', 'Turned one at a time'], ['Injection press & tumbler', 'Resin and metal checkers', 8000], ['Multi-cavity cell', '30 checkers a shot, inlaid', 450000]),
+  ws('DICE', 0, undefined, ['Tumbler', 'Rounded, hand-filled pips'], ['Precision CNC dice mill', 'Razor-edge casino dice', 6000], ['Laser-balanced dice cell', 'Every die weighed and trimmed', 320000]),
+  ws('FASTEN', 0, undefined, ['Parts bins', 'Kits picked by hand'], ['Pick-to-light kitting', 'Stainless hardware, no wrong screws', 5000], ['Vision kitting robot', 'Titanium kits counted by camera', 300000]),
+  ws('FELT', 0, undefined, ['Scissors & glue', 'Hand-cut lining'], ['Die cutter', 'Cuts microsuede cleanly', 4000], ['Laser cutter & laminator', 'Cuts and bonds leather', 260000]),
+  ws('ASSY', 0, 'assembly', ['Assembly bench', 'By hand'], ['Powered assembly line', 'Conveyor and torque tools', 15000], ['Cobot assembly cell', 'Collaborative robots fit the hinges and count the pieces', 1200000]),
+  ws('PACK', 0, 'packaging', ['Hand packing', 'Box and tape'], ['Auto bagger & labeller', 'Bags, boxes and labels', 10000], ['Robotic palletiser', 'Lights-out packing', 800000]),
+  ws('PNP', 1, undefined, ['Manual placer', 'Tweezers and a vacuum pen'], ['Mid-speed SMT line', '20,000 parts an hour', 9000], ['Dual-lane high-speed line', 'Two boards at once', 250000]),
+  ws('REFLOW', 1, undefined, ['5-zone oven', 'Air reflow'], ['10-zone nitrogen oven', 'Clean, shiny joints', 7000], ['Vapour-phase oven', 'No cold joints, no overheating', 200000]),
+  ws('BATT', 2, undefined, ['Manual spot welder', 'One tab at a time'], ['Laser tab welder', 'Consistent welds', 6000], ['Automated pack line', 'Welds, tests and labels packs', 150000]),
+  ws('MACH', 3, undefined, ['3-axis machining centre', 'Two set-ups a case'], ['5-axis machining centre', 'One set-up, tighter seals', 5000], ['Pallet-pool machining cell', 'Runs unattended', 90000]),
+  ws('GASKET', 3, undefined, ['Hand dispensing gun', 'Bead by eye'], ['XYZ dispenser', 'Programmed bead', 3000], ['6-axis dispensing robot', 'Vision-checked bead', 60000]),
+  ws('GANTRY', 4, undefined, ['Bench build', 'Squared by hand'], ['Jig-built gantry line', 'Laser-aligned rails', 2500], ['Robot gantry cell', 'Built and tested by robots', 40000]),
+  ws('MAGNET', 4, undefined, ['Arbor press', 'One magnet at a time'], ['Servo press', 'Force-monitored insertion', 2000], ['Auto magnet feeder', 'Polarity checked on every checker', 30000]),
+];
+
+export const WORKSHOP: Record<WorkshopId, Workshop> = Object.fromEntries(WORKSHOPS.map((w) => [w.id, w]));
+export type Mk = Partial<Record<WorkshopId, number>>;
+
+/** Each Mk above I: this many more sets a week (automation), and the workshop's own defects fall. */
+export const MK_THROUGHPUT = 0.01;
+export const MK_DEFECTS = 0.92;
+/** Improvement levels a workshop's Mk allows: Mk I 2, Mk II 4, Mk III 5. */
+export const improvementCap = (mk: number) => Math.min(MAX_LEVEL, 2 * mk);
+/** Upgrades tied to a workshop (their levels are capped by its Mk). */
+export const WORKSHOP_OF: Partial<Record<UpgradeId, WorkshopId>> = Object.fromEntries(WORKSHOPS.filter((w) => w.upgrade).map((w) => [w.upgrade, w.id]));
+
+// ---- the build spec: what each part of the set is made of ---------------------
+// The board's material is one choice (MATERIALS); these are the others. Every
+// slot belongs to the station that makes or kits that part, and its options
+// change that station's part cost and defects, the set's price and the sets a
+// week. The first option of each slot is the standard one every plant has.
+
+export type SlotId = 'points' | 'finish' | 'checkers' | 'dice' | 'hardware' | 'lining';
+export type OptionId = string;
+
+export interface PartOption {
+  id: OptionId;
+  slot: SlotId;
+  name: string;
+  icon: string;
+  blurb: string;
+  /** One-off cost to qualify it (0 = standard). */
+  unlockCost: number;
+  /** Added to the price of each set shipped. */
+  price: number;
+  /** Cost of the part per set started (replaces the station's standard part cost). */
+  cost: number;
+  /** Factor on sets a week. */
+  throughput: number;
+  /** Factor on the slot station's defects. */
+  defects: number;
+  needs: { workshop: WorkshopId; mk: number }[];
+}
+
+export const SLOTS: readonly { id: SlotId; name: string; station: StationId }[] = [
+  { id: 'points', name: 'Points', station: 'PAINT' },
+  { id: 'finish', name: 'Finish', station: 'FINISH' },
+  { id: 'checkers', name: 'Checkers', station: 'CHECKERS' },
+  { id: 'dice', name: 'Dice & cube', station: 'DICE' },
+  { id: 'hardware', name: 'Hardware', station: 'FASTEN' },
+  { id: 'lining', name: 'Lining & cups', station: 'FELT' },
+];
+
+const opt = (
+  slot: SlotId, id: string, name: string, icon: string, unlockCost: number, cost: number, price: number, throughput: number, defects: number,
+  blurb: string, ...needs: [WorkshopId, number][]
+): PartOption => ({ id, slot, name, icon, blurb, unlockCost, price, cost, throughput, defects, needs: needs.map(([workshop, mk]) => ({ workshop, mk })) });
+
+export const OPTIONS: readonly PartOption[] = [
+  opt('points', 'pt_spray', 'Sprayed paint', '🖌️', 0, 0.8, 0, 1, 1, 'Masked and sprayed in two colours.'),
+  opt('points', 'pt_screen', 'Screen print', '🖨️', 3000, 0.4, -1, 1.08, 0.85, 'Fast and repeatable, looks a little flat.', ['PAINT', 2]),
+  opt('points', 'pt_veneer', 'Veneer inlay', '🪵', 8000, 3, 9, 0.92, 1.3, 'Real inlaid points. Slow, and gaps show.', ['CARVE', 2]),
+  opt('points', 'pt_uv', 'UV-printed art', '🌈', 60000, 1.1, 5, 1.1, 0.6, 'Any artwork, cured in seconds.', ['PAINT', 3]),
+  opt('points', 'pt_stone', 'Stone inlay', '💠', 250000, 14, 40, 0.85, 1.5, 'Lapis and marble points set by hand.', ['CARVE', 3]),
+
+  opt('finish', 'fin_lacquer', 'Nitro lacquer', '🎨', 0, 1.2, 0, 1, 1, 'The classic sprayed lacquer.'),
+  opt('finish', 'fin_oil', 'Oil & wax', '🫙', 1000, 0.6, -1, 1.1, 0.8, 'Wipe on, wipe off. Quick and forgiving.'),
+  opt('finish', 'fin_poly', '2K polyurethane', '🧪', 9000, 2, 4, 0.95, 0.7, 'Tough and even, but a longer cure.', ['FINISH', 2]),
+  opt('finish', 'fin_cerakote', 'Ceramic coat', '🛡️', 45000, 4, 11, 0.95, 0.8, 'Scratch-proof ceramic. Suits metal and carbon.', ['FINISH', 2]),
+  opt('finish', 'fin_piano', 'Piano-gloss polyester', '🎹', 200000, 6, 18, 0.82, 1.35, 'Mirror gloss. Every speck of dust shows.', ['FINISH', 3]),
+
+  opt('checkers', 'ch_acrylic', 'Acrylic', '⚪', 0, 2.4, 0, 1, 1, 'Moulded acrylic, the standard.'),
+  opt('checkers', 'ch_wood', 'Turned boxwood', '🟤', 1500, 4, 6, 0.94, 1.2, 'Turned on the lathe. Slower, some chip.'),
+  opt('checkers', 'ch_urea', 'Tournament urea resin', '🔘', 7000, 3.5, 5, 1, 0.75, 'Dense, even and hard to chip.', ['CHECKERS', 2]),
+  opt('checkers', 'ch_alu', 'Machined aluminium', '🥏', 30000, 9, 18, 0.9, 0.9, 'Anodised in two colours.', ['CHECKERS', 2]),
+  opt('checkers', 'ch_pearl', 'Mother-of-pearl inlaid', '🦪', 220000, 24, 60, 0.82, 1.4, 'Each checker inlaid by hand.', ['CHECKERS', 3]),
+
+  opt('dice', 'di_acrylic', 'Acrylic dice', '🎲', 0, 0.9, 0, 1, 1, 'Tumbled dice with painted pips.'),
+  opt('dice', 'di_precision', 'Precision casino dice', '🎰', 5000, 3, 7, 1, 0.7, 'Razor edges, flush pips.', ['DICE', 2]),
+  opt('dice', 'di_brass', 'Brass dice', '🟡', 12000, 5, 11, 0.96, 1, 'Heavy turned brass.', ['DICE', 2]),
+  opt('dice', 'di_gem', 'Gemstone dice', '💎', 150000, 15, 38, 0.9, 1.5, 'Cut stone. Beautiful and brittle.', ['DICE', 3]),
+
+  opt('hardware', 'hw_brass', 'Brass hardware', '🔩', 0, 1.6, 0, 1, 1, 'Brass hinges, latch and screws.'),
+  opt('hardware', 'hw_steel', 'Zinc-plated steel', '⛓️', 600, 0.9, -2, 1, 1.2, 'Cheap, and it looks it.'),
+  opt('hardware', 'hw_stainless', 'Stainless steel', '⚙️', 7000, 3, 5, 1, 0.8, 'Never tarnishes.', ['FASTEN', 2]),
+  opt('hardware', 'hw_magnetic', 'Hidden magnetic latch', '🧲', 35000, 4.5, 10, 0.97, 0.9, 'No visible latch at all.', ['FASTEN', 2], ['CNC', 2]),
+  opt('hardware', 'hw_titanium', 'Titanium hardware', '🚀', 180000, 10, 24, 1, 0.7, 'Light, strong and expensive.', ['FASTEN', 3]),
+
+  opt('lining', 'ln_felt', 'Wool felt', '🟩', 0, 0.7, 0, 1, 1, 'Green felt and leatherette cups.'),
+  opt('lining', 'ln_cork', 'Cork', '🟫', 1800, 1.2, 3, 1, 1.1, 'A quiet, fast playing surface.'),
+  opt('lining', 'ln_suede', 'Microsuede', '🟪', 8000, 2, 5, 1, 0.9, 'Smooth and even.', ['FELT', 2]),
+  opt('lining', 'ln_leather', 'Full-grain leather', '👜', 120000, 7, 18, 0.94, 1.2, 'Stitched leather field and cups.', ['FELT', 3]),
+];
+
+export const OPTION: Record<OptionId, PartOption> = Object.fromEntries(OPTIONS.map((o) => [o.id, o]));
+/** Each slot's standard option. */
+export const STANDARD: Record<SlotId, OptionId> = Object.fromEntries(SLOTS.map((sl) => [sl.id, OPTIONS.find((o) => o.slot === sl.id)!.id])) as Record<SlotId, OptionId>;
+export type Spec = Partial<Record<SlotId, OptionId>>;
+
+// ---- staff: the line needs people, but machines scale better than headcount ----
+
+export const STAFF = {
+  /** Workers a new factory has. */
+  start: 4,
+  /** Operators each station needs, by kind. */
+  perProcess: 0.22,
+  perTest: 0.12,
+  perAid: 0.1,
+  /** Each Mk above I across the workshops cuts the staff needed by this share. */
+  mkSaving: 0.025,
+  /** Wage per worker per week, times (1 + half the product tier): smarter products need skilled staff. */
+  wage: 12,
+  /** Hiring the n-th worker costs hireBase × hireGrowth^n. */
+  hireBase: 150,
+  hireGrowth: 1.12,
+  /** Extra hands past what the line needs: +this × log2(workers / need), up to maxExtra × the need. */
+  extraGain: 0.15,
+  /** Hands past this many times the need add nothing, and the shop stops hiring. */
+  maxExtra: 2,
+} as const;
+
+export const hireCost = (workers: number) => Math.round((STAFF.hireBase * STAFF.hireGrowth ** workers) / 10) * 10;
+
+// ---- weekly events ----------------------------------------------------------
+
+export type EventId =
+  | 'part_shortage' | 'holiday' | 'tariff' | 'part_tariff' | 'supplier_out' | 'breakdown' | 'flu'
+  | 'bulk_deal' | 'rush_order' | 'master_visit' | 'audit_pass';
+
+export interface WeekEventDef {
+  id: EventId;
+  name: string;
+  icon: string;
+  good: boolean;
+  /** How many weeks it lasts. */
+  weeks: number;
+  /** Relative chance among events. */
+  weight: number;
+  /** Its target: a material the plant owns, a process station on the route, or a part bought for one (a station with a cost). */
+  target?: 'material' | 'station' | 'part';
+  lotMult?: number;
+  /** Factor on the target material's (or part's) cost. */
+  costMult?: number;
+  /** The target material cannot be bought while it lasts. */
+  blocksMaterial?: boolean;
+  /** Factor on the target station's defects, or on every station's. */
+  stationDefects?: number;
+  allDefects?: number;
+  workerMult?: number;
+  marginMult?: number;
+  returnMult?: number;
+}
+
+export const EVENTS: readonly WeekEventDef[] = [
+  { id: 'part_shortage', name: 'Part shortage', icon: '📭', good: false, weeks: 1, weight: 3, target: 'part', lotMult: 0.6 },
+  { id: 'holiday', name: 'Company holiday', icon: '🏖️', good: false, weeks: 1, weight: 2, lotMult: 0.5 },
+  { id: 'tariff', name: 'Tariff', icon: '🧾', good: false, weeks: 4, weight: 2, target: 'material', costMult: 2 },
+  { id: 'part_tariff', name: 'Tariff on parts', icon: '🧾', good: false, weeks: 4, weight: 2, target: 'part', costMult: 2.5 },
+  { id: 'supplier_out', name: 'Supplier down', icon: '🚫', good: false, weeks: 3, weight: 2, target: 'material', blocksMaterial: true },
+  { id: 'breakdown', name: 'Machine breakdown', icon: '🔧', good: false, weeks: 1, weight: 3, target: 'station', stationDefects: 3 },
+  { id: 'flu', name: 'Flu going round', icon: '🤒', good: false, weeks: 2, weight: 2, workerMult: 0.7 },
+  { id: 'bulk_deal', name: 'Bulk material deal', icon: '📦', good: true, weeks: 2, weight: 2, target: 'material', costMult: 0.5 },
+  { id: 'rush_order', name: 'Rush order', icon: '⏩', good: true, weeks: 1, weight: 2, marginMult: 1.3 },
+  { id: 'master_visit', name: 'Master craftsman visiting', icon: '🧓', good: true, weeks: 2, weight: 1, allDefects: 0.8 },
+  { id: 'audit_pass', name: 'Customer audit passed', icon: '🏅', good: true, weeks: 2, weight: 1, returnMult: 0.5 },
+];
+
+export const EVENT: Record<EventId, WeekEventDef> = Object.fromEntries(EVENTS.map((e) => [e.id, e])) as Record<EventId, WeekEventDef>;
+/** Chance that something happens in a given week. */
+export const EVENT_CHANCE = 0.4;
+
+/** What an event does, in plain words, for the weekly report. */
+export function eventText(id: EventId, target?: string): string {
+  const t = target ?? '';
+  switch (id) {
+    case 'part_shortage': return `A supplier shorted the ${t}: 40% fewer sets this week.`;
+    case 'holiday': return 'Company holiday: the plant runs half a week (wages are still paid).';
+    case 'tariff': return `New tariff on ${t}: it costs twice as much for 4 weeks.`;
+    case 'part_tariff': return `New tariff on ${t}: 2.5 times the price for 4 weeks.`;
+    case 'supplier_out': return `The ${t} supplier is down for 3 weeks: switch to another material.`;
+    case 'breakdown': return `${t} broke down: three times its usual defects this week.`;
+    case 'flu': return 'Flu going round: 30% of the staff are off for 2 weeks.';
+    case 'bulk_deal': return `Bulk deal on ${t}: half price for 2 weeks.`;
+    case 'rush_order': return 'Rush order from a big customer: +30% on every set shipped this week.';
+    case 'master_visit': return 'A retired master craftsman is visiting: every station makes 20% fewer defects for 2 weeks.';
+    case 'audit_pass': return 'A key customer passed your audit: returns cost half for 2 weeks.';
+  }
+}
+
+/** How often the shop has deals, and how deep. */
+export const DEALS = { count: 3, pcts: [20, 30, 40, 50] } as const;
+
+// ---- giga projects: big one-off investments, bought between runs only ------
+
+export type GigaId =
+  | 'sawmill' | 'resin_plant' | 'foundry' | 'second_shift' | 'warehouse' | 'academy'
+  | 'clean_room' | 'flagship' | 'recall_insurance' | 'ai_quality' | 'lights_out';
+
+export interface Giga {
+  id: GigaId;
+  name: string;
+  icon: string;
+  text: string;
+  cost: number;
+  /** Lowest product tier it is offered for. */
+  tier: number;
+  /** Factor on the cost of some parts (by station) or of a material's stock. */
+  partCut?: { stations?: StationId[]; all?: boolean; mult: number };
+  stockCut?: { material: MaterialId; mult: number };
+  /** Factor on defects at some stations or areas. */
+  defectCut?: { stations?: StationId[]; areas?: Area[]; mult: number };
+  lotMult?: number;
+  wageMult?: number;
+  hireMult?: number;
+  staffMult?: number;
+  priceMult?: number;
+  returnMult?: number;
+  detect?: number;
+  /** Factor on the chance that a part shortage happens. */
+  shortageMult?: number;
+}
+
+export const GIGAS: readonly Giga[] = [
+  { id: 'sawmill', name: 'Own sawmill & kilns', icon: '🌲', cost: 20000, tier: 0,
+    text: 'Mill your own walnut: walnut stock −50%, kiln and glue-up defects −40%.',
+    stockCut: { material: 'wood', mult: 0.5 }, defectCut: { stations: ['KILN', 'GLUE', 'SOURCE'], mult: 0.6 } },
+  { id: 'second_shift', name: 'Second shift', icon: '🌗', cost: 30000, tier: 0,
+    text: 'Run nights too: +20% sets a week, wages +40%.', lotMult: 1.2, wageMult: 1.4 },
+  { id: 'foundry', name: 'Hardware foundry', icon: '🔥', cost: 45000, tier: 0,
+    text: 'Cast your own hinges, latches and screws: hardware −60%, kitting defects −50%.',
+    partCut: { stations: ['FASTEN', 'LATCH', 'TORQUE'], mult: 0.4 }, defectCut: { stations: ['FASTEN'], mult: 0.5 } },
+  { id: 'resin_plant', name: 'In-house polymer plant', icon: '🛢️', cost: 60000, tier: 0,
+    text: 'Compound your own resin: polymer stock and checkers −60%.',
+    stockCut: { material: 'plastic', mult: 0.4 }, partCut: { stations: ['CHECKERS', 'RESIN'], mult: 0.4 } },
+  { id: 'academy', name: 'Training academy', icon: '🎓', cost: 50000, tier: 0,
+    text: 'Hiring costs half, and every process step makes 5% fewer defects.', hireMult: 0.5, defectCut: { areas: ['WOOD', 'PCBA', 'SMART', 'TRACK', 'CASE', 'MECHA', 'ASSY', 'SEAL', 'PACK'], mult: 0.95 } },
+  { id: 'warehouse', name: 'Automated warehouse', icon: '🏬', cost: 120000, tier: 1,
+    text: 'Every part −15%, and part shortages happen a third as often.', partCut: { all: true, mult: 0.85 }, shortageMult: 0.33 },
+  { id: 'flagship', name: 'Flagship store', icon: '🏪', cost: 250000, tier: 1,
+    text: 'Your own shop on the high street: every set sells for 15% more.', priceMult: 1.15 },
+  { id: 'clean_room', name: 'ISO 7 clean room', icon: '🥼', cost: 300000, tier: 1,
+    text: 'Electronics built in a clean room: SMT, smart-board and tracker defects −20%.', defectCut: { areas: ['PCBA', 'SMART', 'TRACK'], mult: 0.8 } },
+  { id: 'recall_insurance', name: 'Recall insurance', icon: '☂️', cost: 400000, tier: 2,
+    text: 'Returns cost 40% less.', returnMult: 0.6 },
+  { id: 'ai_quality', name: 'AI quality cloud', icon: '☁️', cost: 1500000, tier: 2,
+    text: 'Every test station shares what it learns: all tests catch +5% more.', detect: 0.05 },
+  { id: 'lights_out', name: 'Lights-out factory', icon: '🌑', cost: 4000000, tier: 3,
+    text: 'Robots run the night: +15% sets a week and the line needs 30% fewer people.', lotMult: 1.15, staffMult: 0.7 },
+];
+
+export const GIGA: Record<GigaId, Giga> = Object.fromEntries(GIGAS.map((g) => [g.id, g])) as Record<GigaId, Giga>;
+
+// ---- staff classes: operators man the line; the others each bring a buff ------
+
+export type RoleId = 'engineer' | 'manager' | 'technician' | 'inspector';
+
+export interface Role {
+  id: RoleId;
+  name: string;
+  plural: string;
+  icon: string;
+  text: string;
+  /** Wage per week on a classic line (scaled by product tier like operators' wages). */
+  wage: number;
+  hireBase: number;
+  /** Most the plant has room for: one per this many stations on the line, and never more than max. */
+  perStations: number;
+  max: number;
+}
+
+export const ROLES: readonly Role[] = [
+  { id: 'engineer', name: 'Process engineer', plural: 'Engineers', icon: '🧑‍🔬', wage: 20, hireBase: 400, perStations: 5, max: 12,
+    text: 'Reliability: every process step makes 4% fewer defects per engineer.' },
+  { id: 'manager', name: 'Line manager', plural: 'Managers', icon: '🧑‍💼', wage: 24, hireBase: 500, perStations: 8, max: 8,
+    text: 'Throughput: more sets a week (+6% for the first, less for each one after). A manager needs 4 operators to manage.' },
+  { id: 'technician', name: 'Rework technician', plural: 'Technicians', icon: '🧑‍🔧', wage: 16, hireBase: 300, perStations: 8, max: 6,
+    text: 'Rework saves 3% more of the sets the tests catch, per technician.' },
+  { id: 'inspector', name: 'Quality inspector', plural: 'Inspectors', icon: '🕵️', wage: 14, hireBase: 250, perStations: 8, max: 6,
+    text: 'Every test station catches 1.5% more, per inspector.' },
+];
+
+export const ROLE: Record<RoleId, Role> = Object.fromEntries(ROLES.map((r) => [r.id, r])) as Record<RoleId, Role>;
+export type Crew = Partial<Record<RoleId, number>>;
+
+export const CREW = {
+  engineerDefects: 0.96,
+  /** Managers: 1 + this × log2(1 + effective managers). */
+  managerGain: 0.06,
+  /** Operators one manager can run; managers beyond that add nothing. */
+  managerSpan: 4,
+  technicianRework: 0.03,
+  inspectorDetect: 0.015,
+} as const;
+
+/** Most of a role a line of this many stations has room for. */
+export const roleCap = (role: RoleId, stations: number) => Math.min(ROLE[role].max, Math.max(1, Math.ceil(stations / ROLE[role].perStations)));
+
+// ---- robots: bought by the unit, a little upkeep every week, no wages ------------
+
+export type RobotId = 'roomba' | 'agv' | 'cobot' | 'drone' | 'mule' | 'tender';
+
+export interface Robot {
+  id: RobotId;
+  name: string;
+  icon: string;
+  text: string;
+  cost: number;
+  /** Each one costs this many times the one before. */
+  growth: number;
+  /** Maintenance per robot per week. */
+  upkeep: number;
+  max: number;
+  /** Lowest product tier it is sold for. */
+  tier: number;
+}
+
+export const ROBOTS: readonly Robot[] = [
+  { id: 'roomba', name: 'Floor-cleaning robot', icon: '🧹', cost: 350, growth: 1.5, upkeep: 2, max: 6, tier: 0,
+    text: 'Vacuums the dust that ruins finishes: sanding, painting and finishing defects −5% each.' },
+  { id: 'mule', name: 'Parts-delivery robot', icon: '🛒', cost: 1200, growth: 1.6, upkeep: 4, max: 5, tier: 0,
+    text: 'Brings kits to the line, nothing dropped or lost: parts cost −2% each.' },
+  { id: 'agv', name: 'AGV tugger', icon: '🚜', cost: 2500, growth: 1.7, upkeep: 8, max: 6, tier: 0,
+    text: 'Moves work between stations: +3% sets a week each.' },
+  { id: 'cobot', name: 'Cobot arm', icon: '🦾', cost: 4000, growth: 1.6, upkeep: 6, max: 10, tier: 0,
+    text: 'Takes over a station: the line needs one operator fewer per cobot.' },
+  { id: 'tender', name: 'Machine-tending robot', icon: '🤖', cost: 9000, growth: 1.8, upkeep: 10, max: 5, tier: 1,
+    text: 'Loads and unloads the machines the same way every time: rework-proof handling, all process defects −3% each.' },
+  { id: 'drone', name: 'Inspection drone', icon: '🛸', cost: 12000, growth: 1.8, upkeep: 7, max: 5, tier: 1,
+    text: 'Flies the line with a camera: every test station catches 1% more each.' },
+];
+
+export const ROBOT: Record<RobotId, Robot> = Object.fromEntries(ROBOTS.map((r) => [r.id, r])) as Record<RobotId, Robot>;
+export type Fleet = Partial<Record<RobotId, number>>;
+export const robotCost = (id: RobotId, owned: number) => Math.round((ROBOT[id].cost * ROBOT[id].growth ** owned) / 10) * 10;
+export const roleHireCost = (id: RoleId, have: number) => Math.round((ROLE[id].hireBase * STAFF.hireGrowth ** have) / 10) * 10;
+
+/** Maintenance prices, in classic-line dollars (scaled by the station's tier like equipment). */
+export const SERVICE = {
+  /** A service costs this for every week of wear the station carries; it takes half the wear off. */
+  perWeek: 15,
+  /** Calling the repair crew to end a breakdown. */
+  repair: 120,
+} as const;

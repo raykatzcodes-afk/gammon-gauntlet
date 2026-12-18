@@ -15,8 +15,7 @@ import {
   stationYields,
   type Dashboard,
   type RunRow,
-  type Store,
-} from './store.ts';
+  type Store, LEVEL_BAND, RUN_BAND, THROUGHPUT_MINUTES } from './store.ts';
 
 const time = (ms: number) => new Date(ms);
 const num = (v: unknown) => Number(v ?? 0);
@@ -82,12 +81,22 @@ export class MariaDbStore implements Store {
         const conn = await this.pool.getConnection();
         try {
           await conn.beginTransaction();
+          // The lot went down the run's latest route, or a new one if it sent one.
+          const [last] = await conn.execute<RowDataPacket[]>(`SELECT COALESCE(MAX(route_no), 0) AS no FROM run_stations WHERE run_id = ?`, [e.runId]);
+          const lastNo = Number(last[0]?.no ?? 0);
+          const routeNo = e.route ? lastNo + 1 : Math.max(1, lastNo);
           const [res] = await conn.execute<ResultSetHeader>(
-            `INSERT IGNORE INTO lots (run_id, lot_no, sets, good, reworked, scrapped, escapes, capital, cycle_ms, completed_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [e.runId, e.lotNo, e.sets, e.good, e.reworked, e.scrapped, e.escaped, e.capital, e.cycleMs, time(e.at)],
+            `INSERT IGNORE INTO lots (run_id, lot_no, route_no, sets, good, reworked, scrapped, escapes, capital, cycle_ms, completed_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [e.runId, e.lotNo, routeNo, e.sets, e.good, e.reworked, e.scrapped, e.escaped, e.capital, e.cycleMs, time(e.at)],
           );
           if (res.affectedRows === 1) {
+            if (e.route?.length) {
+              await conn.query(
+                `INSERT IGNORE INTO run_stations (run_id, route_no, seq, station) VALUES ${e.route.map(() => '(?, ?, ?, ?)').join(', ')}`,
+                e.route.flatMap((station, i) => [e.runId, routeNo, i + 1, station]),
+              );
+            }
             for (const d of e.defects) {
               await conn.execute(`INSERT INTO lot_defects (run_id, lot_no, station, code, count) VALUES (?, ?, ?, ?, ?)`, [
                 e.runId, e.lotNo, d.station, d.code, d.count,
@@ -182,6 +191,34 @@ export class MariaDbStore implements Store {
     const recent = await this.rows(`SELECT ${RUN_COLUMNS} FROM runs ORDER BY started_at DESC LIMIT ?`, [RECENT_RUNS]);
     const best = await this.rows(`SELECT ${RUN_COLUMNS} FROM v_high_scores ORDER BY shipped DESC, started_at LIMIT ?`, [HIGH_SCORES]);
 
+    // Insights: all aggregated in the database (a long soak has millions of lots).
+    const [out] = await this.rows(
+      `SELECT COALESCE(SUM(good), 0) AS good, COALESCE(SUM(reworked), 0) AS reworked, COALESCE(SUM(scrapped), 0) AS scrapped,
+              COALESCE(SUM(escapes), 0) AS escapes, COALESCE(SUM(capital), 0) AS capital FROM lots`,
+    );
+    // The last half hour of production, counted back from the newest lot.
+    const perMinute = await this.rows(
+      `SELECT FLOOR(UNIX_TIMESTAMP(completed_at) / 60) AS m, SUM(sets) AS sets, SUM(good + reworked) AS shipped
+       FROM lots
+       WHERE completed_at > (SELECT MAX(completed_at) FROM lots) - INTERVAL ? MINUTE
+       GROUP BY m ORDER BY m`,
+      [THROUGHPUT_MINUTES],
+    );
+    const lengths = await this.rows(
+      `SELECT FLOOR(GREATEST(lots - 1, 0) / ?) * ? + 1 AS band, COUNT(*) AS runs FROM runs WHERE status <> 'RUNNING' GROUP BY band ORDER BY band`,
+      [RUN_BAND, RUN_BAND],
+    );
+    const reasons = await this.rows(`SELECT status, COUNT(*) AS runs FROM runs WHERE status <> 'RUNNING' GROUP BY status ORDER BY status`);
+    const invest = await this.rows(
+      `SELECT FLOOR(upgrade_levels / ?) * ? AS band, COUNT(*) AS runs, AVG(shipped) AS shipped, AVG(lots) AS lots
+       FROM runs WHERE status <> 'RUNNING' GROUP BY band ORDER BY band`,
+      [LEVEL_BAND, LEVEL_BAND],
+    );
+    const lines = await this.rows(
+      `SELECT tool_id, COUNT(*) AS runs, SUM(shipped) AS shipped, SUM(capital) AS capital
+       FROM runs WHERE tool_id IS NOT NULL GROUP BY tool_id ORDER BY shipped DESC, tool_id`,
+    );
+
     const sets = num(y?.sets_started);
     const stationYield = stationYields(
       new Map(stations.map((s) => [String(s.station), num(s.sets)])),
@@ -217,6 +254,17 @@ export class MariaDbStore implements Store {
       })),
       recentRuns: recent.map(runRow),
       highScores: best.map(runRow),
+      insights: {
+        outcomes: { good: num(out?.good), reworked: num(out?.reworked), scrapped: num(out?.scrapped), escaped: num(out?.escapes) },
+        capital: num(out?.capital),
+        throughput: perMinute.map((p) => ({ minute: num(p.m) * 60_000, sets: num(p.sets), shipped: num(p.shipped) })),
+        runLengths: lengths.map((l) => ({ from: num(l.band), to: num(l.band) + RUN_BAND - 1, runs: num(l.runs) })),
+        endReasons: reasons.map((x) => ({ reason: x.status === 'STOPPED' ? ('STOPPED' as const) : ('QUALITY_HOLD' as const), runs: num(x.runs) })),
+        investment: invest.map((b) => ({
+          from: num(b.band), to: num(b.band) + LEVEL_BAND - 1, runs: num(b.runs), avgShipped: Math.round(num(b.shipped)), avgLots: Math.round(num(b.lots) * 10) / 10,
+        })),
+        lines: lines.map((l) => ({ toolId: String(l.tool_id), runs: num(l.runs), shipped: num(l.shipped), capital: num(l.capital) })),
+      },
     };
   }
 

@@ -11,12 +11,12 @@
 // The report layouts below are fixed, as if the host had already linked them
 // with S2F33/S2F35; a real tool would let the host define them.
 
-import { PRODUCT_IDS, routeFor, type KaizenId, type ProductId, type StationId } from '../../src/factory/content.ts';
+import { LEGACY_ROUTE, PRODUCT_IDS, routeFor, type KaizenId, type ProductId, type StationId } from '../../src/factory/content.ts';
 import { withRoute, type RunEvent } from '../../src/telemetry/events.ts';
 import { A, asList, asNumber, asText, B, I4, L, U2, U4, type Item } from './secs2.ts';
 
 export const MDLN = 'GG-LINE';
-export const SOFTREV = '0.3.0';
+export const SOFTREV = '0.4.0';
 
 /** Collection event ids. */
 export const CEID = {
@@ -67,6 +67,8 @@ function vars(e: RunEvent): Item[] {
         clock, A(e.runId), U2(e.lotNo), U2(e.sets), U2(e.good), U2(e.reworked), U2(e.scrapped), U2(e.escaped),
         I4(e.capital), U4(e.cycleMs),
         L(...e.defects.map((d) => L(A(d.station), A(d.code), U2(d.count)))),
+        // Since 0.4.0: the lot's route, only when it changed since the last report.
+        ...(e.route ? [L(...e.route.map(A))] : []),
       ];
     case 'KAIZEN_PICKED':
       return [clock, A(e.runId), U2(e.lotNo), A(e.kaizen)];
@@ -100,6 +102,7 @@ export function parseEventReport(body: Item | null, toolId: string): RunEvent {
       const product = (v[4] ? asText(v[4]) : 'classic') as ProductId;
       const route = v[5]
         ? asList(v[5]).map((s) => asText(s) as StationId)
+        : product === 'classic' ? [...LEGACY_ROUTE]
         : PRODUCT_IDS.includes(product) ? routeFor(product, []).map((s) => s.id) : [];
       return { type: 'RUN_STARTED', at, runId, seed: asNumber(v[2]), upgradeLevels: asNumber(v[3]), product, route, source: 'tool', toolId };
     }
@@ -118,6 +121,7 @@ export function parseEventReport(body: Item | null, toolId: string): RunEvent {
           const [station, code, count] = asList(d, 3);
           return { station: asText(station) as StationId, code: asText(code), count: asNumber(count) };
         }),
+        ...(v[11] ? { route: asList(v[11]).map((s) => asText(s) as StationId) } : {}),
       };
     case CEID.KAIZEN_PICKED:
       return { type: 'KAIZEN_PICKED', at, runId, lotNo: asNumber(v[2]), kaizen: asText(v[3]) as KaizenId };

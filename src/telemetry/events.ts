@@ -7,7 +7,7 @@
 // station. A set is GOOD (first pass), REWORKED (caught and saved), SCRAPPED
 // (caught, not saved) or ESCAPED (shipped with a defect, comes back as a return).
 
-import { KAIZENS, PRODUCT_IDS, STATION_IDS, STATIONS, routeFor, type KaizenId, type ProductId, type StationId } from '../factory/content.ts';
+import { KAIZENS, LEGACY_ROUTE, PRODUCT_IDS, STATION_IDS, STATIONS, routeFor, type KaizenId, type ProductId, type StationId } from '../factory/content.ts';
 
 export interface RunStarted {
   type: 'RUN_STARTED';
@@ -44,6 +44,8 @@ export interface LotCompleted {
   defects: DefectCount[];
   /** How long the lot took to watch, 0 when simulated instantly. */
   cycleMs: number;
+  /** The stations this lot went through, sent only when the route changed since the last report (a new material, a station bought mid-run). */
+  route?: StationId[];
   at: number;
 }
 
@@ -72,7 +74,8 @@ export type RunEvent = RunStarted | LotCompleted | KaizenPicked | RunEnded;
 /** A run start with its product and route filled in (classic for clients from before products). */
 export function withRoute(e: RunStarted): RunStarted & { product: ProductId; route: StationId[] } {
   const product = e.product ?? 'classic';
-  return { ...e, product, route: e.route ?? routeFor(product, []).map((s) => s.id) };
+  // No route: a client from before routes (the old seven-station classic line).
+  return { ...e, product, route: e.route ?? (product === 'classic' ? [...LEGACY_ROUTE] : routeFor(product, []).map((s) => s.id)) };
 }
 
 const RUN_ID = /^[A-Za-z0-9-]{1,40}$/;
@@ -119,7 +122,9 @@ export function parseEvent(raw: unknown): RunEvent | null {
             STATION_SET.has((d as DefectCount).station) &&
             CODES.has((d as DefectCount).code) &&
             Number.isInteger((d as DefectCount).count) && (d as DefectCount).count >= 1 && (d as DefectCount).count <= 1000,
-        );
+        ) &&
+        (e.route === undefined ||
+          (Array.isArray(e.route) && e.route.length <= STATION_IDS.length && e.route.every((s) => typeof s === 'string' && STATION_SET.has(s))));
       if (!ok) return null;
       const l = e as unknown as LotCompleted;
       // The four outcomes must add up to the lot.

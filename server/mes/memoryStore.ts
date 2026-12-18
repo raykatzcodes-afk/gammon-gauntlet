@@ -15,14 +15,15 @@ import {
   type Dashboard,
   type RunRow,
   type Store,
-  type Tool,
-} from './store.ts';
+  type Tool, investmentBands, runLengthBands, THROUGHPUT_MINUTES, type Insights } from './store.ts';
 
 export class MemoryStore implements Store {
   private runs = new Map<string, RunRow>();
   private lots = new Map<string, LotCompleted>();
   private kaizens = new Map<string, Set<string>>();
+  /** Each run's current route, and the route each lot went down. */
   private routes = new Map<string, readonly string[]>();
+  private lotRoutes = new Map<string, readonly string[]>();
   private tools = new Map<string, Omit<Tool, 'runs' | 'activeAlarms'>>();
   private alarms = new Map<string, Map<number, string>>();
 
@@ -51,6 +52,8 @@ export class MemoryStore implements Store {
         const key = `${e.runId}|${e.lotNo}`;
         if (this.lots.has(key)) return; // a resend
         this.lots.set(key, e);
+        if (e.route) this.routes.set(e.runId, e.route);
+        this.lotRoutes.set(key, this.routes.get(e.runId) ?? []);
         const run = this.run(e.runId, e.at);
         if (run.status === 'RUNNING') {
           run.lots = Math.max(run.lots, e.lotNo);
@@ -90,6 +93,40 @@ export class MemoryStore implements Store {
     else active.delete(alid);
   }
 
+  private insights(runs: RunRow[], finished: RunRow[], lots: LotCompleted[]): Insights {
+    const sum = (f: (l: LotCompleted) => number) => lots.reduce((s, l) => s + f(l), 0);
+    // The last half hour of production, counted back from the newest lot (not the wall clock: an idle plant still shows its last shift).
+    const newest = lots.reduce((m, l) => Math.max(m, l.at), 0);
+    const minute = (at: number) => Math.floor(at / 60_000) * 60_000;
+    const perMinute = new Map<number, { sets: number; shipped: number }>();
+    for (const l of lots) {
+      if (l.at <= newest - THROUGHPUT_MINUTES * 60_000) continue;
+      const b = perMinute.get(minute(l.at)) ?? { sets: 0, shipped: 0 };
+      b.sets += l.sets;
+      b.shipped += l.good + l.reworked;
+      perMinute.set(minute(l.at), b);
+    }
+    const byLine = new Map<string, { toolId: string; runs: number; shipped: number; capital: number }>();
+    for (const r of runs) {
+      if (!r.toolId) continue;
+      const b = byLine.get(r.toolId) ?? { toolId: r.toolId, runs: 0, shipped: 0, capital: 0 };
+      b.runs++;
+      b.shipped += r.shipped;
+      b.capital += r.capital;
+      byLine.set(r.toolId, b);
+    }
+    const reasons = (['QUALITY_HOLD', 'STOPPED'] as const).map((reason) => ({ reason, runs: finished.filter((r) => r.status === reason).length }));
+    return {
+      outcomes: { good: sum((l) => l.good), reworked: sum((l) => l.reworked), scrapped: sum((l) => l.scrapped), escaped: sum((l) => l.escaped) },
+      capital: sum((l) => l.capital),
+      throughput: [...perMinute].sort((a, b) => a[0] - b[0]).map(([m, b]) => ({ minute: m, ...b })),
+      runLengths: runLengthBands(finished.map((r) => r.lots)),
+      endReasons: reasons.filter((r) => r.runs > 0),
+      investment: investmentBands(finished),
+      lines: [...byLine.values()].sort((a, b) => b.shipped - a.shipped || a.toolId.localeCompare(b.toolId)),
+    };
+  }
+
   async dashboard(): Promise<Dashboard> {
     const runs = [...this.runs.values()];
     const lots = [...this.lots.values()];
@@ -100,7 +137,7 @@ export class MemoryStore implements Store {
     const byCode = new Map<string, number>();
     const seen = new Map<string, number>();
     for (const l of lots) {
-      for (const st of this.routes.get(l.runId) ?? []) seen.set(st, (seen.get(st) ?? 0) + l.sets);
+      for (const st of this.lotRoutes.get(`${l.runId}|${l.lotNo}`) ?? []) seen.set(st, (seen.get(st) ?? 0) + l.sets);
       for (const d of l.defects) {
         byStation.set(d.station, (byStation.get(d.station) ?? 0) + d.count);
         byCode.set(d.code, (byCode.get(d.code) ?? 0) + d.count);
@@ -158,7 +195,8 @@ export class MemoryStore implements Store {
         }))
         .sort((a, b) => a.toolId.localeCompare(b.toolId)),
       recentRuns: [...runs].sort((a, b) => b.startedAt - a.startedAt).slice(0, RECENT_RUNS),
-      highScores: finished.sort(byShipped).slice(0, HIGH_SCORES),
+      highScores: [...finished].sort(byShipped).slice(0, HIGH_SCORES),
+      insights: this.insights(runs, finished, lots),
     };
   }
 

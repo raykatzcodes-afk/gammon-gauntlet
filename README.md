@@ -15,10 +15,12 @@ The factory builds one of five products a run, each harder to make and worth mor
 | 🛡️ Mil-spec sealed set | 3 | Machined, hard-anodised IP67 case, gasket, potted electronics, secure element | $240 / $480 |
 | 🧲 Autonomous magnetic set | 4 | Magnetic checkers on an XY gantry, Hall sensors, dice camera, AI opponent | $450 / $900 |
 
-- The line is a catalogue of **91 stations** in process order (`src/factory/content.ts`), in eleven areas:
+- The line is a catalogue of **104 stations** in process order (`src/factory/content.ts`), in eleven areas:
   board shop, SMT/PCBA, smart board, tracker, rugged case, mechatronics, assembly, sealing, environmental lab,
   final test, pack & ship. A run's **route** is every station of its product's tier or lower that comes with
-  the product or has been bought: 7 stations for a bare classic set, up to 91 for a fully equipped autonomous one.
+  the product or has been bought, and that suits the board's material: 15 stations for a bare walnut classic set
+  (stock, kiln, glue-up, CNC, carving, sanding, point painting, finishing, checkers, dice, hardware, felt, assembly,
+  test, pack), up to about 100 for a fully equipped autonomous one.
 - **Process** stations can give a set a defect of a **class** (SOLDER, RF, SEAL, MAGNET, AI...). **Test** stations
   catch only the classes they test for, and can false-fail a good set: pressure chamber, gasket compression,
   IP67, helium leak, RF test (frequency error, noise floor, TX power), Bluetooth, distance & relay, GNSS simulator,
@@ -29,11 +31,27 @@ The factory builds one of five products a run, each harder to make and worth mor
   after the step that made the fault, rarely works on an electronics fault after potting, and a false-failed set
   usually passes its retest. The between-runs **coverage panel** shows how much of each class the line catches
   and which test would fix a gap.
-- Sets move in **lots** of 10. A set is **good**, **reworked**, **scrapped** or an **escape**. Defect rates climb
-  every lot; when **scrap + escapes** reach **20% of the last 3 lots**, the factory goes on **quality hold**.
-- Every 3 lots you pick **1 of 3 kaizen cards** (23 cards; the electronics, rugged and AI ones only for those products).
-- Between runs the bank buys **upgrade levels** (12 upgrades, 5 levels, each level twice the last), **stations**
-  (priced by tier) and **products** (one tier at a time). Score = sets shipped in one run.
+- Time goes **week by week** (one lot = one week, about 10 sets to start with). A set is **good**, **reworked**,
+  **scrapped** or an **escape**. Defect rates climb every week; when **scrap + escapes** reach **20% of the last 3
+  weeks**, the factory goes on **quality hold**. After each week the line stops on a **weekly report**: output,
+  money (sales, parts & materials, wages, returns), what went wrong and where, and what is coming.
+- **Events** start in about 4 weeks in 10 and last 1-4 weeks: part shortage, company holiday, tariff on a material
+  or a part, supplier down (switch material), breakdown, flu; bulk deal, rush order, visiting master, audit passed.
+- Every set has a **build spec**, changeable any week: the **board material** (walnut, bamboo, mahogany, polymer,
+  aluminium, carbon fibre, malachite & onyx; each makes its blank its own way) and one option for each of **points,
+  finish, checkers, dice, hardware and lining** (28 options). Each choice has a part cost, a price, an effect on
+  sets a week and on defects, and the **tools** it needs. The parts used at every station add up to the **cost of
+  a set**, paid for every set started.
+- Every step has a **machine with three tiers** (24 ladders, 72 machines: kilns, presses, mills, printers, dice
+  mills, kitting, SMT lines...). A higher Mk makes more sets, fewer defects, needs fewer people and unlocks
+  materials and options. The line needs **staff** (wages every week; short-handed lines make fewer sets and more
+  defects; extra hands help less and less).
+- Every 2 weeks you pick **1 of 3 upgrade cards** (the code and the MES call them kaizens; 23 cards).
+- The **shop is open during the run** (weekly profit goes to the bank as it is made): machines, improvement levels
+  (13 improvements, 5 levels), test and aid stations, materials, part options and staff; what you buy is on the line
+  from the next week. Between runs you can also tool up for the next **product** and build **giga projects** (own
+  sawmill, hardware foundry, polymer plant, second shift, clean room, lights-out factory...). A few shop items are
+  on sale after each run. Score = sets shipped in one run.
 
 ## The plant systems around it
 
@@ -98,7 +116,7 @@ the MES over HSMS and their lots must show up in the dashboard.
 
 | Path | What |
 |---|---|
-| `src/factory/content.ts` | Products, defect classes, the 91-station catalogue, upgrades, kaizen cards, the base numbers |
+| `src/factory/content.ts` | Products, defect classes, the station catalogue, materials, part options, machines, staff, events, giga projects, upgrades, kaizen cards, the base numbers |
 | `src/factory/measure.ts` | The readings test stations show (seeded from the serial, never touches the run's RNG) |
 | `src/factory/sim.ts` | The factory rules: one set through the line, a lot, the shutdown rule, `FactoryRun` |
 | `src/factory/progress.ts` | Buying levels, stations and products; test coverage report; the headless lines' buying strategy |
@@ -119,6 +137,9 @@ the MES over HSMS and their lots must show up in the dashboard.
 - **GEM** (SEMI E30) messages used: S1F1/F2, S1F13/F14, S2F41/F42, S5F1/F2, S6F11/F12, S9F3/F5/F7. Report
   layouts are fixed in `gem.ts` (as if already defined with S2F33/S2F35). CEIDs 1001-1004 (run started, lot
   completed, kaizen picked, run ended), RPTIDs 101-104, ALID 1 = quality warning, ALID 2 = quality hold.
+  Since SOFTREV 0.4.0 a lot report ends with the lot's route when it changed since the last report (a new board
+  material, a station bought mid-run); migration `004_lot_routes.sql` makes station yield count each lot against
+  the route it ran.
   CLOCK uses the 16-character `YYYYMMDDhhmmsscc` form.
 - Lines dial in to the host here (the host is passive). In a real fab the host usually connects out to each
   tool; HSMS allows either, and this way the lines scale with `--scale`.

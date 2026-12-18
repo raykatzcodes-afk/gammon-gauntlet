@@ -26,8 +26,9 @@ import { A, B, L } from '../server/secs/secs2.ts';
 import { alarmReport, establishComms, eventReport, HCACK, MDLN, parseHostCommand, SOFTREV } from '../server/secs/gem.ts';
 import { FactoryRun } from '../src/factory/sim.ts';
 import { makeRng, randomSeed } from '../src/factory/rng.ts';
-import { applyPurchase, NEW_FACTORY, nextPurchase, type Owned } from '../src/factory/progress.ts';
-import { PRODUCT, STATION, UPGRADE } from '../src/factory/content.ts';
+import { applyPurchase, carryOver, describe, NEW_FACTORY, nextPurchase, type Owned } from '../src/factory/progress.ts';
+import { reviewRun } from '../src/factory/review.ts';
+import { PRODUCT } from '../src/factory/content.ts';
 import type { RunEvent } from '../src/telemetry/events.ts';
 
 const host = process.env.HOST ?? 'localhost';
@@ -102,6 +103,8 @@ async function runOnce(conn: HsmsConnection, dataId: { n: number }) {
       break;
     }
     const started = Date.now();
+    run.setMaterial(run.bestMaterial());
+    if (run.lotsDone === 0) for (const id of Object.values(run.bestSpec())) run.setOption(id);
     await sleep(pace);
     const { lot, events } = run.nextLot(Date.now(), Date.now() - started);
     for (const e of events) await send(conn, dataId, e);
@@ -113,18 +116,18 @@ async function runOnce(conn: HsmsConnection, dataId: { n: number }) {
   }
   if (warning) await conn.request(5, 1, alarmReport('QUALITY_WARNING', false));
   if (run.over === 'QUALITY_HOLD') await conn.request(5, 1, alarmReport('QUALITY_HOLD', true));
-  bank += run.capital;
+  // The run's earnings, its performance bonus, and what a shutdown takes away (staff, stock in house).
+  const review = reviewRun(run);
+  bank += run.capital + review.payout;
+  owned = carryOver(owned);
+  log(`run review: grade ${review.grade} (${review.score}/100), bonus $${review.payout}`);
   log(`${PRODUCT[run.plant.product].name}: ${run.over} after ${run.lotsDone} lots, ${run.shipped} sets shipped, $${run.capital} earned`);
   for (;;) {
     const p = nextPurchase(owned, bank);
     if (!p) break;
     owned = applyPurchase(owned, p);
     bank -= p.cost;
-    const what =
-      p.kind === 'level' ? `${UPGRADE[p.id].name} level ${owned.plant.levels[p.id]}`
-      : p.kind === 'station' ? `station ${STATION[p.id].name}`
-      : `product ${PRODUCT[p.id].name} (now building it)`;
-    log(`bought ${what} for $${p.cost}`);
+    log(`bought ${describe(p, owned)} for $${p.cost}`);
   }
 }
 
