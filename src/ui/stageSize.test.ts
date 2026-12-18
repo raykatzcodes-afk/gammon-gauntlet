@@ -49,3 +49,22 @@ describe('stage size', () => {
     expect(stageHeight(100)).toBeLessThanOrEqual(620);
   });
 });
+
+describe('stage size in a small window', () => {
+  it('F-022: an ordinary desktop window is never scaled, however tall the page is', async () => {
+    const { zoomFor } = await import('./fit.ts');
+    // The run screen is about 1,900 px tall. In a 1440 x 1000 window the whole game was drawn at 70%,
+    // and the scale changed each time a panel opened or closed: "the UI jumps around".
+    expect(zoomFor(1440, 1000, 1900)).toBe(1);
+    expect(zoomFor(1920, 1080, 2600)).toBe(1);
+    expect(zoomFor(1440, 1000, 900)).toBe(1);
+  });
+
+  it('a small window (a side panel, a split screen) is scaled to fit, but never below 70% and never up', async () => {
+    const { zoomFor } = await import('./fit.ts');
+    expect(zoomFor(600, 800, 1000)).toBe(0.8);
+    expect(zoomFor(1300, 700, 1000)).toBe(0.7);
+    expect(zoomFor(600, 800, 4000)).toBe(0.7);
+    expect(zoomFor(600, 800, 500)).toBe(1);
+  });
+});

@@ -264,7 +264,7 @@ unit:
   parallel:
     matrix:
       # Every test group must be in one of these (ci/check-unit-areas.ts fails the pipeline if one is not).
-      - AREA: [factory-sim, catalogue, upgrade-shop, weekly-play, build-spec, run-review, roulette, golden-replay, secs2-codec, hsms-framing, gem-reports, telemetry-validation, telemetry-client, game-log, run-watch, game-ui-text, stage-forms, lazy-chunks, stylesheet, mes-memory-store, mes-routes, mes-run-log, http-api, line-ids, hsms-host, db-connection, migration-sql, swarm-harness, trend-report, ci-checks, db-failover, db-router, db-engines, docker-stacks]
+      - AREA: [factory-sim, catalogue, upgrade-shop, weekly-play, build-spec, run-review, roulette, golden-replay, secs2-codec, hsms-framing, gem-reports, telemetry-validation, telemetry-client, game-log, run-watch, game-ui-text, stage-forms, lazy-chunks, stylesheet, mes-memory-store, mes-routes, mes-run-log, http-api, line-ids, hsms-host, db-connection, migration-sql, swarm-harness, trend-report, ci-checks, db-failover, db-router, db-engines, docker-stacks, factory-floor]
   variables:
     TZ: UTC
   script:
@@ -286,7 +286,7 @@ unit:
         game-log)             TESTS=src/telemetry/gameLog.test.ts; FILTER='game log' ;;
         run-watch)            TESTS=src/telemetry/runLog.test.ts; FILTER='run watch' ;;
         game-ui-text)         TESTS=src/ui/staffText.test.ts;     FILTER='staff in words' ;;
-        stage-forms)          TESTS=src/ui/stageSize.test.ts;     FILTER='the set taking shape|stage size' ;;
+        stage-forms)          TESTS=src/ui/stageSize.test.ts;     FILTER='the set taking shape|stage size|stage size in a small window' ;;
         lazy-chunks)          TESTS=src/ui/lazyChunk.test.ts;     FILTER='a part of the game' ;;
         stylesheet)           TESTS=tools/styles.test.ts;         FILTER='class names on the stage' ;;
         mes-memory-store)     TESTS=server/mes/store.test.ts;     FILTER='MemoryStore|SPC helpers' ;;
@@ -304,6 +304,7 @@ unit:
         db-router)            TESTS=server/db/cluster/failover.test.ts; FILTER='database router' ;;
         db-engines)           TESTS=server/db/engines.test.ts;    FILTER='storage engines|analytics loader' ;;
         docker-stacks)        TESTS=tools/stackCore.test.ts;      FILTER='a stack for each run' ;;
+        factory-floor)        TESTS=src/factory/floor.test.ts;    FILTER='the factory floor|upgrade cards' ;;
         *) echo "unknown AREA $AREA"; exit 1 ;;
       esac
     - npx vitest run "$TESTS" -t "$FILTER" --reporter=default --reporter=junit --outputFile.junit="reports/junit-$AREA.xml"

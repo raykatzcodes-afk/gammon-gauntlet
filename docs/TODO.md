@@ -68,6 +68,24 @@ To improve:
 
 ## Game
 
+From the factory-floor overhaul (2026-12-18, `feature/factory-floor-overhaul`):
+
+- [ ] **The line builder snaps a station to its place in the process order.** Dragging decides *whether* a
+      station is on the line, not *where*. Free placement (a test before or after a step of your choosing) would
+      need the sim's route to carry an order, the MES to accept it, and new golden replays.
+- [ ] Balance of the 16 new events and 10 new upgrade cards is a first guess. Something now happens in half the
+      weeks (it was 4 in 10). F-003's test (a headless line still has things to buy after 50 runs) failed with the
+      first numbers and passes with the toned-down ones; a soak should confirm.
+- [ ] The soak bots (`tools/swarm.ts`) click `.shop button` and the weekly report's button: the shop is now a
+      workbench tab that stays mounted but hidden unless opened. Check the bots still buy mid-run, and teach
+      them to drag (or double-click) in the line builder.
+- [ ] Headless lines never take a station off the line into storage; only a player does.
+- [ ] Drag and drop is mouse only (HTML drag events). On a touch screen the inspector's Install / Take off
+      buttons and double-tap do the same; a pointer-event drag would make it feel the same there.
+- [ ] The CSS budget went from 9 to 11 kB for the builder's styles (9.8 kB now); first-load JS is 122.9 of 125 kB.
+- [ ] Nobody has watched the new screen at full frame rate with sound: it was checked with screenshots and
+      scripted clicks and drags in a headless browser (drag on and off the line, Mk upgrade, mid-run changes).
+
 - [ ] Balance is untuned for: servicers and paid service, the run bonus, restock prices, the staff reset, the 28
       part options against each other. A fully equipped autonomous plant makes about 94 sets a week.
 - [ ] Nobody has watched the 3D line, the sets taking shape or the rendered set at full frame rate, or heard the

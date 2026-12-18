@@ -19,7 +19,8 @@ const DIST = join(import.meta.dirname, '..', 'dist');
 // machines, staff, robots and the run review (about 58 kB of game on top of React), with the dashboard and 3D split out.
 const JS_KB = Number(process.env.BUNDLE_JS_KB ?? 125);
 const LAZY_KB = Number(process.env.BUNDLE_LAZY_KB ?? 220);
-const CSS_KB = Number(process.env.BUNDLE_CSS_KB ?? 9);
+// 9 kB until the line builder (belt, parts bin, inspector, workbench tabs) added about 1 kB of styles on 2026-12-18.
+const CSS_KB = Number(process.env.BUNDLE_CSS_KB ?? 11);
 const errors: string[] = [];
 
 if (!existsSync(join(DIST, 'index.html'))) throw new Error('dist/index.html missing: run npm run build first');

@@ -39,6 +39,22 @@ sets come out wrong, and you spend what you earn on a better line before bad qua
 6. The run ends in a **quality hold** (below). You get a **run review** saying why, keep your bank, and press
    **▶ Start next run** with a stronger plant.
 
+### Build the line
+
+Under the line there is a **workbench** with six tabs that never move or change size: the weekly report, **Build
+the line**, the stations live, the shop, the build spec and the test bench.
+
+- **The line** is a strip of every place a station can stand, in process order. Stations you have are solid;
+  the ones you could add are dashed **sockets** showing their price.
+- **Drag a card from the parts bin onto the line** to buy and install it (it snaps to its socket; double-click or
+  the Install button do the same). **Drag a bought station off the line** to put it in storage: it stays yours and
+  goes back for nothing. A test that fails too many good sets, or a station you cannot staff, is worth benching.
+- **Click any machine** and the inspector on the right says everything about it: what it does, what can go wrong
+  there, which tests further down the line can catch those faults (and which kinds reach customers because none
+  does), what a test measures and its limits, the machine's three tiers with an upgrade button, its wear and
+  defects this run with repair and service, and what else makes it better.
+- During a run, what you change is on the line from next week.
+
 ### What happens to a set
 
 | A set is | Meaning | Money |
@@ -76,9 +92,14 @@ mil-spec sealed and autonomous magnetic. Each is harder to make and worth more.
 - **Tests can fail a good set.** Such a set usually passes its retest; it is the price of testing.
 - **Stations wear.** Click **Station details** to see a station's readings and health; **Service** takes off
   half its wear, **Repair** ends a breakdown at once.
-- **Events** start in about 4 weeks out of 10 and last 1-4 weeks: part shortage, tariff, supplier down,
-  breakdown, flu; also bulk deals, rush orders and a visiting master. During a **company holiday** the
-  🎰 roulette table opens in the shop: up to 10 spins with your own bank.
+- **Events** start in about half the weeks and last 1-4 weeks. The outside world: a trade route shut by a ship
+  wedged in a canal, tariffs, a supplier down, an AI startup buying up your parts, a cloud outage. Your own
+  plant: an ESD outbreak (someone wore a fleece on the electronics floor), an AI-powered hack, a chatbot that
+  rewrote the work instructions, firmware pushed on a Friday, a reply-all storm. Good news too: a viral clip, a
+  trade deal, an AI scheduler that works and nobody dares touch. During a **company holiday** the 🎰 roulette
+  table opens in the shop: up to 10 spins with your own bank.
+- **Upgrade cards show their effects as chips**, green for what you gain and red for what it costs. Cards
+  marked ⚖️ Trade-off give with one hand and take with the other (an AI copilot: +3 sets a week, all defects +15%).
 - **A few shop items are on sale** after each run (a dot marks the tab).
 - **Your progress is saved in the browser** (bank, upgrades, high scores). The **MES dashboard** tab shows the
   plant's record: yield by station, the defect Pareto, a control chart and the high scores, when a server is running.
@@ -115,8 +136,12 @@ The factory builds one of five products a run, each harder to make and worth mor
   **scrapped** or an **escape**. Defect rates climb every week; when **scrap + escapes** reach **20% of the last 3
   weeks**, the factory goes on **quality hold**. After each week the line stops on a **weekly report**: output,
   money (sales, parts & materials, wages, returns), what went wrong and where, and what is coming.
-- **Events** start in about 4 weeks in 10 and last 1-4 weeks: part shortage, company holiday, tariff on a material
-  or a part, supplier down (switch material), breakdown, flu; bulk deal, rush order, visiting master, audit passed.
+- **Events** start in about 5 weeks in 10 and last 1-4 weeks (27 of them): part shortage, company holiday, tariff on a
+  material or a part, supplier down (switch material), breakdown, flu, a shut trade route (everything bought in costs
+  40% more), an ESD outbreak (electronics and finishing defects +80%), an AI-powered hack, a cloud outage, a chatbot
+  rewriting the work instructions, a hallucinating inspection AI (tests fail twice as many good sets), firmware pushed
+  on a Friday, consultants, a crypto-mining intern, a reply-all storm; bulk deal, rush order, visiting master, audit
+  passed, a viral clip, a trade deal, an AI scheduler that works, an open-source fix, a conference talk.
 - Every set has a **build spec**, changeable any week: the **board material** (walnut, bamboo, mahogany, polymer,
   aluminium, carbon fibre, malachite & onyx; each makes its blank its own way) and one option for each of **points,
   finish, checkers, dice, hardware and lining** (28 options). Each choice has a part cost, a price, an effect on

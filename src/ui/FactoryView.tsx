@@ -70,12 +70,15 @@ import { makeRng, randomSeed } from '../factory/rng.ts';
 import { report } from '../telemetry/client.ts';
 import type { RunEvent } from '../telemetry/events.ts';
 import { addScore, loadSave, plantOf, storeSave, type Save, type Score } from './save.ts';
+import { cardEffects, isTradeOff, moveStation } from '../factory/floor.ts';
 import { staffShort, staffSummary } from './staffText.ts';
 import { stageHeight } from './stageSize.ts';
 import { fresh } from './lazyChunk.ts';
 
 // three.js is most of the page's code: it is fetched when the first run starts, not with the page.
 const Stage3D = lazy(fresh(() => import('./Stage3D.tsx').then((m) => ({ default: m.Stage3D }))));
+// The line builder is fetched with the rest of the heavy parts: the first screen stays light.
+const FloorPlan = lazy(fresh(() => import('./FloorPlan.tsx').then((m) => ({ default: m.FloorPlan }))));
 const Set3D = lazy(fresh(() => import('./Set3D.tsx').then((m) => ({ default: m.Set3D }))));
 import { useSound } from './sound.ts';
 import { PAYOUT, recommend, reviewRun, shutdownLines, type Cause, type RunReview } from '../factory/review.ts';
@@ -99,6 +102,16 @@ const AREA_COLOR: Record<Area, string> = {
 
 /** running: the line makes a week's sets; week: it stands still for the weekly report. */
 type Phase = 'between' | 'running' | 'week';
+/** The tabs of the workbench under the line. */
+type DockTab = 'report' | 'line' | 'live' | 'shop' | 'spec' | 'bench';
+const DOCK_TABS: readonly [DockTab, string][] = [
+  ['report', '📋 Weekly report'],
+  ['line', '🏭 Build the line'],
+  ['live', '📡 Stations live'],
+  ['shop', '🛒 Shop'],
+  ['spec', '🎛️ Build spec'],
+  ['bench', '🔬 Test bench & upgrades'],
+];
 /** With auto-continue on, how long the weekly report stays up. */
 const AUTO_WEEK_MS = 2500;
 const ROMAN = ['', 'I', 'II', 'III'];
@@ -168,11 +181,19 @@ export function FactoryView({ active }: { active: boolean }) {
   const [totals, setTotals] = useState<Totals>(NO_TOTALS);
   const [, setFrame] = useState(0);
   /** The shop and build spec, opened from the HUD while the line runs. */
-  const [shopOpen, setShopOpen] = useState(false);
+  /** The workbench under the line: its tabs are always there and always the same size; only the player switches them. */
+  const [dock, setDock] = useState<DockTab>('report');
+  /** A weekly report arrived while another tab was open: the Report tab shows a dot until it is looked at. */
+  const [reportNew, setReportNew] = useState(false);
+  const dockNow = useRef<DockTab>('report');
+  dockNow.current = dock;
+  const openDock = (tab: DockTab) => {
+    setDock(tab);
+    if (tab === 'report') setReportNew(false);
+  };
   /** Roulette spins used, for the holiday they were used in. */
   const [spun, setSpun] = useState({ holiday: '', spins: 0 });
-  /** The station grid under the 3D line: off unless asked for. */
-  const [showGrid, setShowGrid] = useState(false);
+  /** (The station grid is a tab of the workbench now.) */
   /** The route the 3D line shows: the one of the week on it, kept between weeks so the stage does not rebuild. */
   const stageRoute = useRef<Station[] | null>(null);
   const runRef = useRef<FactoryRun | null>(null);
@@ -248,7 +269,8 @@ export function FactoryView({ active }: { active: boolean }) {
       { kind: 'sys', text: `Grade ${review.grade} (${review.score}/100). Performance bonus ${money(review.payout)} paid into the bank.` },
       { kind: 'sys', text: `Shutdown: ${lost.staff} staff left${lost.stock.length ? `, stock used up: ${lost.stock.join(', ')}` : ''}. Machines, improvements, stations and robots stay.` },
     );
-    setShopOpen(false);
+    setDock('report');
+    setReportNew(false);
     setSummary({
       reason: run.over ?? 'STOPPED',
       product: run.plant.product,
@@ -278,6 +300,7 @@ export function FactoryView({ active }: { active: boolean }) {
     report(anim.events.map((e) => (e.type === 'LOT_COMPLETED' ? { ...e, at: now, cycleMs } : { ...e, at: now })));
     const l = anim.lot;
     setLastLot(l);
+    if (dockNow.current !== 'report') setReportNew(true);
     // The week's profit goes to the bank (a losing week comes out of it), so it can be spent mid-run.
     setSave((s) => ({ ...s, bank: Math.max(0, s.bank + l.capital) }));
     setTotals((t) => {
@@ -432,6 +455,20 @@ export function FactoryView({ active }: { active: boolean }) {
       setSave(next);
       if (phase !== 'between') runRef.current?.refit(plantOf(next));
     },
+    move(id, to) {
+      const moved = moveStation({ installed: save.installed, stored: save.stored }, id, to);
+      if (!moved) return;
+      const next: Save = { ...save, ...moved };
+      setSave(next);
+      if (phase !== 'between') {
+        runRef.current?.refit(plantOf(next));
+        push(
+          { kind: 'cmd', text: `line ${to === 'line' ? 'install' : 'remove'} ${id}` },
+          { kind: 'sys', text: to === 'line' ? `${STATION[id].name} is back on the line from next week.` : `${STATION[id].name} comes off the line next week and goes into storage.` },
+        );
+        setHealthVersion((v) => v + 1);
+      }
+    },
     choose(id) {
       if (save.products.includes(id)) setSave((s) => ({ ...s, product: id }));
     },
@@ -510,8 +547,11 @@ export function FactoryView({ active }: { active: boolean }) {
               onSpeed={setSpeed}
               onStop={stopRun}
               onAutoWeek={() => setSave((s) => ({ ...s, autoWeek: !s.autoWeek }))}
-              shopOpen={shopOpen || (phase === 'week' && !save.autoWeek)}
-              onShop={() => setShopOpen((o) => !o)}
+              shopOpen={dock === 'shop'}
+              onShop={() => {
+                openDock(dock === 'shop' ? 'report' : 'shop');
+                document.querySelector('.workbench')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+              }}
               sound={sound}
               onSound={toggleSound}
             />
@@ -521,7 +561,7 @@ export function FactoryView({ active }: { active: boolean }) {
               {table && (
                 <span className="holiday-note">
                   🎰 Company holiday: the roulette table is open.{' '}
-                  <button className="link" onClick={() => setShopOpen(true)}>
+                  <button className="link" onClick={() => openDock('shop')}>
                     Open the shop
                   </button>
                 </span>
@@ -536,7 +576,13 @@ export function FactoryView({ active }: { active: boolean }) {
                 phase === 'week' && lastLot ? (
                   offer.length > 0 ? (
                     // An upgrade has to be picked first: the button takes you to the cards.
-                    <button className="primary s3-next" onClick={() => document.querySelector('.week-upgrade')?.scrollIntoView({ block: 'center', behavior: 'smooth' })}>
+                    <button
+                      className="primary s3-next"
+                      onClick={() => {
+                        openDock('report');
+                        requestAnimationFrame(() => document.querySelector('.week-upgrade')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+                      }}
+                    >
                       ⬇ Pick an upgrade to start week {lastLot.lotNo + 1}
                     </button>
                   ) : (
@@ -560,13 +606,67 @@ export function FactoryView({ active }: { active: boolean }) {
                 </>
               }
             >
-              <button onClick={() => setShowGrid((g) => !g)} aria-pressed={showGrid}>
-                {showGrid ? '▾ Hide station details' : '▸ Station details'}
+              <button onClick={() => openDock('line')} aria-pressed={dock === 'line'}>
+                🏭 Build the line
               </button>
             </Stage3D>
             </Suspense>
-            {showGrid && <Line run={run} anim={anim} totals={totals} />}
-            <div className="report-slot">
+            {/* The workbench: six tabs that never appear, disappear or change size. Every pane stays mounted, so switching is instant and nothing is lost. */}
+            <div className="workbench">
+              <div className="dock-tabs" role="tablist" aria-label="Workbench">
+                {DOCK_TABS.map(([id, label]) => (
+                  <button key={id} role="tab" aria-selected={dock === id} className={dock === id ? 'on' : ''} onClick={() => openDock(id)}>
+                    {label}
+                    {id === 'report' && (reportNew || (offer.length > 0 && dock !== 'report')) && <span className="deal-dot" title={offer.length > 0 ? 'Pick an upgrade' : 'A new weekly report'} />}
+                    {id === 'line' && Object.keys(issues).length > 0 && <span className="deal-dot warn" title="A station needs attention" />}
+                  </button>
+                ))}
+                <span className="dock-bank">
+                  Bank <b>{money(save.bank)}</b>
+                </span>
+              </div>
+              <div className="dock-body">
+            <div className="dock-pane" hidden={dock !== 'line'}>
+              <Suspense fallback={<div className="floor" />}>
+              <FloorPlan
+                product={save.product}
+                material={run.material}
+                installed={save.installed}
+                stored={save.stored}
+                mk={save.mk}
+                bank={save.bank}
+                colours={AREA_COLOR}
+                price={(kind, id) => priceOf(ownedOf(save), kind, id, save.deals)}
+                onBuy={(kind, id) => shop.buy(kind, id)}
+                onMove={shop.move}
+                health={health}
+                busy={busyStations(run, anim, phase)}
+                running
+                maintain={(id) => {
+                  const h = health.get(id);
+                  if (!h || (h.repairCost === null && h.serviceCost === null)) return null;
+                  return (
+                    <div className="sc-actions">
+                      {h.repairCost !== null && (
+                        <button className="primary" disabled={h.repairCost > save.bank} onClick={() => maintain('repair', id)} title="Call the repair crew: the breakdown ends now">
+                          🔧 Repair · {money(h.repairCost)}
+                        </button>
+                      )}
+                      {h.serviceCost !== null && (
+                        <button disabled={h.serviceCost > save.bank} onClick={() => maintain('service', id)} title="Service the station: half its wear is gone from next week">
+                          🧰 Service · {money(h.serviceCost)}
+                        </button>
+                      )}
+                    </div>
+                  );
+                }}
+              />
+              </Suspense>
+            </div>
+            <div className="dock-pane" hidden={dock !== 'live'}>
+              <Line run={run} anim={anim} totals={totals} />
+            </div>
+            <div className="dock-pane report-slot" hidden={dock !== 'report'}>
               {lastLot ? (
                 <WeekReport run={run} lot={lastLot} current={phase === 'week'} offer={offer} auto={save.autoWeek} onPick={pickKaizen} onNext={nextWeek} />
               ) : (
@@ -576,7 +676,7 @@ export function FactoryView({ active }: { active: boolean }) {
                 </div>
               )}
             </div>
-            <div className="below">
+            <div className="dock-pane below" hidden={dock !== 'bench'}>
               <TestBench run={run} anim={anim} />
               <div className="kaizen-held">
                 <h3>Upgrades this run</h3>
@@ -593,15 +693,17 @@ export function FactoryView({ active }: { active: boolean }) {
                 )}
               </div>
             </div>
-            {(shopOpen || (phase === 'week' && !save.autoWeek)) && (
-              <div className="run-shop">
-                <BuildSpec run={run} save={save} shop={shop} />
-                <h3>
-                  🛒 Shop <span className="muted small">· bank {money(save.bank)} · what you buy now is on the line from next week</span>
-                </h3>
-                <Shop save={save} shop={shop} midRun table={table} />
+            <div className="dock-pane run-shop" hidden={dock !== 'spec'}>
+              <BuildSpec run={run} save={save} shop={shop} />
+            </div>
+            <div className="dock-pane run-shop" hidden={dock !== 'shop'}>
+              <h3>
+                🛒 Shop <span className="muted small">· what you buy now is on the line from next week</span>
+              </h3>
+              <Shop save={save} shop={shop} midRun table={table} />
+            </div>
               </div>
-            )}
+            </div>
           </>
         )
       )}
@@ -921,6 +1023,13 @@ function setsAt(route: readonly Station[], sets: readonly SetResult[], beat: num
     at.set(i, s);
   });
   return { at, index };
+}
+
+/** The stations that have a set at them right now, for the line builder's tiles. */
+function busyStations(run: FactoryRun, anim: Anim | null, phase: Phase): ReadonlySet<StationId> {
+  if (!anim || phase !== 'running') return new Set();
+  const route = anim.route.length ? anim.route : run.line.route;
+  return new Set([...setsAt(route, anim.lot.sets, anim.beat).at.keys()].map((i) => route[i].id));
 }
 
 /** What a set looks like at a station: what a watcher can see, including defects the line does not know about yet. */
@@ -1336,10 +1445,18 @@ function WeekReport(p: {
           <h4>Upgrade: pick one (it lasts until this run shuts down)</h4>
           <div className="cards3">
             {p.offer.map((id) => (
-              <button key={id} className="kaizen-card" onClick={() => p.onPick(id)}>
+              <button key={id} className={`kaizen-card ${isTradeOff(id) ? 'tradeoff' : ''}`} onClick={() => p.onPick(id)}>
+                <span className="kaizen-ribbon">{isTradeOff(id) ? '⚖️ Trade-off' : '✚ Boost'}</span>
                 <span className="kaizen-icon">{KAIZEN[id].icon}</span>
                 <b>{KAIZEN[id].name}</b>
-                <span>{KAIZEN[id].text}</span>
+                <span className="kaizen-text">{KAIZEN[id].text}</span>
+                <span className="kaizen-fx">
+                  {cardEffects(id).map((e) => (
+                    <span key={e.text} className={e.good ? 'fx good' : 'fx bad'}>
+                      {e.text}
+                    </span>
+                  ))}
+                </span>
               </button>
             ))}
           </div>
@@ -1368,6 +1485,8 @@ function WeekReport(p: {
 
 interface ShopActions {
   buy: (kind: Purchase['kind'], id: string) => void;
+  /** Takes a bought station off the line into storage, or puts a stored one back (free). */
+  move: (id: StationId, to: 'line' | 'storage') => void;
   letGo: (id: RoleId | 'worker') => void;
   choose: (id: ProductId) => void;
   material: (id: MaterialId) => void;
@@ -1471,6 +1590,10 @@ function Between({ save, summary, onStart, shop }: { save: Save; summary: Summar
             it earned on workshop machines, improvements, test stations, materials, staff and smarter products (LED boards, GPS
             trackers, mil-spec sealed cases, magnetic AI sets), then go again.
           </p>
+          <p>
+            <b>Build the line below:</b> drag a station from the parts bin onto the line to install it, drag a bought one off to
+            store it, and click any machine to see what it does, what goes wrong there and which test catches it.
+          </p>
         </div>
       )}
 
@@ -1487,6 +1610,20 @@ function Between({ save, summary, onStart, shop }: { save: Save; summary: Summar
         </span>
       </div>
       {save.workers < staffNeeded(plant) && <p className="bad small">⚠️ Short-handed for this line: hire in the Staff tab.</p>}
+      <Suspense fallback={<div className="floor" />}>
+      <FloorPlan
+        product={save.product}
+        material={save.material}
+        installed={save.installed}
+        stored={save.stored}
+        mk={save.mk}
+        bank={save.bank}
+        colours={AREA_COLOR}
+        price={(kind, id) => priceOf(ownedOf(save), kind, id, save.deals)}
+        onBuy={(kind, id) => shop.buy(kind, id)}
+        onMove={shop.move}
+      />
+      </Suspense>
       <BuildSpec run={null} save={save} shop={shop} />
       {save.deals.length > 0 && (
         <div className="deals">
@@ -1883,7 +2020,15 @@ function Stations({ save, shop, kind }: { save: Save; shop: ShopActions; kind: '
                         )}
                       </span>
                     </div>
-                    {have ? <span className="installed">✓ Installed</span> : <BuyButton save={save} shop={shop} kind="station" id={s.id} />}
+                    {have ? (
+                      <span className="installed">✓ Installed</span>
+                    ) : save.stored.includes(s.id) ? (
+                      <button onClick={() => shop.move(s.id, 'line')} title="You own it: put it back on the line for nothing">
+                        In storage · put back
+                      </button>
+                    ) : (
+                      <BuyButton save={save} shop={shop} kind="station" id={s.id} />
+                    )}
                   </li>
                 );
               })}

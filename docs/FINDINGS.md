@@ -56,6 +56,7 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-019 | Tests | `store.test.ts` and `routes.test.ts` emptied and filled the same test database at the same time: 3 MariaDB tests failed whenever both ran together on a fast machine | Fixed (on `feature/db-cluster`) | `server/mes/connection.test.ts` |
 | F-020 | CI | The restart smoke test expected the log to say `migrated` exactly twice; with 5 migration files it could only fail (the GitLab job had never run) | Fixed (on `feature/db-cluster`) | `ci/checks.test.ts` |
 | F-021 | CI / Docker | On Linux the shared folder was made by Docker as root, so the failover drill could not make its own folder in it (EACCES on GitHub, PR #7) | Fixed (on `feature/db-cluster`) | `tools/stackCore.test.ts` |
+| F-022 | Game UI | The whole game was drawn at 70% size in an ordinary desktop window, and re-scaled each time a panel opened or closed ("the UI jumps around and hides") | Fixed (on `feature/factory-floor-overhaul`) | `src/ui/stageSize.test.ts` |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -402,3 +403,19 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
   `backups/` before it starts Docker; CI and `ci/compose-smoke.sh` make the default stack's before
   `docker compose up`; `shared-init` opens the folders to every service instead of handing them to another
   user; deleting a stack's folder falls back to a container when the files in it are root's.
+
+## Player report 2026-12-18 ("the UI is awful, it jumps around and hides")
+
+### F-022: the whole game was scaled to 70% and re-scaled as panels came and went
+- **Seen:** in a 1440 x 1000 browser window the run screen's workbench measured 440 px where its stylesheet says
+  580, and every piece of text was 30% smaller than designed. `src/ui/fit.ts` zooms the app so it fits the window's
+  height; the run screen is about 1,900 px tall, so the zoom sat at its floor of 0.7 all the time, and was worked
+  out again whenever the page's height changed: the shop opening at the end of a week, the station grid, a
+  longer weekly report. On top of that the shop and the station grid were only on the page some of the time.
+- **Defect pinned:** a fit meant for small windows (a side panel, a split screen) applied to every window.
+- **Test:** `F-022: an ordinary desktop window is never scaled, however tall the page is`.
+- **Fix:** `zoomFor` scales only windows at most 980 px wide or 820 px tall (the stylesheet's own small-window
+  sizes). The run screen's lower half is now one workbench of a fixed height with six tabs that are always there
+  (weekly report, build the line, stations live, shop, build spec, test bench): every pane stays mounted and only
+  the player switches them. Measured in the browser: the workbench is 631.75 px tall on every tab, at the same
+  place on the page.

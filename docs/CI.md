@@ -105,7 +105,7 @@ The MariaDB 10.6 and MySQL 8.0 jobs test what the README promises, but both seri
 
 ### build (3 jobs)
 
-`build` (`tsc -b && vite build`, keeps `dist/`), `bundle-budget` (gzip JS over 125 kB on first load or 220 kB loaded later, or CSS over 9 kB, a file
+`build` (`tsc -b && vite build`, keeps `dist/`), `bundle-budget` (gzip JS over 125 kB on first load or 220 kB loaded later, or CSS over 11 kB, a file
 `index.html` references missing, source maps shipped), `static-e2e` (the MES serves the real `dist/` like the
 image does: types, immutable caching of hashed assets, SPA fallback, API alongside).
 
