@@ -41,6 +41,8 @@ sets come out wrong, and you spend what you earn on a better line before bad qua
 
 ### Build the line
 
+![The line builder during a run: the line as a strip of slots, the parts bin under it, the inspector on the right](docs/screens/line-builder.png)
+
 Under the line there is a **workbench** with six tabs that never move or change size: the weekly report, **Build
 the line**, the stations live, the shop, the build spec and the test bench.
 
