@@ -77,7 +77,7 @@ To improve:
       resize the shards if it is over a few minutes (300 seeds x 3 profiles take about 8 s here; `maxed` is the slow one).
 - [ ] 17 new unit areas were added in one go (30 now). Check the job count and minutes in the first GitLab run
       (docs/CI.md now estimates 94 jobs, ~114 minutes a merge).
-- [ ] The bundle budgets were raised on purpose (first load 100 to 125 to 130 kB, 220 kB for on-demand code, CSS 6 to 9 to 12 kB; the last raise on 2026-12-19 for the leaderboard):
+- [ ] The bundle budgets were raised on purpose (first load 100 to 125 to 130 kB, 220 kB for on-demand code, CSS 6 to 9 to 12 to 13 kB; raised on 2026-12-19 for the leaderboard, then for the staff on the line with the phone layout at 12.1 kB):
       2026-12-19 (later): 140 kB / 13 kB. To bring it back down: load the shop's tabs (Gigas, Workshops, Staff, Robots, the
       roulette table) on demand like the 3D line and the dashboard; they are a good share of `FactoryView.tsx`.
       confirm them or trim.

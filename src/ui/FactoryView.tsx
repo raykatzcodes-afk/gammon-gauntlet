@@ -689,6 +689,8 @@ export function FactoryView({ active }: { active: boolean }) {
               state={{ route: drawn, built: weekRoute, lot: phase === 'running' ? (anim?.lot ?? null) : null, beat: anim?.beat ?? -1, tickMs }}
               colours={AREA_COLOR}
               {...liveBins(totals, anim)}
+              // Who is on the line this week: this week's head count (flu keeps some at home) and the crew.
+              staffing={{ onSite: (anim?.lot.staff ?? run.line.staff).onSite, need: (anim?.lot.staff ?? run.line.staff).need, crew: run.plant.crew ?? {} }}
               action={
                 phase === 'week' && lastLot ? (
                   offer.length > 0 ? (
