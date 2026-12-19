@@ -9,6 +9,7 @@
 
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
+  HOLIDAY_CASH,
   AREA_LABEL,
   BASE,
   CLASS_LABEL,
@@ -62,7 +63,7 @@ import {
 import {
   canUse, canUseOption, defectRate, detectChance, FactoryRun, lineFor, mkOf, plantHealth, staffEffect,
   type StationHealth,
-  type ActiveEvent, type Line as LineSettings, type LotResult, type SetResult,
+  type ActiveEvent, type Line as LineSettings, type LotResult, type Plant, type SetResult,
 } from '../factory/sim.ts';
 import { carryOver, coverageReport, listPrice, MID_RUN, priceOf, purchase, rollDeals, staffNeeded, totalLevels, type Deal, type Owned, type Purchase } from '../factory/progress.ts';
 import { measure } from '../factory/measure.ts';
@@ -72,6 +73,7 @@ import type { RunEvent } from '../telemetry/events.ts';
 import { runReviewed } from '../telemetry/detail.ts';
 import { BoardTable, loadPlayer, PlayerName } from './leaderboard.tsx';
 import { stopEvents } from './stopEvents.ts';
+import { holidayDue } from './holiday.ts';
 import { addScore, loadSave, plantOf, storeSave, type Save, type Score } from './save.ts';
 import { cardEffects, isTradeOff, moveStation } from '../factory/floor.ts';
 import { staffShort, staffSummary } from './staffText.ts';
@@ -122,6 +124,34 @@ const DOCK_TABS: readonly [DockTab, string][] = [
 const AUTO_WEEK_MS = 2500;
 const ROMAN = ['', 'I', 'II', 'III'];
 const ownedOf = (s: Save): Owned => ({ plant: plantOf(s), products: s.products, known: s.known });
+
+/** A save with one more thing bought (deals applied), and what it cost; null when it cannot be bought. */
+function saveAfter(save: Save, kind: Purchase['kind'], id: string): { next: Save; cost: number } | null {
+  const r = purchase(ownedOf(save), kind, id, save.bank, save.deals);
+  if (!r) return null;
+  const p = r.owned.plant;
+  const next: Save = {
+    ...save,
+    bank: save.bank - r.cost,
+    levels: { ...p.levels },
+    installed: [...p.installed],
+    mk: { ...p.mk },
+    workers: p.workers ?? save.workers,
+    materials: [...(p.materials ?? save.materials)],
+    giga: [...(p.giga ?? save.giga)],
+    options: [...(p.options ?? save.options)],
+    crew: { ...p.crew },
+    robots: { ...p.robots },
+    products: [...r.owned.products],
+    // A newly tooled product is the one the next run builds.
+    product: p.product,
+    deals: save.deals.filter((d) => !(d.kind === kind && d.id === id)),
+  };
+  return { next, cost: r.cost };
+}
+
+/** With Auto-restart, how long the run review stays up before the next run starts. */
+const AUTO_RESTART_MS = 4000;
 
 /** What the servicers did in a week, day by day: "Mon repaired CNC routing, Tue serviced Carving". */
 function maintenanceText(lot: LotResult): string {
@@ -176,6 +206,11 @@ export function FactoryView({ active }: { active: boolean }) {
   const [save, setSave] = useState<Save>(loadSave);
   const [phase, setPhase] = useState<Phase>('between');
   const [paused, setPaused] = useState(false);
+  /** The holiday being asked about (the line is paused until it is answered), and the last one answered. */
+  const [holidayAsk, setHolidayAsk] = useState<string | null>(null);
+  const [holidayDone, setHolidayDone] = useState('');
+  /** A shop tab asked for from outside the shop (the casino), a new n each time. */
+  const [shopWant, setShopWant] = useState<{ tab: ShopTab; n: number } | null>(null);
   const [speed, setSpeed] = useState<(typeof SPEEDS)[number]>(2);
   const [offer, setOffer] = useState<KaizenId[]>([]);
   /** The floor terminal: plant messages and each week's closing figures (the sets of the week in progress are drawn live). */
@@ -193,7 +228,7 @@ export function FactoryView({ active }: { active: boolean }) {
   /** A weekly report arrived while another tab was open: the Report tab shows a dot until it is looked at. */
   const [reportNew, setReportNew] = useState(false);
   /** A station picked on the 3D line, to show in the line builder's inspector. */
-  const [focus, setFocus] = useState<{ id: StationId; n: number } | null>(null);
+  const [focus, setFocus] = useState<{ id: StationId; n: number; machine?: boolean } | null>(null);
   const dockNow = useRef<DockTab>('report');
   dockNow.current = dock;
   const openDock = (tab: DockTab) => {
@@ -223,18 +258,18 @@ export function FactoryView({ active }: { active: boolean }) {
   const push = (...lines: TermLine[]) => setTerm((t) => [...t, ...lines].slice(-TERM_KEEP));
   const say = (line: string) => push({ kind: 'sys', text: line });
 
-  function startRun() {
+  function startRun(from: Save = save) {
     const seed = randomSeed();
-    const run = new FactoryRun({ runId: crypto.randomUUID(), seed, plant: plantOf(save), rng: makeRng(seed), source: 'web', material: save.material, spec: save.spec, player: loadPlayer() });
+    const run = new FactoryRun({ runId: crypto.randomUUID(), seed, plant: plantOf(from), rng: makeRng(seed), source: 'web', material: from.material, spec: from.spec, player: loadPlayer() });
     runRef.current = run;
     animRef.current = null;
     report([run.start(Date.now())]);
     setTotals(NO_TOTALS);
     setLastLot(null);
     setSummary(null);
-    const p = PRODUCT[save.product];
-    setTerm((t) => [...t.slice(-60), { kind: 'cmd', text: `mes run start --product ${save.product} --run ${save.runs + 1}` }, { kind: 'sys', text:
-      `Run ${save.runs + 1}: ${p.icon} ${p.name} in ${run.line.material.icon} ${run.line.material.name}, ${run.line.route.length} stations, ${run.line.staff.workers} staff. About ${run.line.lotSize} sets a week.` }]);
+    const p = PRODUCT[from.product];
+    setTerm((t) => [...t.slice(-60), { kind: 'cmd', text: `mes run start --product ${from.product} --run ${from.runs + 1}` }, { kind: 'sys', text:
+      `Run ${from.runs + 1}: ${p.icon} ${p.name} in ${run.line.material.icon} ${run.line.material.name}, ${run.line.route.length} stations, ${run.line.staff.workers} staff. About ${run.line.lotSize} sets a week.` }]);
     setSave((s) => ({ ...s, runs: s.runs + 1 }));
     setPaused(false);
     setPhase('running');
@@ -255,14 +290,14 @@ export function FactoryView({ active }: { active: boolean }) {
     // What the shutdown takes: the staff leave and the stock in house is used up. Machines, improvements, stations, robots and giga projects stay.
     const kept = carryOver(ownedOf(save));
     const lost = {
-      staff: Math.max(0, save.workers - (kept.plant.workers ?? 0)) + Object.values(save.crew).reduce((n, c) => n + (c ?? 0), 0),
+      staff: Math.max(0, save.workers - (kept.plant.workers ?? 0)) + ROLES.filter((r) => !r.stays).reduce((n, r) => n + (save.crew[r.id] ?? 0), 0),
       stock: [...save.materials.filter((m) => m !== 'wood').map((m) => MATERIAL[m].name), ...save.options.map((o) => OPTION[o].name)],
     };
     // Each week's profit was banked as it was made; the review pays a bonus on top. New deals in the shop each time a run ends.
     setSave((s) => {
       const after: Save = {
         ...s, scores, bank: s.bank + review.payout,
-        workers: kept.plant.workers ?? s.workers, crew: {}, materials: ['wood'], options: [], known: [...(kept.known ?? [])], material: 'wood', spec: {},
+        workers: kept.plant.workers ?? s.workers, crew: { ...(kept.plant.crew ?? {}) }, materials: ['wood'], options: [], known: [...(kept.known ?? [])], material: 'wood', spec: {},
       };
       return { ...after, deals: rollDeals(ownedOf(after), makeRng(randomSeed())) };
     });
@@ -381,6 +416,16 @@ export function FactoryView({ active }: { active: boolean }) {
       if (!run) return;
       const anim = animRef.current;
       if (!anim) {
+        // A company holiday starts this week: the plant stops and asks (or HR answers: no casino).
+        const due = holidayDue({ runId: run.runId, lotsDone: run.lotsDone, events: run.events, hr: run.plant.crew?.hr ?? 0 }, holidayDone);
+        if (due) {
+          if (due.hr) holiday$(run, due.key, 'hr');
+          else {
+            setPaused(true);
+            setHolidayAsk(due.key);
+          }
+          return;
+        }
         const { lot, events } = run.nextLot(Date.now());
         animRef.current = { lot, events, beat: 0, startedAt: Date.now(), route: run.line.route };
       } else if (anim.beat + 1 >= anim.lot.sets.length + anim.route.length) {
@@ -390,6 +435,55 @@ export function FactoryView({ active }: { active: boolean }) {
       }
       setFrame((f) => f + 1);
     }, tickMs);
+    return () => clearTimeout(t);
+  });
+
+  /** The holiday's answer: the $50 cash prize (asked, or HR's call), or the casino (the roulette table, the line stays paused). */
+  function holiday$(run: FactoryRun, key: string, choice: 'cash' | 'casino' | 'hr') {
+    setHolidayDone(key);
+    setHolidayAsk(null);
+    const cash = choice === 'casino' ? 0 : HOLIDAY_CASH;
+    if (cash) setSave((s) => ({ ...s, bank: s.bank + cash }));
+    report([{ type: 'HOLIDAY', runId: run.runId, lotNo: run.lotsDone, choice, cash, at: clockNow() }]);
+    if (choice === 'casino') {
+      openDock('shop');
+      setShopWant((w) => ({ tab: 'roulette', n: (w?.n ?? 0) + 1 }));
+      say('🎰 Company holiday: off to the casino. The line waits: press Back to work at the table when you are done.');
+      return;
+    }
+    say(choice === 'hr' ? `🙅 Company holiday: HR kept everyone away from the casino. ${money(cash)} holiday cash paid into the bank.` : `🏖️ Company holiday: took the ${money(cash)} cash prize.`);
+    setPaused(false);
+  }
+
+  // Auto-restart (a shareholder's): the review stays up a moment, then the operators the line needs are hired, another
+  // shareholder is bought if the bank covers it, and the next run starts.
+  const shareholders = save.crew.shareholder ?? 0;
+  const restartDue = phase === 'between' && summary !== null && save.autoRestart && shareholders > 0;
+  useEffect(() => {
+    if (!restartDue) return;
+    const t = setTimeout(() => {
+      let s = save;
+      const bought: { kind: Purchase['kind']; id: string; cost: number }[] = [];
+      for (let i = 0; i < 80 && s.workers < staffNeeded(plantOf(s)); i++) {
+        const r = saveAfter(s, 'hire', 'worker');
+        if (!r) break;
+        s = r.next;
+        bought.push({ kind: 'hire', id: 'worker', cost: r.cost });
+      }
+      const sh = saveAfter(s, 'crew', 'shareholder');
+      if (sh) {
+        s = sh.next;
+        bought.push({ kind: 'crew', id: 'shareholder', cost: sh.cost });
+      }
+      const last = runRef.current;
+      if (last && bought.length) {
+        let bank = save.bank;
+        report(bought.map((b, i) => ({ type: 'PURCHASE' as const, runId: last.runId, lotNo: last.lotsDone, kind: b.kind, id: b.id, cost: b.cost, bank: Math.max(0, (bank -= b.cost)), midRun: false, at: clockNow() + i })));
+      }
+      push({ kind: 'sys', text: `🎩 Auto-restart: ${bought.length ? bought.map((b) => (b.kind === 'hire' ? 'an operator' : 'a shareholder')).join(', ') + ' bought, ' : ''}next run starting.` });
+      setSave(s);
+      startRun(s);
+    }, AUTO_RESTART_MS);
     return () => clearTimeout(t);
   });
 
@@ -425,29 +519,17 @@ export function FactoryView({ active }: { active: boolean }) {
   }
 
   const shop: ShopActions = {
+    showMachine(id) {
+      openDock('line');
+      setFocus({ id, n: Date.now(), machine: true });
+      requestAnimationFrame(() => document.querySelector('.workbench')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+    },
     buy(kind, id) {
       const running = phase !== 'between';
       if (running && !MID_RUN.includes(kind)) return;
-      const r = purchase(ownedOf(save), kind, id, save.bank, save.deals);
+      const r = saveAfter(save, kind, id);
       if (!r) return;
-      const p = r.owned.plant;
-      const next: Save = {
-        ...save,
-        bank: save.bank - r.cost,
-        levels: { ...p.levels },
-        installed: [...p.installed],
-        mk: { ...p.mk },
-        workers: p.workers ?? save.workers,
-        materials: [...(p.materials ?? save.materials)],
-        giga: [...(p.giga ?? save.giga)],
-        options: [...(p.options ?? save.options)],
-        crew: { ...p.crew },
-        robots: { ...p.robots },
-        products: [...r.owned.products],
-        // A newly tooled product is the one the next run builds.
-        product: p.product,
-        deals: save.deals.filter((d) => !(d.kind === kind && d.id === id)),
-      };
+      const next = r.next;
       setSave(next);
       // The MES keeps what was bought, with the run it was bought in (or after).
       const boughtIn = runRef.current;
@@ -520,8 +602,10 @@ export function FactoryView({ active }: { active: boolean }) {
 
   // The roulette table is open only while a company holiday is on (announced or under way).
   const holiday = phase !== 'between' && run?.events.some((e) => e.id === 'holiday') ? `${run.runId}|${run.lotsDone}` : null;
-  const table: Table | null = holiday
+  const hasHR = (run?.plant.crew?.hr ?? save.crew.hr ?? 0) > 0;
+  const table: Table | null = holiday && !hasHR
     ? {
+        backToWork: paused && !holidayAsk ? () => setPaused(false) : undefined,
         bank: save.bank,
         spinsLeft: SPINS_PER_HOLIDAY - (spun.holiday === holiday ? spun.spins : 0),
         play(bet, stake) {
@@ -530,6 +614,7 @@ export function FactoryView({ active }: { active: boolean }) {
           const delta = settle(bet, stake, n);
           setSave((s) => ({ ...s, bank: Math.max(0, s.bank + delta) }));
           setSpun((g) => ({ holiday, spins: (g.holiday === holiday ? g.spins : 0) + 1 }));
+          if (run) report([{ type: 'SPIN', runId: run.runId, lotNo: run.lotsDone, bet: betName(bet).replace(/\s+/g, '-'), stake, landed: n, delta, at: clockNow() }]);
           push(
             { kind: 'cmd', text: `roulette bet ${stake} ${betName(bet).replace(' ', '-')}` },
             { kind: 'sys', text: `Ball lands on ${n} ${colourOf(n)}. ${delta > 0 ? `Won ${money(delta)}` : `Lost ${money(-delta)}`}. Bank ${money(Math.max(0, save.bank + delta))}.` },
@@ -545,8 +630,22 @@ export function FactoryView({ active }: { active: boolean }) {
 
   return (
     <section className="view factory" hidden={!active}>
+      {holidayAsk && run && (
+        <HolidayPrompt
+          bank={save.bank}
+          onCasino={() => holiday$(run, holidayAsk, 'casino')}
+          onCash={() => holiday$(run, holidayAsk, 'cash')}
+        />
+      )}
       {phase === 'between' ? (
-        <Between save={save} summary={summary} onStart={startRun} shop={shop} />
+        <Between
+          save={save}
+          summary={summary}
+          onStart={() => startRun()}
+          shop={shop}
+          restarting={restartDue}
+          onAutoRestart={() => setSave((s) => ({ ...s, autoRestart: !s.autoRestart, autoWeek: s.autoRestart ? s.autoWeek : true }))}
+        />
       ) : (
         run && (
           <>
@@ -558,6 +657,8 @@ export function FactoryView({ active }: { active: boolean }) {
               paused={paused}
               speed={speed}
               autoWeek={save.autoWeek}
+              autoRestart={shareholders > 0 ? save.autoRestart : undefined}
+              onAutoRestart={() => setSave((s) => ({ ...s, autoRestart: !s.autoRestart, autoWeek: s.autoRestart ? s.autoWeek : true }))}
               onPause={() => setPaused((p) => !p)}
               onSpeed={setSpeed}
               onStop={stopRun}
@@ -581,6 +682,7 @@ export function FactoryView({ active }: { active: boolean }) {
                   </button>
                 </span>
               )}
+              {holiday && hasHR && <span className="holiday-note">🙅 Company holiday: HR keeps the casino shut. {money(HOLIDAY_CASH)} holiday cash instead.</span>}
             </div>
             <Suspense fallback={<div className="stage3d loading" style={{ height: stageHeight(drawn.length, phone) }}>Loading the line…</div>}>
             <Stage3D
@@ -730,7 +832,7 @@ export function FactoryView({ active }: { active: boolean }) {
               <h3>
                 🛒 Shop <span className="muted small">· what you buy now is on the line from next week</span>
               </h3>
-              <Shop save={save} shop={shop} midRun table={table} />
+              <Shop save={save} shop={shop} midRun table={table} want={shopWant} />
             </div>
               </div>
             </div>
@@ -991,6 +1093,9 @@ function Hud(p: {
   paused: boolean;
   speed: number;
   autoWeek: boolean;
+  /** Undefined until the plant has a shareholder. */
+  autoRestart?: boolean;
+  onAutoRestart: () => void;
   onPause: () => void;
   onSpeed: (s: (typeof SPEEDS)[number]) => void;
   onStop: () => void;
@@ -1047,6 +1152,11 @@ function Hud(p: {
         <label className="toggle">
           <input type="checkbox" checked={p.autoWeek} onChange={p.onAutoWeek} /> Auto-continue weeks
         </label>
+        {p.autoRestart !== undefined && (
+          <label className="toggle" title="A shareholder's: when a run ends, the next one starts by itself (operators hired, another shareholder bought if the bank covers it)">
+            <input type="checkbox" checked={p.autoRestart} onChange={p.onAutoRestart} /> 🎩 Auto-restart runs
+          </label>
+        )}
       </div>
     </div>
   );
@@ -1541,12 +1651,16 @@ interface ShopActions {
   choose: (id: ProductId) => void;
   material: (id: MaterialId) => void;
   option: (id: OptionId) => void;
+  /** Goes to a station's machine in the line builder's inspector (where its Mk upgrade is). */
+  showMachine: (id: StationId) => void;
 }
 
 type ShopTab = 'giga' | 'workshops' | 'improvements' | 'tests' | 'aids' | 'materials' | 'parts' | 'staff' | 'robots' | 'roulette';
 
 /** The roulette table while a company holiday is on. */
 interface Table {
+  /** While the line waits for the casino: starts it again. */
+  backToWork?: () => void;
   bank: number;
   spinsLeft: number;
   /** Spins the wheel; null if the stake cannot be covered. */
@@ -1607,8 +1721,22 @@ function BuyButton({ save, shop, kind, id, none = 'Maxed' }: { save: Save; shop:
 /** The tabs of the workbench between runs. */
 type YardTab = 'review' | 'line' | 'shop' | 'spec' | 'products' | 'scores';
 
-function Between({ save, summary, onStart, shop }: { save: Save; summary: Summary | null; onStart: () => void; shop: ShopActions }) {
+function Between({ save, summary, onStart, shop: runShop, restarting, onAutoRestart }: {
+  save: Save; summary: Summary | null; onStart: () => void; shop: ShopActions;
+  /** Auto-restart is about to start the next run. */
+  restarting: boolean;
+  onAutoRestart: () => void;
+}) {
   const [introOpen, setIntroOpen] = useState(false);
+  // A machine asked for (a locked choice's 🔧): this screen's line builder opens at it.
+  const [focus, setFocus] = useState<{ id: StationId; n: number; machine?: boolean } | null>(null);
+  const shop: ShopActions = {
+    ...runShop,
+    showMachine(id) {
+      setTab('line');
+      setFocus((f) => ({ id, n: (f?.n ?? 0) + 1, machine: true }));
+    },
+  };
   const plant = plantOf(save);
   const product = PRODUCT[save.product];
   const route = routeFor(save.product, save.installed);
@@ -1682,8 +1810,14 @@ function Between({ save, summary, onStart, shop }: { save: Save; summary: Summar
           {save.workers}/{staffNeeded(plant)} staff
         </span>
         <PlayerName />
+        {(save.crew.shareholder ?? 0) > 0 && (
+          <label className="toggle auto-restart" title="When a run ends, the next one starts by itself: the operators the line needs are hired and another shareholder is bought if the bank covers it">
+            <input type="checkbox" checked={save.autoRestart} onChange={onAutoRestart} /> 🎩 Auto-restart runs ({save.crew.shareholder} shareholder{save.crew.shareholder === 1 ? '' : 's'})
+          </label>
+        )}
       </div>
-      {save.workers < staffNeeded(plant) && <p className="bad small">⚠️ Short-handed for this line: hire in the shop's Staff tab.</p>}
+      {restarting && <p className="auto-restart-note">🎩 Auto-restart: the next run starts by itself in a few seconds. Untick Auto-restart to stop here.</p>}
+      {save.workers < staffNeeded(plant) && !restarting && <p className="bad small">⚠️ Short-handed for this line: hire in the shop's Staff tab.</p>}
       {/* The same workbench as during a run: one box of one size, tabs that are always there. */}
       <div className="workbench">
         <div className="dock-tabs" role="tablist" aria-label="Workbench">
@@ -1716,6 +1850,7 @@ function Between({ save, summary, onStart, shop }: { save: Save; summary: Summar
         price={(kind, id) => priceOf(ownedOf(save), kind, id, save.deals)}
         onBuy={(kind, id) => shop.buy(kind, id)}
         onMove={shop.move}
+        focus={focus}
       />
       </Suspense>
       </div>
@@ -1977,11 +2112,17 @@ function Review({ r, reason, lost, save, shop }: { r: RunReview; reason: 'QUALIT
 }
 
 /** The shop's tabs. Mid-run it leaves out what has to wait for the shutdown (giga projects). */
-function Shop({ save, shop, midRun = false, table = null }: { save: Save; shop: ShopActions; midRun?: boolean; table?: Table | null }) {
+function Shop({ save, shop, midRun = false, table = null, want = null }: { save: Save; shop: ShopActions; midRun?: boolean; table?: Table | null; want?: { tab: ShopTab; n: number } | null }) {
   const tabs: [ShopTab, string][] = TABS.filter(([id]) => !midRun || id !== 'giga');
   // The roulette tab exists only during a company holiday.
   if (table) tabs.push(['roulette', '🎰 Roulette']);
   const [picked, setTab] = useState<ShopTab>(midRun ? 'workshops' : 'giga');
+  // A tab asked for from outside (the holiday's casino): switched to once per ask.
+  const [seenWant, setSeenWant] = useState(0);
+  if (want && want.n !== seenWant) {
+    setSeenWant(want.n);
+    setTab(want.tab);
+  }
   const tab = picked === 'roulette' && !table ? 'workshops' : picked;
   return (
     <div className="shop-col">
@@ -2309,9 +2450,7 @@ function Parts({ save, shop }: { save: Save; shop: ShopActions }) {
                       {o.throughput !== 1 && <span className="chip">{pctOf(o.throughput)} sets a week</span>}
                       {o.defects !== 1 && <span className="chip">{pctOf(o.defects)} defects here</span>}
                       {o.needs.map((n) => (
-                        <span key={n.workshop} className={`chip ${mkOf(plant, n.workshop) >= n.mk ? 'ok' : 'bad'}`}>
-                          {STATION[n.workshop].name} Mk {ROMAN[n.mk]} {mkOf(plant, n.workshop) >= n.mk ? '✓' : '✗'}
-                        </span>
+                        <MachineChip key={n.workshop} plant={plant} need={n} shop={shop} />
                       ))}
                     </span>
                   </div>
@@ -2350,22 +2489,24 @@ function BuildSpec({ run, save, shop }: { run: FactoryRun | null; save: Save; sh
   const needText = (needs: { workshop: string; mk: number }[]) =>
     needs.filter((n) => mkOf(plant, n.workshop) < n.mk).map((n) => `${STATION[n.workshop].name} Mk ${ROMAN[n.mk]}`).join(', ');
   /**
-   * What stands between the plant and a material or option, and the one purchase that gets it closer: qualifying it,
-   * or the next machine it needs. A locked choice is bought right here; no trip to the shop tabs.
+   * What stands between the plant and a material or option: qualifying it (bought right here), or a machine it needs
+   * (a click goes to that machine in the line builder, where its upgrade is, and what else it unlocks).
    */
   const lock = (kind: 'material' | 'option', id: string, owned: boolean, needs: { workshop: string; mk: number }[]) => {
     const o = ownedOf(save);
     if (!owned) {
       const price = priceOf(o, kind, id, save.deals);
-      return { label: price === null ? '🔒' : `🔒 Buy ${money(price)}`, price, buy: () => shop.buy(kind, id), hint: 'Click to qualify it' };
+      return { label: price === null ? '🔒' : `🔒 Buy ${money(price)}`, price, go: false, buy: () => shop.buy(kind, id), hint: 'Click to qualify it' };
     }
     const missing = needs.find((n) => mkOf(plant, n.workshop) < n.mk);
     if (!missing) return null;
     const price = priceOf(o, 'mk', missing.workshop, save.deals);
     const next = WORKSHOP[missing.workshop]?.tiers[mkOf(plant, missing.workshop)]?.name ?? 'machine';
     return {
-      label: `🔧 ${STATION[missing.workshop].name} Mk ${ROMAN[mkOf(plant, missing.workshop) + 1]}${price === null ? '' : ` ${money(price)}`}`,
-      price, buy: () => shop.buy('mk', missing.workshop), hint: `Needs ${needText(needs)}. Click to buy the ${next}`,
+      label: `🔧 Needs ${STATION[missing.workshop].name} Mk ${ROMAN[missing.mk]} →`,
+      // Going to the machine is always open, whatever the bank holds.
+      price: 0, go: true, buy: () => shop.showMachine(missing.workshop),
+      hint: `Needs ${needText(needs)}. Click to go to the ${STATION[missing.workshop].name} machine (next: ${next}${price === null ? '' : `, ${money(price)}`})`,
     };
   };
   return (
@@ -2377,7 +2518,7 @@ function BuildSpec({ run, save, shop }: { run: FactoryRun | null; save: Save; sh
         <span className="muted small">{run ? 'Next week’s set' : 'Week 1’s set'}</span>
       </div>
       <h3>
-        🧩 Build spec <span className="muted small">· what {run ? 'next week’s' : 'week 1’s'} sets are made of · click a 🔒 choice to buy it, a 🔧 one to buy the machine it needs</span>
+        🧩 Build spec <span className="muted small">· what {run ? 'next week’s' : 'week 1’s'} sets are made of · click a 🔒 choice to buy it, a 🔧 one to go to the machine it needs</span>
       </h3>
       <p className="spec-sum">
         About <b>{now.lotSize} sets a week</b> · sells for <b>{money(now.margin)}</b> · parts &amp; materials <b>{money2(now.materialCost)}</b> ·
@@ -2407,11 +2548,11 @@ function BuildSpec({ run, save, shop }: { run: FactoryRun | null; save: Save; sh
             const locked = lock('material', m.id, owned, m.needs);
             const why = locked ? `${m.blurb} ${locked.hint}.` : blocked ? `Supplier down, ${blocked.weeksLeft} more week(s)` : m.blurb;
             const l = ok ? lineFor(plant, kaizens, { material: m.id, spec, events }) : null;
-            const cannot = locked ? locked.price === null || locked.price > save.bank : !ok;
+            const cannot = locked ? !locked.go && (locked.price === null || locked.price > save.bank) : !ok;
             return (
               <button
                 key={m.id}
-                className={`spec-opt ${material === m.id ? 'on' : ''} ${locked ? 'locked' : ''}`}
+                className={`spec-opt ${material === m.id ? 'on' : ''} ${locked ? 'locked' : ''} ${locked?.go ? 'go' : ''}`}
                 disabled={cannot}
                 title={locked && cannot && locked.price !== null ? `${why} Not enough in the bank.` : why}
                 onClick={() => (locked ? locked.buy() : shop.material(m.id))}
@@ -2437,12 +2578,12 @@ function BuildSpec({ run, save, shop }: { run: FactoryRun | null; save: Save; sh
                 const ok = owned && !tools;
                 const locked = lock('option', o.id, owned, o.needs);
                 const l = ok ? lineFor(plant, kaizens, { material, spec: { ...spec, [sl.id]: o.id }, events }) : null;
-                const cannot = locked ? locked.price === null || locked.price > save.bank : !ok;
+                const cannot = locked ? !locked.go && (locked.price === null || locked.price > save.bank) : !ok;
                 const facts = `Part ${money2(o.cost)}, ${signed(o.price)} a set.`;
                 return (
                   <button
                     key={o.id}
-                    className={`spec-opt ${current === o.id ? 'on' : ''} ${locked ? 'locked' : ''}`}
+                    className={`spec-opt ${current === o.id ? 'on' : ''} ${locked ? 'locked' : ''} ${locked?.go ? 'go' : ''}`}
                     disabled={cannot}
                     title={locked ? `${o.blurb} ${facts} ${locked.hint}.${cannot && locked.price !== null ? ' Not enough in the bank.' : ''}` : `${o.blurb} ${facts}`}
                     onClick={() => (locked ? locked.buy() : shop.option(o.id))}
@@ -2459,6 +2600,17 @@ function BuildSpec({ run, save, shop }: { run: FactoryRun | null; save: Save; sh
         );
       })}
     </div>
+  );
+}
+
+/** A machine a material or part needs: ✓ when the plant has it, else a button that goes to the machine. */
+function MachineChip({ plant, need, shop }: { plant: Plant; need: { workshop: StationId; mk: number }; shop: ShopActions }) {
+  const name = `${STATION[need.workshop].name} Mk ${ROMAN[need.mk]}`;
+  if (mkOf(plant, need.workshop) >= need.mk) return <span className="chip ok">{name} ✓</span>;
+  return (
+    <button type="button" className="chip bad go" onClick={() => shop.showMachine(need.workshop)} title={`Go to the ${STATION[need.workshop].name} machine`}>
+      🔧 {name} →
+    </button>
   );
 }
 
@@ -2511,9 +2663,7 @@ function Materials({ save, shop }: { save: Save; shop: ShopActions }) {
                 <span className="chip">material {money(m.cost)} a set</span>
                 <span className="chip">board defects ×{m.boardDefects}</span>
                 {m.needs.map((n) => (
-                  <span key={n.workshop} className={`chip ${mkOf(plant, n.workshop) >= n.mk ? 'ok' : 'bad'}`}>
-                    {STATION[n.workshop].name} Mk {ROMAN[n.mk]} {mkOf(plant, n.workshop) >= n.mk ? '✓' : '✗'}
-                  </span>
+                  <MachineChip key={n.workshop} plant={plant} need={n} shop={shop} />
                 ))}
               </span>
             </div>
@@ -2632,6 +2782,32 @@ const OUTSIDE: { label: string; bet: Bet; cls?: string }[] = [
   { label: '25-36', bet: { kind: 'dozen', dozen: 3 } },
 ];
 
+/** A company holiday stops the line and asks: the works-outing casino, or the cash prize. */
+function HolidayPrompt({ bank, onCasino, onCash }: { bank: number; onCasino: () => void; onCash: () => void }) {
+  return (
+    <div className="holiday-backdrop">
+      <div className="holiday-prompt" role="dialog" aria-modal="true" aria-labelledby="holiday-title">
+        <h2 id="holiday-title">🏖️ Company holiday!</h2>
+        <p>
+          The plant shuts for the holiday week (half the usual sets). The works outing is at the casino, and the line waits for
+          your call.
+        </p>
+        <div className="holiday-choices">
+          <button type="button" className="primary big" onClick={onCasino} autoFocus>
+            🎰 Go to the casino
+            <span className="small">up to {SPINS_PER_HOLIDAY} spins of roulette with the bank ({money(bank)})</span>
+          </button>
+          <button type="button" className="big" onClick={onCash}>
+            💵 Take the {money(HOLIDAY_CASH)} cash prize
+            <span className="small">safe, and straight back to work</span>
+          </button>
+        </div>
+        <p className="muted small">An HR manager (shop, Staff) keeps the company away from the casino: the cash prize, with no stop.</p>
+      </div>
+    </div>
+  );
+}
+
 /** The works-outing roulette table: bank money on a single-zero wheel, a few spins per holiday. */
 function Roulette({ table }: { table: Table }) {
   const [stake, setStake] = useState(100);
@@ -2696,6 +2872,11 @@ function Roulette({ table }: { table: Table }) {
           </span>
         )}
         {!canSpin && <span className="muted small">{max < 1 ? 'The bank is empty.' : 'No spins left: back to work after the holiday.'}</span>}
+        {table.backToWork && (
+          <button type="button" className="primary back-to-work" onClick={table.backToWork}>
+            🏭 Back to work ▶
+          </button>
+        )}
       </div>
       {history.length > 0 && (
         <p className="r-history muted small">

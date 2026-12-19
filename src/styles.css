@@ -2073,6 +2073,44 @@ span.pocket.big {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A locked choice says in full what it needs (it was cut to "Injection moulding Mk…"): two lines if it must. */
+.spec-opt.locked > span:last-child {
+  white-space: normal;
+  overflow: visible;
+}
+.spec-opt.go {
+  border-style: dashed;
+  border-color: var(--warn);
+}
+.spec-opt.go > span:last-child {
+  color: var(--warn);
+  font-weight: 600;
+}
+button.chip.go {
+  min-width: 0;
+  border: 1px solid var(--bad);
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+button.chip.go:hover {
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
+}
+/* The machine the player was sent to: lit up for a moment. */
+.ins-machine.lit {
+  border-radius: 8px;
+  animation: ins-lit 1800ms ease-out;
+}
+@keyframes ins-lit {
+  0%,
+  40% {
+    box-shadow: 0 0 0 3px var(--warn);
+    background: color-mix(in srgb, var(--warn) 14%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
 
 /* ---- dashboard: plant performance ---- */
 .seg-bar {
@@ -3983,4 +4021,55 @@ button.linkish {
   .stage3d.narrow .s3-pop.party {
     font-size: 15px;
   }
+}
+/* ---- the company holiday's question, the casino's way back, auto-restart ---- */
+.holiday-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgb(10 14 20 / 0.55);
+}
+.holiday-prompt {
+  width: min(520px, 100%);
+  padding: 20px 22px;
+  border: 2px solid var(--warn);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 18px 50px rgb(0 0 0 / 0.35);
+}
+.holiday-prompt h2 {
+  margin: 0 0 6px;
+}
+.holiday-choices {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 8px;
+}
+.holiday-choices button {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+  text-align: left;
+  padding: 10px 14px;
+}
+.holiday-choices .small {
+  font-weight: 400;
+  opacity: 0.85;
+}
+.back-to-work {
+  margin-top: 8px;
+}
+.auto-restart {
+  font-weight: 600;
+}
+.auto-restart-note {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--gold);
+  border-radius: 0 8px 8px 0;
+  background: var(--panel);
 }
