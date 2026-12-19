@@ -15,6 +15,8 @@ import type { LotResult, SetResult } from '../factory/sim.ts';
 import { soundOn, useSound } from './sound.ts';
 import { hasWebGL } from './webgl.ts';
 import { gridFor, SET_STAGES, slotsAlong, stageHeight, stagesAlong } from './stageSize.ts';
+import { dayOf, managersAt, servicersOn, STAFF_ICON, staffPlan, type StaffMarker, type Staffing } from './staffPlan.ts';
+import { DAY_NAMES } from '../factory/content.ts';
 
 export interface StageState {
   /** The line as drawn. */
@@ -565,6 +567,154 @@ class LineScene {
     this.layoutLabels();
   }
 
+  // ---- the staff on the line (staffPlan.ts) ----
+  private staffLayer: HTMLElement | null = null;
+  private staffing: Staffing | null = null;
+  private staffShown = true;
+  /** The servicers' and managers' places last drawn, so the page is only touched when someone moves. */
+  private movingKey = '';
+  /** The week's jobs and its last day, kept after the week ends so the servicers stay where they finished. */
+  private lastJobs: LotResult['maintenance'] = [];
+
+  /** Where the staff markers go (a layer over the line, like the labels). */
+  setStaffLayer(el: HTMLElement | null) {
+    this.staffLayer = el;
+    this.layoutStaff();
+  }
+  setStaffing(s: Staffing | null, shown: boolean) {
+    const key = JSON.stringify(s) + shown;
+    if (key === JSON.stringify(this.staffing) + this.staffShown) return;
+    this.staffing = s;
+    this.staffShown = shown;
+    this.layoutStaff();
+  }
+
+  /** The screen point beside a station of the drawn line (its back corner), where the people at it stand. */
+  private staffPoint(i: number) {
+    return this.toScreen(this.path[i + 1].clone().add(new THREE.Vector3(-0.2, 0.55, -0.45)));
+  }
+
+  /** A marker: the role's icon, the line about them as its tooltip. `n` of `of` at one station are set side by side. */
+  private staffEl(m: StaffMarker, n: number, of: number, extra = ''): HTMLElement {
+    const p = this.staffPoint(m.at);
+    const el = document.createElement('span');
+    el.className = `s3-person ${m.role} ${extra}`.trim();
+    el.style.left = `${p.x + (n - (of - 1) / 2) * 15}px`;
+    el.style.top = `${p.y}px`;
+    el.title = m.label;
+    el.setAttribute('aria-label', m.label);
+    el.textContent = STAFF_ICON[m.role];
+    return el;
+  }
+
+  /** The people who stay put all week; the moving ones are drawn each frame (drawMoving). */
+  private layoutStaff() {
+    const layer = this.staffLayer;
+    if (!layer) return;
+    layer.replaceChildren();
+    this.movingKey = '';
+    if (!this.staffShown || !this.staffing || !this.route.length || this.path.length < 2) return;
+    const fixed = document.createElement('div');
+    fixed.className = 's3-staff-fixed';
+    const plan = staffPlan(this.route, this.staffing);
+    const at = new Map<number, StaffMarker[]>();
+    for (const m of plan) at.set(m.at, [...(at.get(m.at) ?? []), m]);
+    for (const list of at.values()) list.forEach((m, i) => fixed.append(this.staffEl(m, i, list.length)));
+    const moving = document.createElement('div');
+    moving.className = 's3-staff-moving';
+    // The servicers' week in words: the days, today lit, and each one's job today.
+    const panel = document.createElement('div');
+    panel.className = 's3-crew-day';
+    if (!(this.staffing.crew.servicer ?? 0)) panel.hidden = true;
+    layer.append(fixed, moving, panel);
+    this.drawMoving(performance.now());
+  }
+
+  /** Servicers (one machine a day, the week's jobs as it plays) and managers (walking the line). */
+  private drawMoving(now: number) {
+    const layer = this.staffLayer?.querySelector<HTMLElement>('.s3-staff-moving');
+    const s = this.staffing;
+    if (!layer || !s || !this.staffShown) return;
+    const lot = this.lot;
+    if (lot) this.lastJobs = lot.maintenance;
+    const total = lot ? lot.sets.length + this.built.length : 1;
+    // A week on the line runs Monday to Friday; between weeks the servicers stand where Friday left them.
+    const day = lot ? dayOf(Math.max(0, this.shown) / total) : 4;
+    const servicers = servicersOn(this.route, s.crew.servicer ?? 0, this.lastJobs, day);
+    const managers = managersAt(this.route, s.crew.manager ?? 0, this.calm ? 0 : now);
+    const key = JSON.stringify([servicers.map((v) => [v.at, v.tag]), managers.map((m) => m.at), !!lot]);
+    if (key === this.movingKey) return;
+    this.movingKey = key;
+    this.drawDayPanel(servicers, day, !!lot);
+    // Each person keeps their element, so moving is a jump across the line, not a new marker.
+    const els = [...layer.children] as HTMLElement[];
+    const want = servicers.length + managers.length;
+    while (els.length < want) {
+      const el = document.createElement('span');
+      layer.append(el);
+      els.push(el);
+    }
+    while (els.length > want) els.pop()!.remove();
+    servicers.forEach((v, i) => {
+      const el = els[i];
+      const p = this.staffPoint(v.at);
+      const moved = el.dataset.at !== String(v.at);
+      el.className = `s3-person servicer ${v.kind}${lot ? '' : ' resting'}`;
+      el.style.left = `${p.x + 9}px`;
+      el.style.top = `${p.y - 16}px`;
+      el.title = v.label;
+      el.setAttribute('aria-label', v.label);
+      el.dataset.at = String(v.at);
+      el.innerHTML = '';
+      el.append(STAFF_ICON.servicer);
+      // Numbered, so each can be followed from machine to machine and found in the panel.
+      const badge = document.createElement('span');
+      badge.className = 's3-badge';
+      badge.textContent = String(v.servicer + 1);
+      el.append(badge);
+      // A hop each time they go to the next machine.
+      if (moved && !this.calm) {
+        el.classList.remove('hop');
+        void el.offsetWidth;
+        el.classList.add('hop');
+      }
+    });
+    managers.forEach((m, j) => {
+      const el = els[servicers.length + j];
+      const p = this.staffPoint(m.at);
+      el.className = 's3-person manager walking';
+      el.style.left = `${p.x - 12}px`;
+      el.style.top = `${p.y - 14}px`;
+      el.title = m.label;
+      el.setAttribute('aria-label', m.label);
+      el.textContent = STAFF_ICON.manager;
+    });
+  }
+
+  /** The panel at the top of the stage: Mon to Fri with today lit, then each servicer's job today. */
+  private drawDayPanel(servicers: ReturnType<typeof servicersOn>, day: number, weekOn: boolean) {
+    const panel = this.staffLayer?.querySelector<HTMLElement>('.s3-crew-day');
+    if (!panel) return;
+    panel.hidden = servicers.length === 0;
+    panel.replaceChildren();
+    const days = document.createElement('div');
+    days.className = 's3-days';
+    DAY_NAMES.forEach((d, i) => {
+      const el = document.createElement('span');
+      el.textContent = d;
+      el.className = weekOn ? (i < day ? 'done' : i === day ? 'today' : '') : 'done';
+      days.append(el);
+    });
+    panel.append(days);
+    for (const v of servicers) {
+      const row = document.createElement('div');
+      row.className = `s3-job ${v.kind}`;
+      const what = v.tag.slice(v.tag.indexOf('·') + 2);
+      row.textContent = `🧰${v.servicer + 1} ${weekOn ? what : 'between weeks'}`;
+      panel.append(row);
+    }
+  }
+
   private toScreen(p: THREE.Vector3): { x: number; y: number } {
     const v = p.clone().project(this.camera);
     return { x: (v.x * 0.5 + 0.5) * this.canvas.clientWidth, y: (-v.y * 0.5 + 0.5) * this.canvas.clientHeight };
@@ -590,6 +740,7 @@ class LineScene {
       this.labels.append(el);
     });
     this.paintIssues();
+    this.layoutStaff();
     const crate = this.toScreen(this.path[this.path.length - 1].clone().add(new THREE.Vector3(0, 0, 0.9)));
     const el = document.createElement('span');
     el.className = 's3-label crate';
@@ -902,6 +1053,7 @@ class LineScene {
       this.camera.position.y += (Math.random() - 0.5) * this.shake;
     }
     this.renderer.render(this.scene, this.camera);
+    this.drawMoving(now);
   }
 
   private pDirty = false;
@@ -923,6 +1075,24 @@ class LineScene {
   }
 }
 
+const STAFF_KEY = 'gammon-gauntlet-staff-markers';
+/** Whether the people on the line are shown (on unless switched off). */
+function loadStaffShown(): boolean {
+  try {
+    return localStorage.getItem(STAFF_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+function storeStaffShown(on: boolean): boolean {
+  try {
+    localStorage.setItem(STAFF_KEY, on ? 'on' : 'off');
+  } catch {
+    // No storage: the choice lasts until the tab is closed.
+  }
+  return on;
+}
+
 /** The 3D line. `state` is read every frame; the counters and buttons are ordinary DOM on top. */
 export function Stage3D(p: {
   state: StageState;
@@ -938,12 +1108,16 @@ export function Stage3D(p: {
   issues?: Issues;
   /** What to show in the card that opens when a station is pointed at. */
   station?: (id: string) => React.ReactNode;
+  /** Who is on the line this week: operators on site, what the line needs, the crew. */
+  staffing?: Staffing | null;
   children?: React.ReactNode;
 }) {
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const overlay = useRef<HTMLDivElement | null>(null);
   const labels = useRef<HTMLDivElement | null>(null);
   const streak = useRef<HTMLDivElement | null>(null);
+  const staffLayer = useRef<HTMLDivElement | null>(null);
+  const [staffShown, setStaffShown] = useState(loadStaffShown);
   const scene = useRef<LineScene | null>(null);
   const state = useRef(p.state);
   state.current = p.state;
@@ -968,6 +1142,7 @@ export function Stage3D(p: {
       return;
     }
     scene.current = s;
+    s.setStaffLayer(staffLayer.current);
     s.sfx.muted = !soundOn();
     s.onHover = (id, x, y) => {
       if (id !== null) setCard({ id, x, y });
@@ -995,6 +1170,13 @@ export function Stage3D(p: {
     if (scene.current) scene.current.sfx.muted = !sound;
   }, [sound]);
 
+  // Who is on the line: laid out again when the staffing changes or the markers are switched on or off.
+  const staffingKey = JSON.stringify(p.staffing ?? null);
+  useEffect(() => {
+    scene.current?.setStaffLayer(staffLayer.current);
+    scene.current?.setStaffing(JSON.parse(staffingKey) as Staffing | null, staffShown);
+  }, [staffingKey, staffShown]);
+
   const issueKey = JSON.stringify(p.issues ?? {});
   useEffect(() => {
     scene.current?.setIssues(JSON.parse(issueKey) as Issues);
@@ -1016,6 +1198,7 @@ export function Stage3D(p: {
     <div className="stage3d" style={{ height: stageHeight(p.state.route.length) }}>
       <canvas ref={canvas} aria-label="The production line, in 3D" />
       <div className="s3-labels" ref={labels} />
+      <div className="s3-staff" ref={staffLayer} />
       <div className="s3-overlay" ref={overlay} aria-hidden />
       <div className="s3-top">
         {p.action}
@@ -1034,12 +1217,19 @@ export function Stage3D(p: {
       </div>
       {p.preview && <div className="s3-preview">{p.preview}</div>}
       <div className="s3-tools">
+        <button
+          onClick={() => setStaffShown((v) => storeStaffShown(!v))}
+          aria-pressed={staffShown}
+          title="Show or hide the people on the line: operators, crew, and the servicers going from machine to machine"
+        >
+          {staffShown ? '👷 Hide staff' : '👷 Show staff'}
+        </button>
         <button onClick={toggle} aria-pressed={!sound} title="Mute or unmute the game's sound (M)">
           {sound ? '🔊 Mute' : '🔇 Unmute'}
         </button>
         {p.children}
       </div>
-      {failed && <p className="s3-failed">3D is not available in this browser: use “Station details” for the line.</p>}
+      {failed && <p className="s3-failed">3D is not available in this browser: use Stations live under the line.</p>}
     </div>
     </div>
   );
