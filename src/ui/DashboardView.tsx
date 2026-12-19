@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AnalyticsSection } from './Analytics.tsx';
 import { buildSections, countFigures, type AnalyticsData } from './analyticsData.ts';
+import { DEMO, REPO_URL } from '../demo/mode.ts';
 import { AREA_LABEL, DEFECT_LABEL, KAIZEN, PRODUCT, STATION, type Area, type KaizenId, type ProductId, type StationId } from '../factory/content.ts';
 
 // Mirrors server/mes/store.ts (the API contract).
@@ -132,10 +133,22 @@ export function DashboardView({ active }: { active: boolean }) {
     <section className="view dash viz-root" hidden={!active}>
       <header className="dash-head">
         <h2>MES dashboard</h2>
-        <p className="muted">
-          Every run of the factory, from this browser and from the headless production lines. Lines report over
-          SECS/GEM (HSMS), browsers over HTTP; both land in the same MES tables. Refreshes every 3 s.
-        </p>
+        {DEMO ? (
+          <p className="muted demo-note">
+            <b>Demo.</b> This page has no server behind it: the MES runs in your browser, in memory, and the three production
+            lines are simulated here with the same code the real ones run. Your own runs are added as you play and kept in this
+            browser. The real plant is a Node server on a MariaDB cluster, with headless lines reporting over SECS/GEM (HSMS):{' '}
+            <a href={REPO_URL} target="_blank" rel="noreferrer">
+              one command starts it in Docker
+            </a>
+            .
+          </p>
+        ) : (
+  <p className="muted">
+            Every run of the factory, from this browser and from the headless production lines. Lines report over
+            SECS/GEM (HSMS), browsers over HTTP; both land in the same MES tables. Refreshes every 3 s.
+          </p>
+        )}
       </header>
       {error && !data && (
         <p className="note">

@@ -51,6 +51,8 @@ jobs:
         run: node ci/check-licenses.ts
       - name: Production build and bundle budget
         run: npm run build && node ci/check-bundle.ts
+      - name: Demo build (what GitHub Pages serves)
+        run: npx vite build --mode demo --base=./ && grep -q 'src="./assets/' dist/index.html
 
   test:
     runs-on: ubuntu-latest

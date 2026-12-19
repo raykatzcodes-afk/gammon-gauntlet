@@ -34,6 +34,14 @@ a stack for each run (`npm run stack`); the failover unit tests and the Docker d
       `lot_stations` are the ones that grow), a time-range and product filter on the analytics pages, and the
       per-set test readings (`src/factory/measure.ts`), which are still not sent. 007 has only run on MariaDB 11.4.
 
+## The demo on GitHub Pages (2026-12-18)
+
+`.github/workflows/pages.yml` publishes the demo build (`src/demo/`) on every push to `main`.
+
+- [ ] **Switch Pages on once**: Settings > Pages > Source: GitHub Actions (or `gh api -X POST repos/<owner>/gammon-gauntlet/pages -f build_type=workflow`). Until then the Pages workflow fails on `main` and the README's link is dead.
+- [ ] Set the repository's website to the Pages address, so it shows beside the description.
+- [ ] The demo's lines are always the same three (fixed seeds). A visitor's own runs are kept in localStorage (about 1.5 MB), nowhere else.
+
 ## Pipelines (to look at on 2026-12-18)
 
 Failed or never run:
