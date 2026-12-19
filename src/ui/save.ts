@@ -23,6 +23,8 @@ export interface Save {
   bank: number;
   levels: Levels;
   installed: StationId[];
+  /** Bought stations taken off the line: free to put back (the line builder). */
+  stored: StationId[];
   products: ProductId[];
   product: ProductId;
   runs: number;
@@ -53,7 +55,7 @@ export const MAX_SCORES = 10;
 export const EMPTY: Save = {
   bank: 0, levels: {}, installed: [], products: ['classic'], product: 'classic', runs: 0, scores: [], autoPick: true,
   mk: {}, workers: STAFF.start, materials: ['wood'], material: 'wood', deals: [], autoWeek: false, giga: [], options: [], spec: {},
-  crew: {}, robots: {}, known: [],
+  crew: {}, robots: {}, known: [], stored: [],
 };
 
 const isCount = (n: unknown) => Number.isInteger(n) && (n as number) >= 0;
@@ -130,6 +132,7 @@ export function loadSave(): Save {
       bank: isCount(raw.bank) ? (raw.bank as number) : 0,
       levels,
       installed,
+      stored: Array.isArray(raw.stored) ? [...new Set(raw.stored.filter((id) => typeof id === 'string' && BUYABLE.has(id) && !installed.includes(id)))] : [],
       runs: isCount(raw.runs) ? (raw.runs as number) : 0,
       scores: scores.map((s) => ({ ...s, upgradeLevels: isCount(s.upgradeLevels) ? s.upgradeLevels : 0, product: isProduct(s.product) ? s.product : 'classic' })),
       autoPick: raw.autoPick !== false,

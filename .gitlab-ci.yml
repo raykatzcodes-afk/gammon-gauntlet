@@ -264,7 +264,7 @@ unit:
   parallel:
     matrix:
       # Every test group must be in one of these (ci/check-unit-areas.ts fails the pipeline if one is not).
-      - AREA: [factory-sim, catalogue, upgrade-shop, weekly-play, build-spec, run-review, roulette, golden-replay, secs2-codec, hsms-framing, gem-reports, telemetry-validation, telemetry-client, game-log, run-watch, game-ui-text, stage-forms, lazy-chunks, stylesheet, mes-memory-store, mes-routes, mes-run-log, http-api, line-ids, hsms-host, db-connection, migration-sql, swarm-harness, trend-report, ci-checks, db-failover, db-router, db-engines, docker-stacks]
+      - AREA: [factory-sim, catalogue, upgrade-shop, weekly-play, build-spec, run-review, roulette, golden-replay, secs2-codec, hsms-framing, gem-reports, telemetry-validation, telemetry-client, game-log, run-watch, game-ui-text, stage-forms, lazy-chunks, stylesheet, mes-memory-store, mes-routes, mes-run-log, http-api, line-ids, hsms-host, db-connection, migration-sql, swarm-harness, trend-report, ci-checks, db-failover, db-router, db-engines, docker-stacks, factory-floor, run-detail, analytics-pages, mes-detail-tables]
   variables:
     TZ: UTC
   script:
@@ -304,6 +304,10 @@ unit:
         db-router)            TESTS=server/db/cluster/failover.test.ts; FILTER='database router' ;;
         db-engines)           TESTS=server/db/engines.test.ts;    FILTER='.' ;;
         docker-stacks)        TESTS=tools/stackCore.test.ts;      FILTER='.' ;;
+        factory-floor)        TESTS=src/factory/floor.test.ts;    FILTER='.' ;;
+        run-detail)           TESTS=src/telemetry/detail.test.ts; FILTER='.' ;;
+        analytics-pages)      TESTS=src/ui/analyticsData.test.ts; FILTER='.' ;;
+        mes-detail-tables)    TESTS=server/mes/detailTables.test.ts; FILTER='.' ;;
         *) echo "unknown AREA $AREA"; exit 1 ;;
       esac
     - npx vitest run "$TESTS" -t "$FILTER" --reporter=default --reporter=junit --outputFile.junit="reports/junit-$AREA.xml"
@@ -401,7 +405,7 @@ db-store:
   extends: [.npm, .junit, .db-service, .db-matrix]
   script:
     - *db-url
-    - TEST_DATABASE_URL="$TEST_URL" npx vitest run server/mes/store.test.ts server/mes/routes.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-store.xml
+    - TEST_DATABASE_URL="$TEST_URL" npx vitest run server/mes/store.test.ts server/mes/routes.test.ts server/mes/detailTables.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-store.xml
     - node ci/assert-junit.ts reports/junit-db-store.xml 4
 
 db-migrations:
@@ -425,7 +429,7 @@ db-lts-canary:
     DB_IMAGE: "mariadb:lts"
   script:
     - *db-url
-    - TEST_DATABASE_URL="$TEST_URL" npx vitest run server/mes/store.test.ts server/mes/routes.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-lts-store.xml
+    - TEST_DATABASE_URL="$TEST_URL" npx vitest run server/mes/store.test.ts server/mes/routes.test.ts server/mes/detailTables.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-lts-store.xml
     - TEST_MIGRATE_DATABASE_URL="$TEST_URL" npx vitest run server/db/migrate.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-lts-migrations.xml
 
 db-strict-sql:
@@ -442,7 +446,7 @@ db-strict-sql:
       command: ["--sql-mode=ONLY_FULL_GROUP_BY,STRICT_ALL_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION,ANSI_QUOTES"]
   script:
     - *db-url
-    - TEST_DATABASE_URL="$TEST_URL" npx vitest run server/mes/store.test.ts server/mes/routes.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-strict-store.xml
+    - TEST_DATABASE_URL="$TEST_URL" npx vitest run server/mes/store.test.ts server/mes/routes.test.ts server/mes/detailTables.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-strict-store.xml
     - TEST_MIGRATE_DATABASE_URL="$TEST_URL" npx vitest run server/db/migrate.test.ts --reporter=default --reporter=junit --outputFile.junit=reports/junit-db-strict-migrations.xml
     - node ci/assert-junit.ts reports/junit-db-strict-store.xml 4
 

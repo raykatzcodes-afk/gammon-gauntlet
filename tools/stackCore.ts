@@ -127,3 +127,20 @@ export function describeStack(s: Stack): string[] {
  * stack can then neither write nor clean up (finding F-021).
  */
 export const sharedFolders = (s: Stack): string[] => [s.shared, `${s.shared}/logs`, `${s.shared}/backups`];
+
+/** The images built from this checkout (the database images are built from docker/db and change rarely). */
+export const APP_IMAGES = ['gammon-gauntlet:local', 'gammon-gauntlet-web:local'] as const;
+/** What goes into them: a change here means the images no longer show the code. */
+export const APP_SOURCES = ['src', 'server', 'tools', 'public', 'index.html', 'package.json', 'package-lock.json', 'vite.config.ts', 'Dockerfile', 'docker/frontend'] as const;
+
+/**
+ * The images that do not hold the code as it is now: never built, or built before the source last changed.
+ * `docker compose up` starts whatever image is there and says nothing, so a stack went on serving the game
+ * of two hours earlier (finding F-024). Times are in ms.
+ */
+export function staleImages(builtAt: Readonly<Record<string, number | undefined>>, sourceChangedAt: number): string[] {
+  return Object.keys(builtAt).filter((image) => {
+    const at = builtAt[image];
+    return at === undefined || at < sourceChangedAt;
+  });
+}

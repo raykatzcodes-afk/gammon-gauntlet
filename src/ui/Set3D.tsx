@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { MATERIAL, OPTION, PRODUCT, STANDARD, type MaterialId, type ProductId, type SlotId, type Spec } from '../factory/content.ts';
 import { SetPreview } from './SetPreview.tsx';
+import { setCanvasSize } from './stageSize.ts';
 import { hasWebGL } from './webgl.ts';
 
 interface Look {
@@ -131,10 +132,8 @@ class SetScene {
   private turntable = new THREE.Group();
   private key = '';
   private calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  private canvas: HTMLCanvasElement;
 
   constructor(canvas: HTMLCanvasElement) {
-    this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -332,9 +331,8 @@ class SetScene {
     }
   }
 
-  resize() {
-    const w = this.canvas.clientWidth || 1;
-    const h = this.canvas.clientHeight || 1;
+  /** Sizes the picture. The size is given, never measured: the canvas may be in a tab that is not showing (F-025). */
+  resize(w: number, h: number) {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -359,6 +357,7 @@ export function Set3D({ product, material, spec, width = 260 }: { product: Produ
   const scene = useRef<SetScene | null>(null);
   const [failed] = useState(() => !hasWebGL());
   const specKey = JSON.stringify(spec);
+  const { w, h } = setCanvasSize(width);
 
   useEffect(() => {
     if (!canvas.current) return;
@@ -370,7 +369,6 @@ export function Set3D({ product, material, spec, width = 260 }: { product: Produ
       return;
     }
     scene.current = s;
-    s.resize();
     let raf = 0;
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
@@ -385,6 +383,10 @@ export function Set3D({ product, material, spec, width = 260 }: { product: Produ
   }, []);
 
   useEffect(() => {
+    scene.current?.resize(w, h);
+  }, [w, h]);
+
+  useEffect(() => {
     scene.current?.build(product, material, JSON.parse(specKey) as Spec);
   }, [product, material, specKey, failed]);
 
@@ -393,5 +395,5 @@ export function Set3D({ product, material, spec, width = 260 }: { product: Produ
     `${PRODUCT[product].name} in ${MATERIAL[material].name}: ` +
     (['points', 'finish', 'checkers', 'dice', 'hardware', 'lining'] as const).map((sl) => OPTION[pick(sl)]?.name).join(', ');
   if (failed) return <SetPreview product={product} material={material} spec={spec} width={width} />;
-  return <canvas ref={canvas} className="set3d" style={{ width, height: Math.round(width * 0.66) }} role="img" aria-label={label} title={label} />;
+  return <canvas ref={canvas} className="set3d" style={{ width: w, height: h }} role="img" aria-label={label} title={label} />;
 }

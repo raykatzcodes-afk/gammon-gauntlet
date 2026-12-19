@@ -25,13 +25,14 @@
 // the workshops' Mk (automation) and whether the line has the staff it needs.
 
 import {
-  BASE, basePrice, CREW, EVENT, EVENT_CHANCE, EVENTS, GIGA, KAIZEN, KAIZEN_EVERY, KAIZENS, LOOKBACK_LOTS, MATERIAL, MATERIALS, MK_DEFECTS, MK_THROUGHPUT,
+  BASE, basePrice, CREW, ELECTRONICS_AREAS, EVENT, EVENT_CHANCE, EVENTS, GIGA, KAIZEN, KAIZEN_EVERY, KAIZENS, LOOKBACK_LOTS, MATERIAL, MATERIALS, MK_DEFECTS, MK_THROUGHPUT,
   OPTION, OPTIONS, POTTED_CLASSES, PRODUCT, ROBOTS, ROLES, SERVICE, SLOTS, TIER_PRICE, WORK_DAYS, STAFF, STANDARD, STATION, UPGRADES, WORKSHOPS, routeFor,
   type Crew, type DefectClass, type EventId, type Fleet, type Giga, type GigaId, type KaizenId, type Levels, type Material, type MaterialId, type Mk, type OptionId, type PartOption, type Product, type ProductId, type SlotId, type Spec,
   type Station, type StationId, type WorkshopId,
 } from './content.ts';
 import { pick, type Rng } from './rng.ts';
 import type { RunEvent } from '../telemetry/events.ts';
+import { lotDetail, plantItems, plantReported, specOf } from '../telemetry/detail.ts';
 
 /** What the plant owns going into a run: the product it builds, upgrade levels and stations bought. */
 export interface Plant {
@@ -218,6 +219,8 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
     for (const e of evs) {
       if (e.def.allDefects && s.kind === 'process') x *= e.def.allDefects;
       if (e.def.stationDefects && e.station === s.id) x *= e.def.stationDefects;
+      if (e.def.areaDefects && s.kind === 'process' && (e.def.areaDefects.areas.includes(s.area) || e.def.areaDefects.stations?.includes(s.id))) x *= e.def.areaDefects.mult;
+      if (e.def.testDefects && s.kind === 'test') x *= e.def.testDefects;
     }
     for (const g of gigasOf(plant)) {
       if (g.defectCut && s.kind === 'process' && (g.defectCut.stations?.includes(s.id) || g.defectCut.areas?.includes(s.area))) x *= g.defectCut.mult;
@@ -230,7 +233,10 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
   const specPrice = picks.reduce((sum, o) => sum + o.price, 0);
 
   // What each set costs to make: the board stock, then the parts used at each station.
+  // A shut trade route (or a trade deal) moves the price of everything that is bought in.
+  const allCost = evProd((d) => d.allCostMult);
   const stockMult =
+    allCost *
     evs.reduce((p, e) => p * (e.material === week.material ? (e.def.costMult ?? 1) : 1), 1) *
     gigaProd(plant, (g) => (g.stockCut?.material === week.material ? g.stockCut.mult : undefined));
   const costs: CostLine[] = [{ station: null, name: `${material.name} stock`, cost: material.cost * stockMult }];
@@ -239,13 +245,14 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
     const base = pick ? pick.cost : s.cost;
     if (!base) continue;
     const mult =
+      allCost *
       evs.reduce((p, e) => p * (e.def.target === 'part' && e.station === s.id ? (e.def.costMult ?? 1) : 1), 1) *
       gigaProd(plant, (g) => (g.partCut && (g.partCut.all || g.partCut.stations?.includes(s.id)) ? g.partCut.mult : undefined)) *
       0.98 ** n(bots.mule);
     costs.push({ station: s.id, name: pick ? `${pick.name} (${SLOTS.find((sl) => sl.id === pick.slot)!.name.toLowerCase()})` : (s.parts ?? s.name), cost: base * mult });
   }
   costs.sort((a, b) => b.cost - a.cost);
-  const wageScale = (1 + product.tier / 2) * gigaProd(plant, (g) => g.wageMult);
+  const wageScale = (1 + product.tier / 2) * gigaProd(plant, (g) => g.wageMult) * evProd((d) => d.wagesMult);
   const payroll = {
     operators: Math.round(workers * STAFF.wage * wageScale),
     crew: Math.round(ROLES.reduce((sum, r) => sum + n(crew[r.id]) * r.wage, 0) * wageScale),
@@ -461,6 +468,8 @@ export class FactoryRun {
   private lineCache: Line | null = null;
   /** The route the MES was last told about. */
   private reportedRoute = '';
+  /** The plant the MES was last told about. */
+  private reportedPlant = '';
   private current: MaterialId;
   private spec: Spec = {};
   private going: ActiveEvent[] = [];
@@ -684,6 +693,9 @@ export class FactoryRun {
     if (!this.materialOk(this.current)) this.setMaterial(this.bestMaterial());
     const line = this.line;
     const lotNo = this.lots.length + 1;
+    // How each station went into the week, before the week's servicing changes it.
+    const stationsWeek = line.route.map((s) => ({ id: s.id, wear: this.wearOf(s.id), ratePpm: Math.round(defectRate(line, s.id, lotNo) * 1e6), mk: mkOf(this.plant, s.id) }));
+    const specWeek = { ...this.spec };
     const sets: SetResult[] = [];
     for (let i = 1; i <= line.lotSize; i++) {
       sets.push(makeSet(line, lotNo, `L${String(lotNo).padStart(3, '0')}-${String(i).padStart(2, '0')}`, this.rng));
@@ -742,6 +754,13 @@ export class FactoryRun {
         capital, defects: defectCounts(sets), cycleMs, at, ...(changed ? { route } : {}),
       },
     ];
+    // The detail of the week, and what the plant was made of when that changed (the first week, or something bought mid-run).
+    const plantKey = JSON.stringify(plantItems(this));
+    if (plantKey !== this.reportedPlant) {
+      this.reportedPlant = plantKey;
+      events.push(plantReported(this, lotNo - 1, at));
+    }
+    events.push(lotDetail({ runId: this.runId, product: this.plant.product, line, lot, stations: stationsWeek, spec: specOf(specWeek), at }));
     if (lot.shutdown) events.push(this.end('QUALITY_HOLD', at));
     return { lot, events };
   }
@@ -754,10 +773,14 @@ export class FactoryRun {
     const usable = MATERIALS.filter((m) => canUse(this.plant, m.id)).map((m) => m.id);
     const process = route.filter((s) => s.kind === 'process');
     const parts = route.filter((s) => (s.cost ?? 0) > 0);
+    const electronics = process.filter((s) => ELECTRONICS_AREAS.includes(s.area));
     const choices = EVENTS.filter((d) => {
       if (this.going.some((e) => e.id === d.id)) return false;
       // A supplier only goes down when there is something to switch to.
       if (d.blocksMaterial) return usable.length >= 2;
+      // Static and firmware need electronics to bite; a test gremlin needs a test station.
+      if (d.needs === 'electronics' && electronics.length === 0) return false;
+      if (d.needs === 'tests' && !route.some((s) => s.kind === 'test')) return false;
       if (d.target === 'part') return parts.length > 0;
       return d.target !== 'station' || process.length > 0;
     });
@@ -772,7 +795,10 @@ export class FactoryRun {
       // Bad news hits the material in use; a deal can be on any of them.
       e.material = def.good ? usable[Math.floor(this.rng() * usable.length)] : this.current;
     }
-    if (def.target === 'station') e.station = process[Math.floor(this.rng() * process.length)].id;
+    if (def.target === 'station') {
+      const pool = def.needs === 'electronics' ? electronics : process;
+      e.station = pool[Math.floor(this.rng() * pool.length)].id;
+    }
     if (def.target === 'part') e.station = parts[Math.floor(this.rng() * parts.length)].id;
     this.going.push(e);
     return e;

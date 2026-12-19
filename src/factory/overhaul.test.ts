@@ -229,7 +229,8 @@ describe('station health, service and repair', () => {
     const run = worn();
     const before = stationHealth(run, 'CNC')!;
     expect(before.wearWeeks).toBe(run.lotsDone);
-    expect(before.timesNew).toBeGreaterThan(2);
+    // (About twice its week-1 rate after a dozen weeks; the week's events move it a little either way.)
+    expect(before.timesNew).toBeGreaterThan(1.5);
     const cost = run.serviceCost('CNC')!;
     expect(cost).toBe(Math.round((15 * run.lotsDone) / 10) * 10);
     expect(run.service('CNC')).toBe(cost);

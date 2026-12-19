@@ -31,6 +31,7 @@ import { reviewRun } from '../src/factory/review.ts';
 import { PRODUCT } from '../src/factory/content.ts';
 import { randomDeviceId } from './device.ts';
 import type { RunEvent } from '../src/telemetry/events.ts';
+import { runReviewed } from '../src/telemetry/detail.ts';
 
 const host = process.env.HOST ?? 'localhost';
 const port = Number(process.env.HSMS_PORT ?? 5000);
@@ -119,6 +120,7 @@ async function runOnce(conn: HsmsConnection, dataId: { n: number }) {
   if (run.over === 'QUALITY_HOLD') await conn.request(5, 1, alarmReport('QUALITY_HOLD', true));
   // The run's earnings, its performance bonus, and what a shutdown takes away (staff, stock in house).
   const review = reviewRun(run);
+  await send(conn, dataId, runReviewed(run.runId, review, Date.now()));
   bank += run.capital + review.payout;
   owned = carryOver(owned);
   log(`run review: grade ${review.grade} (${review.score}/100), bonus $${review.payout}`);
@@ -128,6 +130,7 @@ async function runOnce(conn: HsmsConnection, dataId: { n: number }) {
     if (!p) break;
     owned = applyPurchase(owned, p);
     bank -= p.cost;
+    await send(conn, dataId, { type: 'PURCHASE', runId: run.runId, lotNo: run.lotsDone, kind: p.kind, id: p.id, cost: p.cost, bank: Math.max(0, Math.round(bank)), midRun: false, at: Date.now() });
     log(`bought ${describe(p, owned)} for $${p.cost}`);
   }
 }

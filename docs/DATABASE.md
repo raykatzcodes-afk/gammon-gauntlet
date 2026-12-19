@@ -112,7 +112,7 @@ A stack started with `npm run stack -- up soak-1` has `gg-soak-1_db-1` and so on
 
 | Engine | Table | Why this engine |
 |---|---|---|
-| **InnoDB** | `runs`, `lots`, `lot_defects`, `run_kaizens`, `run_stations`, `equipment`, `alarms`, `run_results` | Rows that are updated, joined and read back, inside transactions, with foreign keys. The default, and the right one for the books |
+| **InnoDB** | `runs`, `lots`, `lot_defects`, `run_kaizens`, `run_stations`, `equipment`, `alarms`, `run_results`, and the twelve run-detail tables (`lot_details`, `lot_stations`, `lot_flow`, `lot_classes`, `lot_events`, `lot_maintenance`, `lot_options`, `plant_items`, `purchases`, `maintenance_actions`, `run_reviews`, `review_parts`) | Rows that are updated, joined and read back, inside transactions, with foreign keys. The default, and the right one for the books |
 | **MyRocks** | `run_events` | Every event exactly as it arrived, written once and rarely read. MyRocks (an LSM tree) takes inserts cheaply and compresses well |
 | **ColumnStore** | `mes_analytics.run_results_cs` (analytics node) | Finished runs stored column by column: sums and averages over very many runs read only the columns they need |
 | **Spider** | `mes_analytics.run_results_link` (analytics node) | Holds no data. It is a window onto `mes.run_results` on a cluster node, so the analytics node can read the cluster with plain SQL |
@@ -120,6 +120,11 @@ A stack started with `npm run stack -- up soak-1` has `gg-soak-1_db-1` and so on
 - **One result for each run.** When a run ends the MES writes one row to `run_results` (outcome, lots, sets
   started, good/reworked/scrapped/escapes, shipped, money, defects, yield, how long it took, the stack that
   recorded it). It is written once and never changed; a line that sends its run end twice still gets one row.
+- **The detail of every week.** Migration `007_run_detail.sql` adds twelve tables for what a run reports on top of
+  its books (`src/telemetry/detail.ts`): about 30 rows a week on a classic line, more on a longer one. Each has a
+  natural key and is written with `INSERT IGNORE`, so a resend, or a write sent again after a failover, changes
+  nothing; none has a foreign key, so the detail of a run the MES never saw start is still kept. The dashboard's
+  analytics pages read them through `/api/analytics` (on a replica, like the rest of the dashboard).
 - The migrations create every table as InnoDB, so the schema loads on any MariaDB or MySQL. At start-up the MES
   moves `run_events` to MyRocks if the server has it (`server/db/engines.ts`; the log says
   `moved run_events from InnoDB to ROCKSDB`). On a plain server it stays in InnoDB and everything still works.

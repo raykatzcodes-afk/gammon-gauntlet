@@ -13,10 +13,11 @@
 
 import { LEGACY_ROUTE, PRODUCT_IDS, routeFor, type KaizenId, type ProductId, type StationId } from '../../src/factory/content.ts';
 import { withRoute, type RunEvent } from '../../src/telemetry/events.ts';
-import { A, asList, asNumber, asText, B, I4, L, U2, U4, type Item } from './secs2.ts';
+import { DETAIL_TYPES, type DetailEvent } from '../../src/telemetry/detail.ts';
+import { A, asList, asNumber, asText, B, BOOLEAN, I4, L, U2, U4, type Item } from './secs2.ts';
 
 export const MDLN = 'GG-LINE';
-export const SOFTREV = '0.4.0';
+export const SOFTREV = '0.5.0';
 
 /** Collection event ids. */
 export const CEID = {
@@ -24,10 +25,51 @@ export const CEID = {
   LOT_COMPLETED: 1002,
   KAIZEN_PICKED: 1003,
   RUN_ENDED: 1004,
+  // Since 0.5.0: the detail of a run (src/telemetry/detail.ts).
+  PLANT_REPORTED: 1010,
+  LOT_DETAIL: 1011,
+  PURCHASE: 1012,
+  MAINTENANCE: 1013,
+  RUN_REVIEWED: 1014,
 } as const;
 
 /** Report ids, one per event. */
-const RPTID: Record<RunEvent['type'], number> = { RUN_STARTED: 101, LOT_COMPLETED: 102, KAIZEN_PICKED: 103, RUN_ENDED: 104 };
+const RPTID: Record<RunEvent['type'], number> = {
+  RUN_STARTED: 101, LOT_COMPLETED: 102, KAIZEN_PICKED: 103, RUN_ENDED: 104,
+  PLANT_REPORTED: 110, LOT_DETAIL: 111, PURCHASE: 112, MAINTENANCE: 113, RUN_REVIEWED: 114,
+};
+
+/**
+ * A detail event's variables as one structured item: whole numbers are I4, text is A, yes/no is BOOLEAN, a list is
+ * <L <A arr> items...> and a record is <L <A obj> <L <A name> value>...>, so the host reads it back without knowing
+ * the layout. (Every number of a detail event is a whole number that fits I4: see detail.ts.)
+ */
+export function toItem(v: unknown): Item {
+  if (typeof v === 'number') {
+    if (!Number.isInteger(v) || Math.abs(v) > 0x7fffffff) throw new Error(`not an I4: ${v}`);
+    return I4(v);
+  }
+  if (typeof v === 'string') return A(v);
+  if (typeof v === 'boolean') return BOOLEAN(v);
+  if (Array.isArray(v)) return L(A('arr'), ...v.map(toItem));
+  if (typeof v === 'object' && v !== null) return L(A('obj'), ...Object.entries(v).map(([k, x]) => L(A(k), toItem(x))));
+  throw new Error(`cannot send ${typeof v} over SECS`);
+}
+
+export function fromItem(item: Item | undefined): unknown {
+  if (!item) throw new Error('missing item');
+  if (item.f === 'A') return item.v;
+  if (item.f === 'BOOLEAN') return item.v[0] === true;
+  if (item.f !== 'L') return asNumber(item);
+  const [tag, ...rest] = item.v;
+  const kind = tag ? asText(tag) : '';
+  if (kind === 'arr') return rest.map(fromItem);
+  if (kind === 'obj') return Object.fromEntries(rest.map((p) => { const [k, x] = asList(p, 2); return [asText(k), fromItem(x)]; }));
+  throw new Error('expected a list or a record');
+}
+
+const isDetail = (e: RunEvent): e is DetailEvent => (DETAIL_TYPES as readonly string[]).includes(e.type);
+const DETAIL_BY_CEID = new Map<number, DetailEvent['type']>(DETAIL_TYPES.map((t) => [CEID[t], t]));
 
 export const ALARMS = {
   QUALITY_WARNING: { alid: 1, text: 'Failure rate over warning limit' },
@@ -57,6 +99,11 @@ export function fromClock(s: string): number {
 /** The variables of each report, in order. CLOCK always comes first. */
 function vars(e: RunEvent): Item[] {
   const clock = A(toClock(e.at));
+  if (isDetail(e)) {
+    // Everything but the three every report carries anyway.
+    const rest = Object.fromEntries(Object.entries(e).filter(([k]) => k !== 'type' && k !== 'runId' && k !== 'at'));
+    return [clock, A(e.runId), toItem(rest)];
+  }
   switch (e.type) {
     case 'RUN_STARTED': {
       const { product, route } = withRoute(e);
@@ -95,6 +142,9 @@ export function parseEventReport(body: Item | null, toolId: string): RunEvent {
   const v = asList(values);
   const at = fromClock(asText(v[0]));
   const runId = asText(v[1]);
+  const detail = DETAIL_BY_CEID.get(ceid);
+  // A detail event: whatever it says goes through parseEvent before the MES stores it.
+  if (detail) return { ...(fromItem(v[2]) as object), type: detail, runId, at } as RunEvent;
   switch (ceid) {
     case CEID.RUN_STARTED: {
       // Lines older than 0.3.0 send no product or route: a classic set down the classic line.

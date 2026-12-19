@@ -56,6 +56,13 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-019 | Tests | `store.test.ts` and `routes.test.ts` emptied and filled the same test database at the same time: 3 MariaDB tests failed whenever both ran together on a fast machine | Fixed (on `feature/db-cluster`) | `server/mes/connection.test.ts` |
 | F-020 | CI | The restart smoke test expected the log to say `migrated` exactly twice; with 5 migration files it could only fail (the GitLab job had never run) | Fixed (on `feature/db-cluster`) | `ci/checks.test.ts` |
 | F-021 | CI / Docker | On Linux the shared folder was made by Docker as root, so the failover drill could not make its own folder in it (EACCES on GitHub, PR #7) | Fixed (on `feature/db-cluster`) | `tools/stackCore.test.ts` |
+| F-022 | Game UI | The whole game was drawn at 70% size in an ordinary desktop window, and re-scaled each time a panel opened or closed ("the UI jumps around and hides") | Fixed (on `feature/factory-floor-overhaul`) | `src/ui/stageSize.test.ts` |
+| F-023 | CI | A new file ended in a blank line: the `checks` job (git hygiene) failed on pull request #9, and nothing local had said so | Fixed (on `feature/factory-floor-overhaul`) | `ci/checks.test.ts` |
+| F-024 | Docker stacks | The stacks on ports 8080 and 18000 served the game of 13:15 for four hours after the workbench was committed at 15:50: `docker compose up` starts the image that is there, however old | Fixed (on `feature/factory-floor-overhaul`) for `npm run stack -- up`; plain `docker compose up` still needs `--build` | `tools/stackCore.test.ts` |
+| F-025 | Game UI | The set on the Build spec tab was one flat colour that flashed as the turntable swayed: it was rendered 1 x 1 px and stretched over 330 x 218 | Fixed (on `feature/factory-floor-overhaul`) | `src/ui/stageSize.test.ts` |
+| F-026 | Game UI | The open floor terminal lay over the parts bin: cards under it could not be dragged, and the press selected the page's text | Fixed (on `feature/factory-floor-overhaul`) | `src/ui/stageSize.test.ts` |
+| F-027 | Game UI | A station placed mid-week showed in the line builder but not on the 3D line until the next week | Fixed (on `feature/factory-floor-overhaul`) | `src/ui/stageSize.test.ts` |
+| F-028 | Dashboard | The eight headline figures at the top of the MES dashboard were squashed into 86 px boxes with their text overlapping: they wore the line builder's `tile` class | Fixed (on `feature/factory-floor-overhaul`) | `ci/checks.test.ts` |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -409,3 +416,102 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
   `backups/` before it starts Docker; CI and `ci/compose-smoke.sh` make the default stack's before
   `docker compose up`; `shared-init` opens the folders to every service instead of handing them to another
   user; deleting a stack's folder falls back to a container when the files in it are root's.
+
+## Player report 2026-12-18 ("the UI is awful, it jumps around and hides")
+
+### F-022: the whole game was scaled to 70% and re-scaled as panels came and went
+- **Seen:** in a 1440 x 1000 browser window the run screen's workbench measured 440 px where its stylesheet says
+  580, and every piece of text was 30% smaller than designed. `src/ui/fit.ts` zooms the app so it fits the window's
+  height; the run screen is about 1,900 px tall, so the zoom sat at its floor of 0.7 all the time, and was worked
+  out again whenever the page's height changed: the shop opening at the end of a week, the station grid, a
+  longer weekly report. On top of that the shop and the station grid were only on the page some of the time.
+- **Defect pinned:** a fit meant for small windows (a side panel, a split screen) applied to every window.
+- **Test:** `F-022: an ordinary desktop window is never scaled, however tall the page is`.
+- **Fix:** `zoomFor` scales only windows at most 980 px wide or 820 px tall (the stylesheet's own small-window
+  sizes). The run screen's lower half is now one workbench of a fixed height with six tabs that are always there
+  (weekly report, build the line, stations live, shop, build spec, test bench): every pane stays mounted and only
+  the player switches them. Measured in the browser: the workbench is 631.75 px tall on every tab, at the same
+  place on the page.
+
+### F-023: a blank line at the end of a new file failed the checks job
+- **Seen:** pull request #9, GitHub runs 50386128312 and 50386135608, job `checks`, step `Git hygiene`:
+  `src/ui/FloorPlan.tsx:515: new blank line at EOF`. `test` passed; lint, typecheck and `npm test` had all
+  passed here before the push.
+- **Defect pinned:** `git diff --check` runs only in CI. Nothing run before a push looks for it.
+- **Test:** `F-023: no file ends in a blank line or has trailing spaces` (reads every tracked and new text file;
+  checked that it fails with the blank line put back).
+- **Fix:** the line is gone, and `npm test` now says so before CI does.
+
+## Player report 2026-12-18 ("your recent changes weren't reflected in the UI I was promised")
+
+### F-024: the Docker stacks served the game from before the workbench
+- **Seen:** 2026-12-18 19:55 EST. `gammon-gauntlet-web:local` was built 18:15:31Z (13:15 EST); the workbench
+  commits (`2a6d77d`, `801bb9d`) are from 15:50-15:53 EST. Both stacks (`gammon-gauntlet` on 8080, up since
+  13:42, and `gg-play` on 18000, up since 14:34) served `index-olMSN2V8.js`; `dist/` and the dev server on 5173
+  had `index-CmN_RS1B.js`, with the workbench. The backend and the two lines ran the old `src/factory` too
+  (`content.ts`, `sim.ts` differed, `floor.ts` was missing); `server/` was the same.
+- **Defect pinned:** nothing compares an image with the code. `docker compose up` and `npm run stack -- up`
+  start whatever image exists, and the game does not say which build it is.
+- **Test:** `F-024: an image built before the source last changed is stale, and the stack is rebuilt instead of
+  serving the old game` (checked that it fails on its assertion with `staleImages` returning nothing).
+- **Fix:** `npm run stack -- up` rebuilds when an app image is missing or older than the last change to what
+  goes into it (`APP_SOURCES`; uncommitted work counts as now). The two running stacks were rebuilt and their
+  frontend, backend and lines recreated; the databases were left running.
+- **Still open:** plain `docker compose up` cannot check (use `--build`, as the README says), and the game
+  shows no build stamp, so the running log cannot see this one.
+
+## Player report 2026-12-18 ("next week's set doesn't render, it just gives me a seizure"; "drag and drop doesn't work, elements are blocked out"; "the line should update instantly, not when the week ends")
+
+### F-025: the set on the Build spec tab flashed one colour
+- **Seen:** 2026-12-18, the "Next week's set" picture on the Build spec tab of the workbench.
+- **Defect pinned:** `Set3D` sized its renderer once, from the canvas on the page. Since F-022 the build spec is a
+  workbench tab, so the canvas starts in a hidden tab and measures 0 x 0: the set was rendered 1 x 1 px, stretched
+  over 330 x 218, and its one pixel changed colour as the turntable swayed. Nothing measured it again.
+- **Test:** `F-025: the set is rendered at the size it is given, not at the size of a canvas in a tab that is not
+  showing` (checked that it fails on its assertion against the old `Set3D`).
+- **Fix:** the renderer takes its size from the width the picture is given (`setCanvasSize`). Checked in a browser:
+  the canvas on the tab is 330 x 218 and shows the set.
+
+### F-026: the floor terminal lay over the parts bin
+- **Seen:** 2026-12-18, window 1500 x 1000, a run going, tab "Build the line": the open terminal (sticky at the
+  bottom of the window, 150 px) covered the first row of the parts bin. A press on a card there landed on the
+  terminal: no drag started, and moving the mouse selected the text of the page (screenshot kept in the session).
+  With the bin scrolled clear of the terminal the same drag worked, between runs and mid-run.
+- **Defect pinned:** the terminal started open, over the workbench. And nothing in the builder stopped a press that
+  drags nothing (a standard station, a card you cannot afford) from selecting text.
+- **Test:** `F-026: the floor terminal starts shut, so it does not lie over the parts bin` (checked that it fails
+  on its assertion) and, in `ci/checks.test.ts`, `F-026: a press in the line builder that drags nothing selects no
+  text`.
+- **Fix:** the terminal starts shut (its bar stays, "show log" opens it) and stays as it was left
+  (`localStorage` key `gammon-gauntlet-terminal`); `.floor` has `user-select: none`.
+
+### F-027: the 3D line showed a new station only the next week
+- **Seen:** 2026-12-18: a Checkweigher dragged onto the line mid-week was in the line builder at once, and on the
+  3D line only when the next week started.
+- **Defect pinned:** the 3D line was given the route of the week on it, taken when the week started
+  (`stageRoute`), and every position on it was an index into that route. Also, the week's last beat was counted
+  with the new route's length, not the week's own.
+- **Test:** `F-027: a station put on the line mid-week stands on the drawn line at once, and the week on it keeps
+  its places` (checked that it fails on its assertion).
+- **Fix:** the stage draws `shownRoute(week, now)`: the week's stations plus whatever was put on the line since.
+  The week's sets keep their own stations (`slotsAlong`) and hop over a new one; sets go through it from next
+  week, as before. A station taken off stays drawn until the week's sets are through it. Between weeks the stage
+  shows the coming week's line at once.
+- **Not seen live:** these three are drawing faults; the running log has no sign of them.
+
+## Dashboard overhaul, 2026-12-18
+
+### F-028: the dashboard's headline figures were squashed
+- **Seen:** 2026-12-18, a full-page screenshot of the MES dashboard taken while the analytics pages were built: the
+  eight figures at the top (line yield, first-pass yield, ...) were narrow boxes, each with its label, value and
+  note on top of each other. In the pages since the line builder went in (`2a6d77d`, 15:50).
+- **Defect pinned:** the dashboard's figure tiles and the line builder's station tiles both had class `tile`. The
+  builder's styles (a fixed 118 px height, centred text, 86 px slots) are not scoped to the builder, so they applied
+  to the dashboard too.
+- **Test:** `F-028: the dashboard does not wear the line builder's class names` (the dashboard pages may not use the
+  builder's block classes; it failed on `tile` before the fix).
+- **Fix:** the dashboard's tiles are `stat` now, with their own styles.
+- **Also caught by tests while the detail tables were built, before anything shipped** (no finding of their own):
+  a generated query used `load` as a column alias, a reserved word (MariaDB refused it; the alias is `event_load`);
+  the stations a fault was made at and caught by were written as dates, because their columns end in `_at`
+  (the time columns are a list now); a plant that owned nothing left no row at all (the product is a row of its own).

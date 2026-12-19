@@ -4,6 +4,9 @@
 // which one it has.
 
 import type { RunEvent } from '../../src/telemetry/events.ts';
+import type { Analytics } from './detailTables.ts';
+
+export type { Analytics };
 import { STATION_IDS } from '../../src/factory/content.ts';
 
 export interface StationYield {
@@ -181,6 +184,8 @@ export interface Store {
   toolOffline(toolId: string, at: number): Promise<void>;
   alarm(toolId: string, alid: number, text: string, set: boolean, at: number): Promise<void>;
   dashboard(): Promise<Dashboard>;
+  /** The analytics over the detail tables (detailTables.ts). */
+  analytics(): Promise<Analytics>;
   close(): Promise<void>;
 }
 

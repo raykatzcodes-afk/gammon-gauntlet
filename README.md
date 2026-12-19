@@ -39,6 +39,24 @@ sets come out wrong, and you spend what you earn on a better line before bad qua
 6. The run ends in a **quality hold** (below). You get a **run review** saying why, keep your bank, and press
    **▶ Start next run** with a stronger plant.
 
+### Build the line
+
+![The line builder during a run: the line as a strip of slots, the parts bin under it, the inspector on the right](docs/screens/line-builder.png)
+
+Under the line there is a **workbench** with six tabs that never move or change size: the weekly report, **Build
+the line**, the stations live, the shop, the build spec and the test bench.
+
+- **The line** is a strip of every place a station can stand, in process order. Stations you have are solid;
+  the ones you could add are dashed **sockets** showing their price.
+- **Drag a card from the parts bin onto the line** to buy and install it (it snaps to its socket; double-click or
+  the Install button do the same). **Drag a bought station off the line** to put it in storage: it stays yours and
+  goes back for nothing. A test that fails too many good sets, or a station you cannot staff, is worth benching.
+- **Click any machine** and the inspector on the right says everything about it: what it does, what can go wrong
+  there, which tests further down the line can catch those faults (and which kinds reach customers because none
+  does), what a test measures and its limits, the machine's three tiers with an upgrade button, its wear and
+  defects this run with repair and service, and what else makes it better.
+- During a run, what you change is on the line from next week.
+
 ### What happens to a set
 
 | A set is | Meaning | Money |
@@ -76,9 +94,14 @@ mil-spec sealed and autonomous magnetic. Each is harder to make and worth more.
 - **Tests can fail a good set.** Such a set usually passes its retest; it is the price of testing.
 - **Stations wear.** Click **Station details** to see a station's readings and health; **Service** takes off
   half its wear, **Repair** ends a breakdown at once.
-- **Events** start in about 4 weeks out of 10 and last 1-4 weeks: part shortage, tariff, supplier down,
-  breakdown, flu; also bulk deals, rush orders and a visiting master. During a **company holiday** the
-  🎰 roulette table opens in the shop: up to 10 spins with your own bank.
+- **Events** start in about half the weeks and last 1-4 weeks. The outside world: a trade route shut by a ship
+  wedged in a canal, tariffs, a supplier down, an AI startup buying up your parts, a cloud outage. Your own
+  plant: an ESD outbreak (someone wore a fleece on the electronics floor), an AI-powered hack, a chatbot that
+  rewrote the work instructions, firmware pushed on a Friday, a reply-all storm. Good news too: a viral clip, a
+  trade deal, an AI scheduler that works and nobody dares touch. During a **company holiday** the 🎰 roulette
+  table opens in the shop: up to 10 spins with your own bank.
+- **Upgrade cards show their effects as chips**, green for what you gain and red for what it costs. Cards
+  marked ⚖️ Trade-off give with one hand and take with the other (an AI copilot: +3 sets a week, all defects +15%).
 - **A few shop items are on sale** after each run (a dot marks the tab).
 - **Your progress is saved in the browser** (bank, upgrades, high scores). The **MES dashboard** tab shows the
   plant's record: yield by station, the defect Pareto, a control chart and the high scores, when a server is running.
@@ -115,8 +138,12 @@ The factory builds one of five products a run, each harder to make and worth mor
   **scrapped** or an **escape**. Defect rates climb every week; when **scrap + escapes** reach **20% of the last 3
   weeks**, the factory goes on **quality hold**. After each week the line stops on a **weekly report**: output,
   money (sales, parts & materials, wages, returns), what went wrong and where, and what is coming.
-- **Events** start in about 4 weeks in 10 and last 1-4 weeks: part shortage, company holiday, tariff on a material
-  or a part, supplier down (switch material), breakdown, flu; bulk deal, rush order, visiting master, audit passed.
+- **Events** start in about 5 weeks in 10 and last 1-4 weeks (27 of them): part shortage, company holiday, tariff on a
+  material or a part, supplier down (switch material), breakdown, flu, a shut trade route (everything bought in costs
+  40% more), an ESD outbreak (electronics and finishing defects +80%), an AI-powered hack, a cloud outage, a chatbot
+  rewriting the work instructions, a hallucinating inspection AI (tests fail twice as many good sets), firmware pushed
+  on a Friday, consultants, a crypto-mining intern, a reply-all storm; bulk deal, rush order, visiting master, audit
+  passed, a viral clip, a trade deal, an AI scheduler that works, an open-source fix, a conference talk.
 - Every set has a **build spec**, changeable any week: the **board material** (walnut, bamboo, mahogany, polymer,
   aluminium, carbon fibre, malachite & onyx; each makes its blank its own way) and one option for each of **points,
   finish, checkers, dice, hardware and lining** (28 options). Each choice has a part cost, a price, an effect on
@@ -126,7 +153,7 @@ The factory builds one of five products a run, each harder to make and worth mor
   mills, kitting, SMT lines...). A higher Mk makes more sets, fewer defects, needs fewer people and unlocks
   materials and options. The line needs **staff** (wages every week; short-handed lines make fewer sets and more
   defects; extra hands help less and less).
-- Every 2 weeks you pick **1 of 3 upgrade cards** (the code and the MES call them kaizens; 23 cards).
+- Every 2 weeks you pick **1 of 3 upgrade cards** (the code and the MES call them kaizens; 33 cards, some of them a mixed blessing).
 - The **shop is open during the run** (weekly profit goes to the bank as it is made): machines, improvement levels
   (13 improvements, 5 levels), test and aid stations, materials, part options and staff; what you buy is on the line
   from the next week. Between runs you can also tool up for the next **product** and build **giga projects** (own
@@ -152,9 +179,17 @@ The factory builds one of five products a run, each harder to make and worth mor
   and report over **SECS/GEM**: establish communications (S1F13), event reports (S6F11) for run started,
   lot completed, kaizen picked and run ended, alarms (S5F1) for the quality warning and the quality hold.
   The MES can send them remote commands (S2F41 START / STOP).
-- **MES dashboard** tab: line yield, first-pass yield, rolled throughput yield, escape rate, yield by
-  station, defect Pareto, an I-MR control chart of lot failure rate, kaizen effect, high scores,
-  equipment with alarms, recent runs.
+- **MES dashboard** tab, ten pages. **Overview**: line yield, first-pass yield, rolled throughput yield, escape
+  rate, yield by station, defect Pareto, an I-MR control chart of lot failure rate, kaizen effect, high scores,
+  equipment with alarms, recent runs. Then nine **analytics** pages with over 100 figures read from the run detail
+  (below): Money, Quality, Stations, Materials & spec, People & robots, Events & upkeep, Shop & plant, Run reviews
+  and Data. Every chart has a Table switch.
+- **Run detail** (`src/telemetry/detail.ts`, `server/mes/detailTables.ts`): on top of the four book-keeping events
+  a run reports what its plant is made of (`PLANT_REPORTED`), every week in full (`LOT_DETAIL`: sales, parts, wages
+  and returns; staffing and payroll; what moved the lot size; the events going on; the build spec; every station's
+  wear and defect chance; and for every fault where it was made, what caught it and how the set ended), every
+  purchase (`PURCHASE`), every paid repair or service (`MAINTENANCE`) and the run review (`RUN_REVIEWED`). The MES
+  keeps them in twelve tables (migration `007_run_detail.sql`) and answers the analytics at `/api/analytics`.
 
 ## Install
 
@@ -342,6 +377,10 @@ verification off.
   Since SOFTREV 0.4.0 a lot report ends with the lot's route when it changed since the last report (a new board
   material, a station bought mid-run); migration `004_lot_routes.sql` makes station yield count each lot against
   the route it ran.
+  Since SOFTREV 0.5.0 CEIDs 1010-1014 (RPTIDs 110-114) carry the run detail: plant reported, lot detail, purchase,
+  maintenance and run reviewed. Their variables are one structured item (whole numbers as I4, text as A, yes/no as
+  BOOLEAN, a list as `<L <A arr> ...>`, a record as `<L <A obj> <L <A name> value>...>`), so the layout can grow
+  without a new report definition; the host checks every one like an event from a browser.
   CLOCK uses the 16-character `YYYYMMDDhhmmsscc` form.
 - Lines dial in to the host here (the host is passive). In a real fab the host usually connects out to each
   tool; HSMS allows either, and this way the lines scale with `--scale`.
@@ -353,6 +392,13 @@ judges each station on the sets that went through it, and adds `v_product_output
 `002_reporting_views.sql` creates `v_station_yield`, `v_defect_pareto`, `v_line_yield`, `v_lot_failure`,
 `v_kaizen_effect`, `v_high_scores` and `v_daily_output`. Point Power BI (MySQL/MariaDB connector) or any BI
 tool at the database and import them. The in-app dashboard reads the same numbers through `/api/dashboard`.
+
+`007_run_detail.sql` adds the run detail, one fact to a row and ready to import: `lot_details` (a week's money,
+staffing, limits and line), `lot_stations` (every station in every week: wear, defect chance, defects made and
+caught), `lot_flow` (where each fault was made, what caught it, how the set ended), `lot_classes`, `lot_events`,
+`lot_maintenance`, `lot_options`, `plant_items`, `purchases`, `maintenance_actions`, `run_reviews` and
+`review_parts`. `/api/analytics` answers about thirty grouped sums over them (`ROWSETS` in
+`server/mes/detailTables.ts`; the in-memory MES runs the same descriptions, so both give the same figures).
 
 ## License
 

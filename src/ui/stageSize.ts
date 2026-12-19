@@ -1,6 +1,8 @@
 // How big the 3D line is drawn, kept apart from the three.js code so the page
 // can reserve the right space before that code has loaded.
 
+import { STATIONS, type Station } from '../factory/content.ts';
+
 /** Stations per row and rows, for a route this long: one row while it fits, then a snake. */
 export function gridFor(n: number): { cols: number; rows: number } {
   const cols = n <= 16 ? Math.max(1, n) : Math.max(12, Math.ceil(Math.sqrt(n * 3.4)));
@@ -27,3 +29,32 @@ export function stagesAlong(route: readonly string[]): number[] {
   let stage = 0;
   return route.map((id) => (stage = Math.max(stage, STAGE_AT[id] ?? stage)));
 }
+
+/**
+ * The size the rendered set is drawn at, in px, for the width it is given. The renderer takes it from here and
+ * never from the canvas on the page: a canvas in a tab that is not showing measures 0 x 0 (finding F-025).
+ */
+export const setCanvasSize = (width: number): { w: number; h: number } => ({ w: Math.max(1, Math.round(width)), h: Math.max(1, Math.round(width * 0.66)) });
+
+/**
+ * The line as it is drawn while a week is on it: the stations that week's sets go through, plus whatever has been
+ * put on the line since, in process order. A station bought or put back mid-week stands on the line at once (its
+ * sets come next week); one taken off stays until the sets still going through it are done (finding F-027).
+ */
+export function shownRoute(week: readonly Station[], now: readonly Station[]): Station[] {
+  const order = new Map(STATIONS.map((s, i) => [s.id, i]));
+  const seen = new Set(week.map((s) => s.id));
+  return [...week, ...now.filter((s) => !seen.has(s.id))].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+}
+
+/** Where each station of the week's route stands on the drawn line. */
+export function slotsAlong(week: readonly Station[], shown: readonly Station[]): number[] {
+  const at = new Map(shown.map((s, i) => [s.id, i]));
+  return week.map((s, i) => at.get(s.id) ?? Math.min(i, shown.length - 1));
+}
+
+/**
+ * Whether the floor terminal starts open. It is docked over the bottom of the window, and open it lay over the
+ * parts bin, so the cards under it could not be dragged (finding F-026): it starts shut, and stays as it was left.
+ */
+export const terminalStartsOpen = (stored: string | null): boolean => stored === 'open';

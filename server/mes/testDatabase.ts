@@ -7,9 +7,10 @@
 
 import mysql, { type RowDataPacket } from 'mysql2/promise';
 import { MariaDbStore, poolOptions } from './mariaDbStore.ts';
+import { TABLE_NAMES } from './detailTables.ts';
 
 /** Every table the store writes to, children first. */
-const TABLES = ['lot_defects', 'run_kaizens', 'run_stations', 'lots', 'runs', 'equipment', 'alarms', 'run_results', 'run_events'];
+const TABLES = ['lot_defects', 'run_kaizens', 'run_stations', 'lots', 'runs', 'equipment', 'alarms', 'run_results', 'run_events', ...TABLE_NAMES];
 const WAIT_S = 120;
 
 export async function openTestStore(url: string): Promise<MariaDbStore> {

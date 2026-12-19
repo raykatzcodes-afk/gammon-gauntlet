@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { canUse, FactoryRun, lineFor, simulateRun, staffEffect, staffNeed, type Plant } from './sim.ts';
 import { makeRng } from './rng.ts';
-import { EVENT, EVENTS, MATERIAL, MATERIALS, MAX_MK, STAFF, WORKSHOPS, hireCost, improvementCap, routeFor } from './content.ts';
+import { ELECTRONICS_AREAS, EVENT, EVENTS, eventText, KAIZENS, MATERIAL, MATERIALS, MAX_MK, STAFF, WORKSHOPS, hireCost, improvementCap, routeFor } from './content.ts';
 import { listPrice, staffNeeded, NEW_FACTORY, nextPurchase, priceOf, purchase, rollDeals, type Owned } from './progress.ts';
 import type { RunEvent } from '../telemetry/events.ts';
 
@@ -139,6 +139,83 @@ describe('weekly events', () => {
     expect(tar.materialCost - base.materialCost).toBeCloseTo(stock(base));
     const other = lineFor(rich, [], { material: 'wood', events: [{ id: 'tariff', weeksLeft: 4, material: 'metal' }] });
     expect(stock(other)).toBe(MATERIAL.wood.cost);
+  });
+
+  // What one event does to the line, everything else equal.
+  const withEvent = (p: Plant, id: (typeof EVENTS)[number]['id'], station?: string) => ({
+    calm: lineFor(p, [], { material: 'wood', events: [] }),
+    hit: lineFor(p, [], { material: 'wood', events: [{ id, weeksLeft: 1, station }] }),
+  });
+  const smart = plant({ product: 'smart', installed: ['AOI', 'ICT'] });
+
+  it('a shut trade route makes everything bought in dearer and the week smaller; a trade deal makes it cheaper', () => {
+    const { calm, hit } = withEvent(plant(), 'trade_route');
+    expect(hit.materialCost).toBeCloseTo(calm.materialCost * 1.4, 1);
+    expect(hit.lotSize).toBeLessThan(calm.lotSize);
+    expect(hit.costs.every((c, i) => c.cost > calm.costs[i].cost)).toBe(true);
+    expect(withEvent(plant(), 'trade_deal').hit.materialCost).toBeCloseTo(calm.materialCost * 0.8, 1);
+  });
+
+  it('an ESD outbreak hits electronics and finishing, and leaves the saw alone', () => {
+    const { calm, hit } = withEvent(smart, 'esd_outbreak');
+    const zapped = hit.route.filter((st) => st.kind === 'process' && ELECTRONICS_AREAS.includes(st.area));
+    expect(zapped.length).toBeGreaterThan(3);
+    for (const st of zapped) expect(hit.defectMult[st.id], st.id).toBeCloseTo(calm.defectMult[st.id] * 1.8);
+    expect(hit.defectMult.FINISH).toBeCloseTo(calm.defectMult.FINISH * 1.8);
+    expect(hit.defectMult.CNC).toBe(calm.defectMult.CNC);
+    // Tests are not machines that make defects: static does not change how often they fail a good set.
+    expect(hit.defectMult.AOI).toBe(calm.defectMult.AOI);
+  });
+
+  it('a hallucinating inspection AI makes tests fail more good sets; an open-source fix makes them fail fewer', () => {
+    const { calm, hit } = withEvent(smart, 'vision_drift');
+    expect(hit.defectMult.AOI).toBeCloseTo(calm.defectMult.AOI * 2);
+    expect(hit.defectMult.CNC).toBe(calm.defectMult.CNC);
+    expect(withEvent(smart, 'maintainer_fix').hit.defectMult.ICT).toBeCloseTo(calm.defectMult.ICT * 0.5);
+  });
+
+  it('a hack, a cloud outage and a reply-all storm cost sets; consultants cost wages; going viral pays', () => {
+    const calm = lineFor(plant({ workers: 6 }), [], { material: 'wood', events: [] });
+    const w = (id: (typeof EVENTS)[number]['id']) => withEvent(plant({ workers: 6 }), id).hit;
+    for (const id of ['ai_hack', 'cloud_outage', 'reply_all'] as const) expect(w(id).lotSize, id).toBeLessThan(calm.lotSize);
+    expect(w('ai_scheduler').lotSize).toBeGreaterThan(calm.lotSize);
+    expect(w('consultants').wages).toBe(Math.round(calm.wages * 1.25));
+    expect(w('consultants').lotSize).toBe(calm.lotSize);
+    expect(w('viral_clip').margin).toBeGreaterThan(calm.margin);
+    expect(w('chatbot_sop').defectMult.CNC).toBeCloseTo(calm.defectMult.CNC * 1.35);
+    expect(withEvent(smart, 'friday_deploy', 'FLASH').hit.defectMult.FLASH).toBeCloseTo(withEvent(smart, 'friday_deploy', 'FLASH').calm.defectMult.FLASH * 2.5);
+  });
+
+  it('gremlins of electronics and of tests stay away from a line that has neither', () => {
+    // A bare classic line: no electronics for a Friday firmware push, no test station for the inspection AI.
+    const seen = new Set<string>();
+    for (let seed = 1; seed <= 60; seed++) for (const l of weeks(seed, plant(), 30).lots) if (l.news) seen.add(l.news.id);
+    for (const e of EVENTS.filter((d) => d.needs === 'electronics')) expect(seen.has(e.id), e.id).toBe(false);
+    expect(seen.has('esd_outbreak')).toBe(true); // static still spoils the lacquer
+    // On a smart line with tests they all turn up, and a Friday push lands on an electronics station.
+    const there = new Set<string>();
+    for (let seed = 1; seed <= 60; seed++) {
+      for (const l of weeks(seed, smart, 30).lots) {
+        if (!l.news) continue;
+        there.add(l.news.id);
+        if (l.news.id === 'friday_deploy') expect(ELECTRONICS_AREAS).toContain(routeFor('smart', ['AOI', 'ICT']).find((st) => st.id === l.news!.station)!.area);
+      }
+    }
+    for (const e of EVENTS.filter((d) => d.needs)) expect(there.has(e.id), e.id).toBe(true);
+  });
+
+  it('every event and every upgrade card says what it does, and the MES can store its id', () => {
+    for (const e of EVENTS) {
+      const text = eventText(e.id, 'the widgets');
+      expect(text.length, e.id).toBeGreaterThan(30);
+      expect(e.name.length, e.id).toBeLessThanOrEqual(40);
+    }
+    expect(new Set(EVENTS.map((e) => e.id)).size).toBe(EVENTS.length);
+    // run_kaizens.kaizen is VARCHAR(24).
+    for (const k of KAIZENS) expect(k.id.length, k.id).toBeLessThanOrEqual(24);
+    expect(new Set(KAIZENS.map((k) => k.id)).size).toBe(KAIZENS.length);
+    // More bad news than good, as in life, but there is good news.
+    expect(EVENTS.filter((e) => e.good).length).toBeGreaterThanOrEqual(8);
   });
 
   it('the week report adds up: profit = sales - warranty - materials - wages', () => {

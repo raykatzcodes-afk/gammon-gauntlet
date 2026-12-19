@@ -14,7 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
-import { sharedFolders, allPorts, chooseSlot, composeArgs, DEFAULT_STACK, describeStack, portsFor, stackEnv, stackFor, stackName, upArgs, type Stack, type UpOptions } from './stackCore.ts';
+import { APP_IMAGES, APP_SOURCES, sharedFolders, staleImages, allPorts, chooseSlot, composeArgs, DEFAULT_STACK, describeStack, portsFor, stackEnv, stackFor, stackName, upArgs, type Stack, type UpOptions } from './stackCore.ts';
 
 const ROOT = join(import.meta.dirname, '..');
 const SHARED = join(ROOT, 'shared');
@@ -58,8 +58,37 @@ export function docker(s: Stack, args: string[], quiet = false): { code: number;
   return { code: r.status ?? 1, out: `${r.stdout ?? ''}${r.stderr ?? ''}` };
 }
 
+/** When each app image was built (undefined: never). */
+function imagesBuiltAt(): Record<string, number | undefined> {
+  const at: Record<string, number | undefined> = {};
+  for (const image of APP_IMAGES) {
+    const r = spawnSync('docker', ['image', 'inspect', image, '--format', '{{.Created}}'], { cwd: ROOT, encoding: 'utf8' });
+    const t = r.status === 0 ? Date.parse(r.stdout.trim()) : NaN;
+    at[image] = Number.isNaN(t) ? undefined : t;
+  }
+  return at;
+}
+
+/** When the code that goes into the images last changed: now if there is uncommitted work on it, else its last commit. */
+function sourceChangedAt(): number {
+  const git = (...args: string[]) => spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
+  const dirty = git('status', '--porcelain', '--', ...APP_SOURCES);
+  if (dirty.status === 0 && dirty.stdout.trim()) return Date.now();
+  const last = git('log', '-1', '--format=%ct', '--', ...APP_SOURCES);
+  const t = Number(last.stdout.trim());
+  return last.status === 0 && t > 0 ? t * 1000 : 0; // no git: nothing to compare with
+}
+
 export async function up(run: string, o: UpOptions = {}, quiet = false): Promise<Stack> {
   const s = await resolveStack(run);
+  // An image older than the code is rebuilt: Docker would start it as it is and say nothing (F-024).
+  if (!o.build) {
+    const stale = staleImages(imagesBuiltAt(), sourceChangedAt());
+    if (stale.length > 0) {
+      if (!quiet) console.log(`${stale.join(' and ')} ${stale.length > 1 ? 'are' : 'is'} older than the code: building first`);
+      o = { ...o, build: true };
+    }
+  }
   // Ours before Docker can make them root's (F-021).
   for (const dir of sharedFolders(s)) mkdirSync(join(ROOT, dir), { recursive: true });
   const r = docker(s, upArgs(s, o), quiet);

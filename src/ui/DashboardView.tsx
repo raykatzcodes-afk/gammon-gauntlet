@@ -2,7 +2,9 @@
 // would see it. Charts are plain SVG. One series each, so no legends; values
 // live in the hover tooltips and in the tables, never in colour alone.
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { AnalyticsSection } from './Analytics.tsx';
+import { buildSections, countFigures, type AnalyticsData } from './analyticsData.ts';
 import { AREA_LABEL, DEFECT_LABEL, KAIZEN, PRODUCT, STATION, type Area, type KaizenId, type ProductId, type StationId } from '../factory/content.ts';
 
 // Mirrors server/mes/store.ts (the API contract).
@@ -61,6 +63,7 @@ interface Dashboard {
 }
 
 const REFRESH_MS = 3000;
+const ANALYTICS_REFRESH_MS = 6000;
 const stationName = (id: string) => STATION[id as StationId]?.name ?? id;
 const productName = (id: string) => (PRODUCT[id as ProductId] ? `${PRODUCT[id as ProductId].icon} ${PRODUCT[id as ProductId].name}` : id);
 /** The yield chart shows at most this many stations: the lowest yields, kept in process order. */
@@ -70,6 +73,36 @@ const STATUS: Record<RunRow['status'], string> = { RUNNING: 'Running', QUALITY_H
 export function DashboardView({ active }: { active: boolean }) {
   const [data, setData] = useState<Dashboard | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** The page shown: the overview, or one of the analytics sections. */
+  const [tab, setTab] = useState('overview');
+  const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
+  const sections = useMemo(() => (analytics ? buildSections(analytics) : []), [analytics]);
+
+  // The analytics are read from the detail tables: asked for while the dashboard is open, a little slower than the overview.
+  useEffect(() => {
+    if (!active) return;
+    let stop = false;
+    const load = async () => {
+      try {
+        const res = await fetch('/api/analytics');
+        if (!res.ok) throw new Error(res.status === 404 ? 'this MES is older than the analytics pages: restart it' : `HTTP ${res.status}`);
+        const a = (await res.json()) as AnalyticsData;
+        if (!stop) {
+          setAnalytics(a);
+          setAnalyticsError(null);
+        }
+      } catch (e) {
+        if (!stop) setAnalyticsError((e as Error).message);
+      }
+    };
+    void load();
+    const t = setInterval(load, ANALYTICS_REFRESH_MS);
+    return () => {
+      stop = true;
+      clearInterval(t);
+    };
+  }, [active]);
 
   useEffect(() => {
     if (!active) return;
@@ -110,7 +143,23 @@ export function DashboardView({ active }: { active: boolean }) {
           <code>npm run line</code>.
         </p>
       )}
-      {data && <Body d={data} />}
+      <nav className="dash-tabs" role="tablist" aria-label="Dashboard pages">
+        {[{ id: 'overview', title: 'Overview' }, ...sections].map((s) => (
+          <button key={s.id} type="button" role="tab" aria-selected={tab === s.id} className={tab === s.id ? 'on' : ''} onClick={() => setTab(s.id)}>
+            {s.title}
+          </button>
+        ))}
+        {analytics && (
+          <span className="dash-tabs-note">
+            {countFigures(sections)} figures from {analytics.tables.reduce((n, t) => n + t.rows, 0).toLocaleString('en-US')} rows of run detail
+          </span>
+        )}
+      </nav>
+      {tab === 'overview' && data && <Body d={data} />}
+      {tab !== 'overview' && analyticsError && !analytics && <p className="note">No analytics yet ({analyticsError}).</p>}
+      {sections.filter((s) => s.id === tab).map((s) => (
+        <AnalyticsSection key={s.id} s={s} />
+      ))}
     </section>
   );
 }
@@ -829,8 +878,9 @@ function Performance({ d, insights }: { d: Dashboard; insights: NonNullable<Dash
 }
 
 function Tile({ label, value, sub }: { label: string; value: string; sub: string }) {
+  // Not class "tile": that is a station tile of the line builder, and its styles squashed these (F-028).
   return (
-    <div className="tile">
+    <div className="stat">
       <span className="tile-label">{label}</span>
       <span className="tile-value">{value}</span>
       <span className="tile-sub">{sub}</span>

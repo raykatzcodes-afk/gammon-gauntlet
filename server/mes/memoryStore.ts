@@ -3,6 +3,7 @@
 // a run we never saw start create it.
 
 import { withRoute, type LotCompleted, type RunEvent } from '../../src/telemetry/events.ts';
+import { keyOf, ROWSET_NAMES, ROWSETS, rowsOf, runQuery, TABLE_NAMES, type Analytics, type Row, type Rowsets, type TableName } from './detailTables.ts';
 import {
   controlChart,
   HIGH_SCORES,
@@ -26,6 +27,10 @@ export class MemoryStore implements Store {
   private lotRoutes = new Map<string, readonly string[]>();
   private tools = new Map<string, Omit<Tool, 'runs' | 'activeAlarms'>>();
   private alarms = new Map<string, Map<number, string>>();
+  /** The detail tables, each keyed by its natural key (a resend changes nothing). */
+  private detail = new Map<TableName, Map<string, Row>>(TABLE_NAMES.map((t) => [t, new Map()]));
+  /** Events received, by type. */
+  private received = new Map<string, number>();
 
   private run(runId: string, at: number): RunRow {
     let run = this.runs.get(runId);
@@ -37,7 +42,20 @@ export class MemoryStore implements Store {
   }
 
   async record(e: RunEvent): Promise<void> {
+    this.received.set(e.type, (this.received.get(e.type) ?? 0) + 1);
     switch (e.type) {
+      case 'PLANT_REPORTED':
+      case 'LOT_DETAIL':
+      case 'PURCHASE':
+      case 'MAINTENANCE':
+      case 'RUN_REVIEWED': {
+        for (const { table, row } of rowsOf(e)) {
+          const rows = this.detail.get(table)!;
+          const key = keyOf(table, row);
+          if (!rows.has(key)) rows.set(key, row);
+        }
+        return;
+      }
       case 'RUN_STARTED': {
         const { product, route } = withRoute(e);
         if (!this.routes.has(e.runId)) this.routes.set(e.runId, route);
@@ -272,6 +290,16 @@ export class MemoryStore implements Store {
       highScores: [...finished].sort(byShipped).slice(0, HIGH_SCORES),
       insights: this.insights(runs, finished, lots),
       history: this.history(runs, finished, lots),
+    };
+  }
+
+  async analytics(): Promise<Analytics> {
+    const rows = Object.fromEntries(ROWSET_NAMES.map((name) => [name, runQuery(ROWSETS[name], [...this.detail.get(ROWSETS[name].from)!.values()])])) as Rowsets;
+    return {
+      generatedAt: Date.now(),
+      rows,
+      eventLog: [...this.received].map(([type, n]) => ({ type, n })).sort((a, b) => a.type.localeCompare(b.type)),
+      tables: TABLE_NAMES.map((table) => ({ table, rows: this.detail.get(table)!.size })),
     };
   }
 

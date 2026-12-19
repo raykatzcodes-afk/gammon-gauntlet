@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MATERIALS, PRODUCTS, SHOP_STATIONS, routeFor } from '../factory/content.ts';
-import { gridFor, SET_STAGES, stageHeight, stagesAlong } from './stageSize.ts';
+import src from './Set3D.tsx?raw';
+import { gridFor, SET_STAGES, setCanvasSize, shownRoute, slotsAlong, stageHeight, stagesAlong, terminalStartsOpen } from './stageSize.ts';
 
 describe('the set taking shape along the line', () => {
   it('a walnut classic set goes through every stage, raw stock to boxed, in order', () => {
@@ -47,5 +48,64 @@ describe('stage size', () => {
     expect(gridFor(54).rows).toBeGreaterThan(1);
     expect(stageHeight(15)).toBe(stageHeight(16));
     expect(stageHeight(100)).toBeLessThanOrEqual(620);
+  });
+});
+
+describe('stage size in a small window', () => {
+  it('F-022: an ordinary desktop window is never scaled, however tall the page is', async () => {
+    const { zoomFor } = await import('./fit.ts');
+    // The run screen is about 1,900 px tall. In a 1440 x 1000 window the whole game was drawn at 70%,
+    // and the scale changed each time a panel opened or closed: "the UI jumps around".
+    expect(zoomFor(1440, 1000, 1900)).toBe(1);
+    expect(zoomFor(1920, 1080, 2600)).toBe(1);
+    expect(zoomFor(1440, 1000, 900)).toBe(1);
+  });
+
+  it('a small window (a side panel, a split screen) is scaled to fit, but never below 70% and never up', async () => {
+    const { zoomFor } = await import('./fit.ts');
+    expect(zoomFor(600, 800, 1000)).toBe(0.8);
+    expect(zoomFor(1300, 700, 1000)).toBe(0.7);
+    expect(zoomFor(600, 800, 4000)).toBe(0.7);
+    expect(zoomFor(600, 800, 500)).toBe(1);
+  });
+});
+
+describe('the rendered set', () => {
+  it('F-025: the set is rendered at the size it is given, not at the size of a canvas in a tab that is not showing', () => {
+    // 2026-12-18: the build spec moved into a workbench tab (F-022). The set there starts in a hidden tab, where
+    // the canvas measures 0 x 0, so it was rendered 1 x 1 and stretched over 330 x 218: one colour that changed
+    // as the turntable swayed. Nothing ever measured it again.
+    expect(setCanvasSize(330)).toEqual({ w: 330, h: 218 });
+    expect(setCanvasSize(190)).toEqual({ w: 190, h: 125 });
+    expect(src).toMatch(/setCanvasSize\(/);
+    expect(src).not.toMatch(/clientWidth|clientHeight/);
+  });
+});
+
+describe('the line builder while a run is going', () => {
+  it('F-026: the floor terminal starts shut, so it does not lie over the parts bin', () => {
+    // 2026-12-18, window 1500 x 1000: the open terminal (sticky at the bottom, 150 px) covered the whole first row of
+    // the parts bin. Pressing on a card there pressed the terminal: no drag, and the page's text was selected instead.
+    expect(terminalStartsOpen(null)).toBe(false);
+    expect(terminalStartsOpen('open')).toBe(true);
+    expect(terminalStartsOpen('shut')).toBe(false);
+  });
+
+  it('F-027: a station put on the line mid-week stands on the drawn line at once, and the week on it keeps its places', () => {
+    // 2026-12-18: a Checkweigher bought on Wednesday showed in the builder but not on the 3D line until the next week.
+    const week = routeFor('classic', []);
+    const now = routeFor('classic', ['WEIGH', 'MOIST']);
+    const shown = shownRoute(week, now);
+    expect(shown.map((s) => s.id)).toEqual(now.map((s) => s.id));
+    // The week's sets still stop at their own stations, in order, and hop over the new ones.
+    const slots = slotsAlong(week, shown);
+    expect(slots.map((i) => shown[i].id)).toEqual(week.map((s) => s.id));
+    expect(slots).toEqual([...slots].sort((a, b) => a - b));
+    expect(new Set(slots).size).toBe(week.length);
+    // Taken off mid-week: it stays where the week's sets still go through it.
+    const less = shownRoute(now, week);
+    expect(less.map((s) => s.id)).toEqual(now.map((s) => s.id));
+    // Nothing changed: the same line.
+    expect(shownRoute(week, week).map((s) => s.id)).toEqual(week.map((s) => s.id));
   });
 });
