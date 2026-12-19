@@ -18,6 +18,8 @@ export function startGameLog(): GameLog {
         body: JSON.stringify(entries),
         signal: AbortSignal.timeout(10_000),
       });
+      // Read to the end, so the request is finished (F-029).
+      await res.arrayBuffer().catch(() => {});
       return res.ok || (res.status >= 400 && res.status < 500);
     },
   });

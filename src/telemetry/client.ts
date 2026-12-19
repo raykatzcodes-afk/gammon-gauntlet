@@ -75,6 +75,9 @@ async function flush(): Promise<void> {
       body: JSON.stringify(batch),
       keepalive: true,
     });
+    // The answer is read to its end: a request whose answer nobody reads is never finished, and is reported as
+    // aborted when the page goes away, though the MES took the events (finding F-029).
+    await res.arrayBuffer().catch(() => {});
     // 4xx means the batch itself is bad: drop it rather than retry forever.
     if (res.ok || (res.status >= 400 && res.status < 500)) queue = queue.slice(batch.length);
     if (res.ok) stats.postsOk++;
