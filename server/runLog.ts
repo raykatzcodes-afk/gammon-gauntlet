@@ -4,6 +4,7 @@
 // docs/FINDINGS.md as it sees them; browsers and the soak harness add theirs
 // through POST /api/log. `npm run trend` turns a log into the dashboard's data.
 
+import { DETAIL_TYPES, type DetailEvent } from '../src/telemetry/detail.ts';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RunEvent } from '../src/telemetry/events.ts';
@@ -62,6 +63,8 @@ export class RunLog {
 type Counts = { lots: number; sets: number; shipped: number; scrapped: number; escapes: number; runsStarted: number; runsEnded: number };
 const zero = (): Counts => ({ lots: 0, sets: 0, shipped: 0, scrapped: 0, escapes: 0, runsStarted: 0, runsEnded: 0 });
 
+const isDetail = (e: RunEvent): e is DetailEvent => (DETAIL_TYPES as readonly string[]).includes(e.type);
+
 export interface LoggedStore extends Store {
   /** Writes the trend sample for the minute just gone and sweeps abandoned runs. Call once a minute. */
   tick(): void;
@@ -84,6 +87,8 @@ export function withRunLog(store: Store, log: RunLog): LoggedStore {
   return {
     async record(e) {
       await store.record(e);
+      // The detail of a run is kept by the store; the log and its findings are about the four book-keeping events.
+      if (isDetail(e)) return;
       const src = sourceOf(e);
       const c = counts[src];
       if (e.type === 'RUN_STARTED') {
@@ -117,6 +122,7 @@ export function withRunLog(store: Store, log: RunLog): LoggedStore {
       if (set) alarms++;
     },
     dashboard: () => store.dashboard(),
+    analytics: () => store.analytics(),
     close: () => store.close(),
     tick() {
       const now = log.now();

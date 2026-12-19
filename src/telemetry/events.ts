@@ -7,6 +7,7 @@
 // station. A set is GOOD (first pass), REWORKED (caught and saved), SCRAPPED
 // (caught, not saved) or ESCAPED (shipped with a defect, comes back as a return).
 
+import { parseDetail, type DetailEvent } from './detail.ts';
 import { KAIZENS, LEGACY_ROUTE, PRODUCT_IDS, STATION_IDS, STATIONS, routeFor, type KaizenId, type ProductId, type StationId } from '../factory/content.ts';
 
 export interface RunStarted {
@@ -69,7 +70,10 @@ export interface RunEnded {
   at: number;
 }
 
-export type RunEvent = RunStarted | LotCompleted | KaizenPicked | RunEnded;
+/** The four events the books are kept from. */
+export type CoreEvent = RunStarted | LotCompleted | KaizenPicked | RunEnded;
+/** Everything a run reports: the books, and the detail on top of them (detail.ts). */
+export type RunEvent = CoreEvent | DetailEvent;
 
 /** A run start with its product and route filled in (classic for clients from before products). */
 export function withRoute(e: RunStarted): RunStarted & { product: ProductId; route: StationId[] } {
@@ -145,6 +149,7 @@ export function parseEvent(raw: unknown): RunEvent | null {
         ? (e as unknown as RunEnded)
         : null;
     default:
-      return null;
+      // Not one of the four: the detail events have their own checks.
+      return parseDetail(raw);
   }
 }

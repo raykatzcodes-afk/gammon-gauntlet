@@ -32,6 +32,7 @@ import {
 } from './content.ts';
 import { pick, type Rng } from './rng.ts';
 import type { RunEvent } from '../telemetry/events.ts';
+import { lotDetail, plantItems, plantReported, specOf } from '../telemetry/detail.ts';
 
 /** What the plant owns going into a run: the product it builds, upgrade levels and stations bought. */
 export interface Plant {
@@ -467,6 +468,8 @@ export class FactoryRun {
   private lineCache: Line | null = null;
   /** The route the MES was last told about. */
   private reportedRoute = '';
+  /** The plant the MES was last told about. */
+  private reportedPlant = '';
   private current: MaterialId;
   private spec: Spec = {};
   private going: ActiveEvent[] = [];
@@ -690,6 +693,9 @@ export class FactoryRun {
     if (!this.materialOk(this.current)) this.setMaterial(this.bestMaterial());
     const line = this.line;
     const lotNo = this.lots.length + 1;
+    // How each station went into the week, before the week's servicing changes it.
+    const stationsWeek = line.route.map((s) => ({ id: s.id, wear: this.wearOf(s.id), ratePpm: Math.round(defectRate(line, s.id, lotNo) * 1e6), mk: mkOf(this.plant, s.id) }));
+    const specWeek = { ...this.spec };
     const sets: SetResult[] = [];
     for (let i = 1; i <= line.lotSize; i++) {
       sets.push(makeSet(line, lotNo, `L${String(lotNo).padStart(3, '0')}-${String(i).padStart(2, '0')}`, this.rng));
@@ -748,6 +754,13 @@ export class FactoryRun {
         capital, defects: defectCounts(sets), cycleMs, at, ...(changed ? { route } : {}),
       },
     ];
+    // The detail of the week, and what the plant was made of when that changed (the first week, or something bought mid-run).
+    const plantKey = JSON.stringify(plantItems(this));
+    if (plantKey !== this.reportedPlant) {
+      this.reportedPlant = plantKey;
+      events.push(plantReported(this, lotNo - 1, at));
+    }
+    events.push(lotDetail({ runId: this.runId, product: this.plant.product, line, lot, stations: stationsWeek, spec: specOf(specWeek), at }));
     if (lot.shutdown) events.push(this.end('QUALITY_HOLD', at));
     return { lot, events };
   }

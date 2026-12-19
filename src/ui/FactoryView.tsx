@@ -69,10 +69,11 @@ import { measure } from '../factory/measure.ts';
 import { makeRng, randomSeed } from '../factory/rng.ts';
 import { report } from '../telemetry/client.ts';
 import type { RunEvent } from '../telemetry/events.ts';
+import { runReviewed } from '../telemetry/detail.ts';
 import { addScore, loadSave, plantOf, storeSave, type Save, type Score } from './save.ts';
 import { cardEffects, isTradeOff, moveStation } from '../factory/floor.ts';
 import { staffShort, staffSummary } from './staffText.ts';
-import { stageHeight } from './stageSize.ts';
+import { shownRoute, stageHeight, terminalStartsOpen } from './stageSize.ts';
 import { fresh } from './lazyChunk.ts';
 
 // three.js is most of the page's code: it is fetched when the first run starts, not with the page.
@@ -84,6 +85,8 @@ import { useSound } from './sound.ts';
 import { PAYOUT, recommend, reviewRun, shutdownLines, type Cause, type RunReview } from '../factory/review.ts';
 import { betName, colourOf, settle, spinWheel, SPINS_PER_HOLIDAY, type Bet } from '../factory/roulette.ts';
 
+/** The time an event is stamped with (asked for in event handlers, never while drawing). */
+const clockNow = () => Date.now();
 const BEAT_MS = 420;
 /** Shortest wait between two screen updates; faster lines move several stations per update. */
 const MIN_TICK_MS = 30;
@@ -196,8 +199,6 @@ export function FactoryView({ active }: { active: boolean }) {
   /** Roulette spins used, for the holiday they were used in. */
   const [spun, setSpun] = useState({ holiday: '', spins: 0 });
   /** (The station grid is a tab of the workbench now.) */
-  /** The route the 3D line shows: the one of the week on it, kept between weeks so the stage does not rebuild. */
-  const stageRoute = useRef<Station[] | null>(null);
   const runRef = useRef<FactoryRun | null>(null);
   const animRef = useRef<Anim | null>(null);
 
@@ -223,7 +224,6 @@ export function FactoryView({ active }: { active: boolean }) {
     const run = new FactoryRun({ runId: crypto.randomUUID(), seed, plant: plantOf(save), rng: makeRng(seed), source: 'web', material: save.material, spec: save.spec });
     runRef.current = run;
     animRef.current = null;
-    stageRoute.current = run.line.route;
     report([run.start(Date.now())]);
     setTotals(NO_TOTALS);
     setLastLot(null);
@@ -247,6 +247,7 @@ export function FactoryView({ active }: { active: boolean }) {
       for (const s of l.sets) if (s.outcome === 'ESCAPED' && s.cls) escaped.set(s.cls, (escaped.get(s.cls) ?? 0) + 1);
     }
     const review = reviewRun(run);
+    report([runReviewed(run.runId, review, Date.now())]);
     // What the shutdown takes: the staff leave and the stock in house is used up. Machines, improvements, stations, robots and giga projects stay.
     const kept = carryOver(ownedOf(save));
     const lost = {
@@ -378,11 +379,10 @@ export function FactoryView({ active }: { active: boolean }) {
       if (!anim) {
         const { lot, events } = run.nextLot(Date.now());
         animRef.current = { lot, events, beat: 0, startedAt: Date.now(), route: run.line.route };
-        stageRoute.current = run.line.route;
-      } else if (anim.beat + 1 >= anim.lot.sets.length + run.line.route.length) {
+      } else if (anim.beat + 1 >= anim.lot.sets.length + anim.route.length) {
         finishLot(anim);
       } else {
-        anim.beat = Math.min(anim.beat + beatsPerTick, anim.lot.sets.length + run.line.route.length - 1);
+        anim.beat = Math.min(anim.beat + beatsPerTick, anim.lot.sets.length + anim.route.length - 1);
       }
       setFrame((f) => f + 1);
     }, tickMs);
@@ -444,6 +444,9 @@ export function FactoryView({ active }: { active: boolean }) {
         deals: save.deals.filter((d) => !(d.kind === kind && d.id === id)),
       };
       setSave(next);
+      // The MES keeps what was bought, with the run it was bought in (or after).
+      const boughtIn = runRef.current;
+      if (boughtIn) report([{ type: 'PURCHASE', runId: boughtIn.runId, lotNo: boughtIn.lotsDone, kind, id, cost: r.cost, bank: Math.max(0, next.bank), midRun: running, at: Date.now() }]);
       push({ kind: 'cmd', text: `shop buy ${kind} ${id}` }, { kind: 'sys', text: `Paid ${money(r.cost)}. Bank ${money(next.bank)}.${running ? ' On the line from next week.' : ''}` });
       // Bought while the line runs: the run gets it from next week.
       if (running) runRef.current?.refit(plantOf(next));
@@ -466,7 +469,7 @@ export function FactoryView({ active }: { active: boolean }) {
         runRef.current?.refit(plantOf(next));
         push(
           { kind: 'cmd', text: `line ${to === 'line' ? 'install' : 'remove'} ${id}` },
-          { kind: 'sys', text: to === 'line' ? `${STATION[id].name} is back on the line from next week.` : `${STATION[id].name} comes off the line next week and goes into storage.` },
+          { kind: 'sys', text: to === 'line' ? `${STATION[id].name} is back on the line: sets go through it from next week.` : `${STATION[id].name} comes off the line when this week's sets are through, and goes into storage.` },
         );
         setHealthVersion((v) => v + 1);
       }
@@ -502,6 +505,7 @@ export function FactoryView({ active }: { active: boolean }) {
     if (kind === 'repair') run.repair(id);
     else run.service(id);
     setSave((s) => ({ ...s, bank: s.bank - cost }));
+    report([{ type: 'MAINTENANCE', runId: run.runId, lotNo: run.lotsDone, station: id, kind, cost, at: clockNow() }]);
     push(
       { kind: 'cmd', text: `maint ${kind} ${id}` },
       { kind: 'sys', text: kind === 'repair' ? `${STATION[id].name} repaired for ${money(cost)}: the breakdown is over.` : `${STATION[id].name} serviced for ${money(cost)}: half its wear is gone from next week.` },
@@ -529,6 +533,10 @@ export function FactoryView({ active }: { active: boolean }) {
         },
       }
     : null;
+
+  // The 3D line shows what stands on the line now: a station placed mid-week is there at once (F-027).
+  const weekRoute = run && anim && phase === 'running' && anim.route.length > 0 ? anim.route : undefined;
+  const drawn = run ? (weekRoute ? shownRoute(weekRoute, run.line.route) : run.line.route) : [];
 
   return (
     <section className="view factory" hidden={!active}>
@@ -569,9 +577,9 @@ export function FactoryView({ active }: { active: boolean }) {
                 </span>
               )}
             </div>
-            <Suspense fallback={<div className="stage3d loading" style={{ height: stageHeight((stageRoute.current ?? run.line.route).length) }}>Loading the line…</div>}>
+            <Suspense fallback={<div className="stage3d loading" style={{ height: stageHeight(drawn.length) }}>Loading the line…</div>}>
             <Stage3D
-              state={{ route: stageRoute.current ?? run.line.route, lot: phase === 'running' ? (anim?.lot ?? null) : null, beat: anim?.beat ?? -1, tickMs }}
+              state={{ route: drawn, built: weekRoute, lot: phase === 'running' ? (anim?.lot ?? null) : null, beat: anim?.beat ?? -1, tickMs }}
               colours={AREA_COLOR}
               {...liveBins(totals, anim)}
               action={
@@ -891,8 +899,28 @@ const TERM_SHOW = 260;
  * it happens, every set stamped as it leaves, each week's books, plant messages
  * and shop purchases.
  */
+const TERMINAL_KEY = 'gammon-gauntlet-terminal';
+function readTerminal(): string | null {
+  try {
+    return localStorage.getItem(TERMINAL_KEY);
+  } catch {
+    return null;
+  }
+}
+
 function Terminal({ lines, live, busy }: { lines: TermLine[]; live: TermLine[]; busy: boolean }) {
-  const [open, setOpen] = useState(true);
+  // Shut until asked for, and as it was left: open, it lies over the bottom of the workbench (F-026).
+  const [open, setOpenState] = useState(() => terminalStartsOpen(readTerminal()));
+  const setOpen = (f: (o: boolean) => boolean) =>
+    setOpenState((o) => {
+      const next = f(o);
+      try {
+        localStorage.setItem(TERMINAL_KEY, next ? 'open' : 'shut');
+      } catch {
+        // No storage: it is shut again next time.
+      }
+      return next;
+    });
   const box = useRef<HTMLOListElement | null>(null);
   const all = [...lines, ...live].slice(-TERM_SHOW);
   // Follow the output, unless the operator has scrolled up to read.

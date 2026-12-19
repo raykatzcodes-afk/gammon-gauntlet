@@ -179,9 +179,17 @@ The factory builds one of five products a run, each harder to make and worth mor
   and report over **SECS/GEM**: establish communications (S1F13), event reports (S6F11) for run started,
   lot completed, kaizen picked and run ended, alarms (S5F1) for the quality warning and the quality hold.
   The MES can send them remote commands (S2F41 START / STOP).
-- **MES dashboard** tab: line yield, first-pass yield, rolled throughput yield, escape rate, yield by
-  station, defect Pareto, an I-MR control chart of lot failure rate, kaizen effect, high scores,
-  equipment with alarms, recent runs.
+- **MES dashboard** tab, ten pages. **Overview**: line yield, first-pass yield, rolled throughput yield, escape
+  rate, yield by station, defect Pareto, an I-MR control chart of lot failure rate, kaizen effect, high scores,
+  equipment with alarms, recent runs. Then nine **analytics** pages with over 100 figures read from the run detail
+  (below): Money, Quality, Stations, Materials & spec, People & robots, Events & upkeep, Shop & plant, Run reviews
+  and Data. Every chart has a Table switch.
+- **Run detail** (`src/telemetry/detail.ts`, `server/mes/detailTables.ts`): on top of the four book-keeping events
+  a run reports what its plant is made of (`PLANT_REPORTED`), every week in full (`LOT_DETAIL`: sales, parts, wages
+  and returns; staffing and payroll; what moved the lot size; the events going on; the build spec; every station's
+  wear and defect chance; and for every fault where it was made, what caught it and how the set ended), every
+  purchase (`PURCHASE`), every paid repair or service (`MAINTENANCE`) and the run review (`RUN_REVIEWED`). The MES
+  keeps them in twelve tables (migration `007_run_detail.sql`) and answers the analytics at `/api/analytics`.
 
 ## Install
 
@@ -364,6 +372,10 @@ tool needs it), or give the user `mysql_native_password` on MySQL 8.0.
   Since SOFTREV 0.4.0 a lot report ends with the lot's route when it changed since the last report (a new board
   material, a station bought mid-run); migration `004_lot_routes.sql` makes station yield count each lot against
   the route it ran.
+  Since SOFTREV 0.5.0 CEIDs 1010-1014 (RPTIDs 110-114) carry the run detail: plant reported, lot detail, purchase,
+  maintenance and run reviewed. Their variables are one structured item (whole numbers as I4, text as A, yes/no as
+  BOOLEAN, a list as `<L <A arr> ...>`, a record as `<L <A obj> <L <A name> value>...>`), so the layout can grow
+  without a new report definition; the host checks every one like an event from a browser.
   CLOCK uses the 16-character `YYYYMMDDhhmmsscc` form.
 - Lines dial in to the host here (the host is passive). In a real fab the host usually connects out to each
   tool; HSMS allows either, and this way the lines scale with `--scale`.
@@ -375,6 +387,13 @@ judges each station on the sets that went through it, and adds `v_product_output
 `002_reporting_views.sql` creates `v_station_yield`, `v_defect_pareto`, `v_line_yield`, `v_lot_failure`,
 `v_kaizen_effect`, `v_high_scores` and `v_daily_output`. Point Power BI (MySQL/MariaDB connector) or any BI
 tool at the database and import them. The in-app dashboard reads the same numbers through `/api/dashboard`.
+
+`007_run_detail.sql` adds the run detail, one fact to a row and ready to import: `lot_details` (a week's money,
+staffing, limits and line), `lot_stations` (every station in every week: wear, defect chance, defects made and
+caught), `lot_flow` (where each fault was made, what caught it, how the set ended), `lot_classes`, `lot_events`,
+`lot_maintenance`, `lot_options`, `plant_items`, `purchases`, `maintenance_actions`, `run_reviews` and
+`review_parts`. `/api/analytics` answers about thirty grouped sums over them (`ROWSETS` in
+`server/mes/detailTables.ts`; the in-memory MES runs the same descriptions, so both give the same figures).
 
 ## License
 

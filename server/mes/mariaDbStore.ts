@@ -11,6 +11,7 @@
 import mysql, { type Pool, type PoolOptions, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
 import { withRoute, type RunEvent } from '../../src/telemetry/events.ts';
 import { migrate } from '../db/migrate.ts';
+import { cleanRow, insertSql, insertValues, ROWSET_NAMES, ROWSETS, rowsOf, sqlOf, TABLE_NAMES, type Analytics, type Rowsets } from './detailTables.ts';
 import { applyEngineLayout, type EngineReport } from '../db/engines.ts';
 import { ClusterRouter, type Probe } from '../db/cluster/router.ts';
 import type { DbLog } from '../db/cluster/dbLog.ts';
@@ -193,6 +194,14 @@ export class MariaDbStore implements Store {
 
   private async apply(pool: Pool, e: RunEvent): Promise<void> {
     switch (e.type) {
+      case 'PLANT_REPORTED':
+      case 'LOT_DETAIL':
+      case 'PURCHASE':
+      case 'MAINTENANCE':
+      case 'RUN_REVIEWED':
+        // Each row has a natural key: a resend, or a write sent again after a failover, changes nothing.
+        for (const { table, row } of rowsOf(e)) await pool.execute(insertSql(table), insertValues(table, row));
+        return;
       case 'RUN_STARTED': {
         const { product, route } = withRoute(e);
         await pool.execute(
@@ -471,6 +480,19 @@ export class MariaDbStore implements Store {
         })),
         lines: lines.map((l) => ({ toolId: String(l.tool_id), runs: num(l.runs), shipped: num(l.shipped), capital: num(l.capital) })),
       },
+    };
+  }
+
+  async analytics(): Promise<Analytics> {
+    const sets = await Promise.all(ROWSET_NAMES.map(async (name) => [name, (await this.rows(sqlOf(ROWSETS[name]))).map((r) => cleanRow(r))] as const));
+    const log = await this.rows(`SELECT event_type AS type, COUNT(*) AS n FROM run_events GROUP BY event_type ORDER BY event_type`);
+    // (Table names come from TABLE_NAMES, never from outside.)
+    const counts = await Promise.all(TABLE_NAMES.map(async (table) => ({ table, rows: num((await this.rows(`SELECT COUNT(*) AS n FROM ${table}`))[0]?.n) })));
+    return {
+      generatedAt: Date.now(),
+      rows: Object.fromEntries(sets) as Rowsets,
+      eventLog: log.map((r) => ({ type: String(r.type), n: num(r.n) })),
+      tables: counts,
     };
   }
 

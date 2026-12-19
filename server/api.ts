@@ -5,11 +5,13 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { parseEvent } from '../src/telemetry/events.ts';
-import type { Store } from './mes/store.ts';
+import type { Analytics, Store } from './mes/store.ts';
 import { LineError, type Host } from './host.ts';
 import { parseLogPost, type RunLog } from './runLog.ts';
 
-const MAX_BODY = 64 * 1024;
+/** A batch of events: a week's detail is a few kB, and a batch has up to 50 events. */
+const MAX_BODY = 1024 * 1024;
+const ANALYTICS_FRESH_MS = 4000;
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
@@ -53,6 +55,7 @@ export interface ApiOptions {
 }
 
 export function startApi({ port, store, host, runLog, staticDir, log = console.log }: ApiOptions): Promise<Server> {
+  let analytics: { at: number; body: Promise<Analytics> } | null = null;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://local');
     try {
@@ -91,6 +94,17 @@ export function startApi({ port, store, host, runLog, staticDir, log = console.l
 
       if (url.pathname === '/api/dashboard' && req.method === 'GET') {
         return send(res, 200, await store.dashboard());
+      }
+
+      // The analytics over the detail tables. Thirty queries: answered from the last answer while it is fresh.
+      if (url.pathname === '/api/analytics' && req.method === 'GET') {
+        if (!analytics || Date.now() - analytics.at > ANALYTICS_FRESH_MS) analytics = { at: Date.now(), body: store.analytics() };
+        try {
+          return send(res, 200, await analytics.body);
+        } catch (e) {
+          analytics = null;
+          throw e;
+        }
       }
 
       // Remote command to a line (S2F41), e.g. POST /api/tools/LINE-01/START?runs=5

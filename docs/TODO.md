@@ -29,6 +29,10 @@ a stack for each run (`npm run stack`); the failover unit tests and the Docker d
 - [ ] The store still has no way to read `run_results` through the API (the dashboard reads the older views).
       An `/api/results?stack=` endpoint is what the soak test will want.
 - [ ] The database matrix (below) now also needs migration `006_run_results.sql` run on the other servers.
+- [ ] Run detail (2026-12-18, migration `007_run_detail.sql`, `/api/analytics`, nine analytics pages): the detail
+      tables are InnoDB only. Still to do: load them into ColumnStore on the analytics node (`lot_details` and
+      `lot_stations` are the ones that grow), a time-range and product filter on the analytics pages, and the
+      per-set test readings (`src/factory/measure.ts`), which are still not sent. 007 has only run on MariaDB 11.4.
 
 ## Pipelines (to look at on 2026-12-18)
 

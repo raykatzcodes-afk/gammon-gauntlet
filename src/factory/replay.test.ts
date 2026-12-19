@@ -9,6 +9,8 @@ import { makeRng } from './rng.ts';
 import { MAX_LEVEL, SHOP_STATIONS, UPGRADES, WORKSHOPS, type Levels, type MaterialId, type Spec } from './content.ts';
 import type { RunEvent } from '../telemetry/events.ts';
 
+const CORE: readonly string[] = ['RUN_STARTED', 'LOT_COMPLETED', 'KAIZEN_PICKED', 'RUN_ENDED'];
+
 /** FNV-1a, 32 bit: enough to notice any change in the stream. */
 function fnv1a(s: string): string {
   let h = 0x811c9dc5;
@@ -23,8 +25,9 @@ function fingerprint(seed: number, levels: Levels, over: Partial<Plant> = {}, st
   const run = new FactoryRun({ runId: `golden-${seed}`, seed, plant: { product: 'classic', levels, installed: [], ...over }, rng: makeRng(seed), source: 'web', ...start });
   const events: RunEvent[] = [];
   let t = 0;
-  simulateRun(run, (e) => events.push(e), () => t++);
-  const end = events.at(-1)!;
+  // The four book-keeping events: the run must play as it always did. (Its detail events are checked in detail.test.ts.)
+  simulateRun(run, (e) => CORE.includes(e.type) && events.push(e), () => t++);
+  const end = events.at(-1) as Extract<RunEvent, { type: 'RUN_ENDED' }>;
   if (end.type !== 'RUN_ENDED') throw new Error('run did not end');
   return `${end.reason} lots=${end.lots} shipped=${end.shipped} capital=${end.capital} ${fnv1a(JSON.stringify(events))}`;
 }

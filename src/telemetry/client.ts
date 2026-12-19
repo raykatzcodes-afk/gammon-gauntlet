@@ -32,6 +32,21 @@ export function onReport(fn: ReportListener): () => void {
   return () => void listeners.splice(listeners.indexOf(fn), 1);
 }
 
+/** A week's detail is a few kB: a post carries as many events as fit in this, and never more than 50. */
+export const BATCH_BYTES = 200_000;
+
+/** The events of the next post: from the front of the queue, at least one. */
+export function nextBatch(q: readonly RunEvent[]): RunEvent[] {
+  const batch: RunEvent[] = [];
+  let size = 2;
+  for (const e of q.slice(0, 50)) {
+    size += JSON.stringify(e).length + 1;
+    if (batch.length > 0 && size > BATCH_BYTES) break;
+    batch.push(e);
+  }
+  return batch;
+}
+
 export function report(events: RunEvent[]): void {
   if (events.length === 0) return;
   const all = [...queue, ...events];
@@ -51,7 +66,7 @@ export function report(events: RunEvent[]): void {
 async function flush(): Promise<void> {
   if (sending || queue.length === 0) return;
   sending = true;
-  const batch = queue.slice(0, 50);
+  const batch = nextBatch(queue);
   stats.pendingSince = Date.now();
   try {
     const res = await fetch('/api/events', {

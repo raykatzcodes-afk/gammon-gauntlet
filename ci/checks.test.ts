@@ -85,4 +85,27 @@ describe('git hygiene', () => {
     }
     expect(bad).toEqual([]);
   });
+
+  it('F-026: a press in the line builder that drags nothing selects no text', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    // Pressing on a station that cannot be dragged, then moving, selected the text of the page.
+    const css = readFileSync(join(import.meta.dirname, '..', 'src', 'styles.css'), 'utf8');
+    expect(css).toMatch(/\.floor \{[^}]*user-select: none/);
+  });
+
+  it('F-028: the dashboard does not wear the line builder\u2019s class names', async () => {
+    // The dashboard's figure tiles had class "tile"; so do the station tiles of the line builder, whose styles
+    // (86 px wide, centred, a fixed height) squashed the dashboard's eight headline figures into overlapping text.
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const ui = join(import.meta.dirname, '..', 'src', 'ui');
+    const classes = (file: string) => new Set([...readFileSync(join(ui, file), 'utf8').matchAll(/className=(?:"([^"]+)"|\{`([^`]+)`\})/g)].flatMap((m) => (m[1] ?? m[2]).split(/[\s${}?:'`]+/)).filter((c) => /^[a-z][a-z0-9-]*$/.test(c)));
+    // The builder's own blocks: styled on their own in styles.css, wherever they stand on the page.
+    const builder = ['tile', 'slot', 'belt', 'floor', 'bin-card', 'floor-bin', 'floor-inspect'];
+    const css = readFileSync(join(ui, '..', 'styles.css'), 'utf8');
+    for (const c of builder) expect(css, c).toMatch(new RegExp(`^\\.${c}[ ,.:{]`, 'm'));
+    const worn = [...new Set([...classes('DashboardView.tsx'), ...classes('Analytics.tsx')])].filter((c) => builder.includes(c));
+    expect(worn).toEqual([]);
+  });
 });
