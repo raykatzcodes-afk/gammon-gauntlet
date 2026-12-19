@@ -3,6 +3,10 @@
 // Records console errors, page errors and failed requests, and shoots the screen
 // after every completed run.
 //
+// Provenance: written by a locally hosted Qwen model (qwen4:35b-a3b on Ollama, driven by Cline),
+// then reviewed and corrected with Claude Code (the ERR_ABORTED filter, the PLAYER/SEED_BANK guard,
+// purchase counting). See pull request #14.
+//
 //   node tools/playtest.ts
 //
 //   URL         game under test, default http://localhost:5173
