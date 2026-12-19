@@ -583,3 +583,30 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
   (a tablet), 700 and 701 px: nothing wider than the page. A run turned from upright to sideways and back, and a
   desktop window dragged to 600 px and back: the 3D line lays itself out again in even rows, all 16 labels inside
   the stage, the week's result inside it, no page errors.
+
+### F-034: the line builder's inspector was cut off, so CNC routing's Upgrade to Mk II could not be reached
+- **Seen:** 2026-12-19, reported by the player: CNC routing's upgrade buttons could not be reached. Measured at
+  1400 x 900: the workbench 522 px tall, the line builder inside it 920 px, CNC routing's inspector 844 px; the
+  Upgrade to Mk II button sat below the workbench's edge. Turning the wheel over the inspector scrolled nothing (it was
+  never taller than its own box); the workbench (`overflow: hidden`) clipped it. Same at 1280 x 720 and during a run.
+- **Defect pinned:** `.dock-pane > .floor { height: 100% }` took 100% of a pane with no height of its own, so the line
+  builder grew to its content instead of fitting the workbench, and the inspector's own scrolling never started.
+  Short inspectors fitted, which is why only the long ones (CNC routing: three Mks, four tests that catch it) broke.
+- **Test:** `F-034: the line builder fills the workbench's fixed height, so a long inspector scrolls inside it instead
+  of being cut off` (`ci/checks.test.ts`, failed on its assertion before the fix).
+- **Fix:** the pane holding the line builder is as tall as the workbench (`.dock-pane:has(> .floor) { height: 100% }`).
+  Checked in a browser with a player's moves only (click the tile, turn the wheel, click): the button is reached and
+  CNC goes to Mk II at 1400 x 900 and 1280 x 720, between runs and during a run; on `main` it was reached in none.
+
+### F-035: the staff on the 3D line hardly moved
+- **Seen:** 2026-12-19, reported by the player: no staff moving around the line by the sets. Measured during a run on
+  `main`: of 10 markers only the manager moved; the six operators stood still all week, and two servicers with nothing
+  to service stood where they were all week.
+- **Defect pinned:** operators were drawn once per week at the middle of their stretch (`staffPlan`), and a servicer
+  with no job waited where they last worked (`servicersOn`), so a quiet week showed nobody working.
+- **Tests:** `F-035: operators go to the sets: ...` and `F-035: on a day with nothing to service a servicer goes round checking a
+  machine, ...` (`src/ui/staffPlan.test.ts`).
+- **Fix:** `operatorsAt` puts each operator at a station of their own stretch that has a set on it, moving on to the
+  next every 0.9 s (a hop when they arrive, a green ring while working, faded while waiting for sets). A servicer
+  with no job checks a different machine each day, never one another servicer has that day. Markers are a little
+  bigger. Checked in a browser: all 10 markers change place within 3.5 s of a run.
