@@ -14,8 +14,8 @@ import type { Area, MaterialId, Station } from '../factory/content.ts';
 import type { LotResult, SetResult } from '../factory/sim.ts';
 import { soundOn, useSound } from './sound.ts';
 import { hasWebGL } from './webgl.ts';
-import { gridFor, PHONE_COLS, PHONE_WIDTH, SET_STAGES, slotsAlong, stageHeight, stagesAlong } from './stageSize.ts';
-import { useNarrow } from './narrow.ts';
+import { gridFor, phoneCols, SET_STAGES, slotsAlong, stageHeight, stagesAlong } from './stageSize.ts';
+import { usePhone } from './narrow.ts';
 
 export interface StageState {
   /** The line as drawn. */
@@ -443,10 +443,10 @@ class LineScene {
   }
 
   /** Builds the stations, the belt and the crate for a route. */
-  /** Stations in a row at most: short rows on a phone (setNarrow). */
+  /** Stations in a row at most: short rows on a phone (setPhoneWidth). */
   private maxCols = Infinity;
-  setNarrow(narrow: boolean) {
-    const cols = narrow ? PHONE_COLS : Infinity;
+  setPhoneWidth(width: number | undefined) {
+    const cols = width === undefined ? Infinity : phoneCols(width);
     if (cols === this.maxCols) return;
     this.maxCols = cols;
     // Lay the line out again in the new rows.
@@ -968,7 +968,9 @@ export function Stage3D(p: {
   // The station card: opens when a label is pointed at, and stays until another station is pointed at,
   // the pointer leaves the stage, or Escape is pressed. (Nothing closes it under the pointer after a repair.)
   const [card, setCard] = useState<{ id: string; x: number; y: number } | null>(null);
-  const narrow = useNarrow();
+  const phone = usePhone();
+  const phoneWidth = phone?.width;
+  const narrow = phone !== undefined;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setCard(null);
     window.addEventListener('keydown', onKey);
@@ -985,10 +987,12 @@ export function Stage3D(p: {
       return;
     }
     scene.current = s;
-    s.setNarrow(window.matchMedia?.(`(max-width: ${PHONE_WIDTH}px)`).matches ?? false);
+    s.setPhoneWidth(phoneWidth);
     s.sfx.muted = !soundOn();
     s.onHover = (id, x, y) => {
-      if (id !== null) setCard({ id, x, y });
+      // Label positions are inside the labels' box, which on a phone starts below the stage's top bar.
+      const box = labels.current;
+      if (id !== null) setCard({ id, x: x + (box?.offsetLeft ?? 0), y: y + (box?.offsetTop ?? 0) });
     };
     let raf = 0;
     const loop = (now: number) => {
@@ -1014,8 +1018,8 @@ export function Stage3D(p: {
   }, [sound]);
 
   useEffect(() => {
-    scene.current?.setNarrow(narrow);
-  }, [narrow]);
+    scene.current?.setPhoneWidth(phoneWidth);
+  }, [phoneWidth]);
 
   const issueKey = JSON.stringify(p.issues ?? {});
   useEffect(() => {
@@ -1042,7 +1046,7 @@ export function Stage3D(p: {
           {p.station(card.id)}
         </div>
       )}
-    <div className={`stage3d ${narrow ? 'narrow' : ''}`} style={{ height: stageHeight(p.state.route.length, narrow) }}>
+    <div className={`stage3d ${narrow ? 'narrow' : ''}`} style={{ height: stageHeight(p.state.route.length, phone) }}>
       <canvas ref={canvas} aria-label="The production line, in 3D" />
       <div className="s3-labels" ref={labels} />
       <div className="s3-overlay" ref={overlay} aria-hidden />

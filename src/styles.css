@@ -1087,6 +1087,11 @@ button.quiet {
   margin-bottom: 12px;
   overflow-x: auto;
 }
+/* A card's table scrolls inside it rather than push the page wider (a tablet at 820 px did). */
+.dash .card {
+  min-width: 0;
+  overflow-x: auto;
+}
 .chart {
   width: 100%;
   height: auto;
@@ -2719,6 +2724,10 @@ span.pocket.big {
   flex-direction: column;
   width: 86px;
 }
+/* Not the station grid's 52 px slot (the class is used there too): the tile keeps its own height (F-033). */
+.belt .slot {
+  height: auto;
+}
 .slot.area-start:not(:first-child) {
   margin-left: 10px;
 }
@@ -2733,6 +2742,7 @@ span.pocket.big {
   filter: saturate(1.2);
 }
 .tile {
+  flex: none;
   position: relative;
   display: grid;
   grid-template-rows: 16px 34px 1fr 16px;
@@ -3712,8 +3722,9 @@ button.linkish {
   display: none;
 }
 
-/* ---- phones (src/ui/stageSize.ts PHONE_WIDTH): one column, full-size text, taps instead of drags ---- */
-@media (max-width: 700px) {
+/* ---- phones (src/ui/stageSize.ts PHONE_QUERY: up to 700 px wide, or a phone held sideways): one column,
+   full-size text, taps instead of drags ---- */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   .app {
     padding: 8px 10px;
     gap: 8px;
@@ -3895,8 +3906,7 @@ button.linkish {
     grid-template-columns: minmax(0, 1fr);
     max-height: none;
   }
-  .bin-card,
-  .tile {
+  .bin-card {
     min-height: 48px;
   }
 
@@ -3929,23 +3939,48 @@ button.linkish {
     grid-template-columns: 96px minmax(0, 1fr) 44px;
     gap: 6px;
   }
-  .dash > .card,
-  .dash .card {
-    min-width: 0;
-    overflow-x: auto;
-  }
 
-  /* The stage's top bar: the button and the streak on one line, the counts on the next. */
+  /* The stage: its top bar (the button and the streak, then the counts) above the line, not over it; the line's
+     canvas, labels and effects in the box between the bar and the buttons at the bottom (PHONE_TOP, PHONE_BOTTOM). */
+  .stage3d.narrow > canvas,
+  .stage3d.narrow > .s3-labels,
+  .stage3d.narrow > .s3-overlay {
+    position: absolute;
+    top: 96px;
+    left: 0;
+    width: 100%;
+    /* Given, not "auto": a canvas's auto height is its own pixel size, not the box between top and bottom. */
+    height: calc(100% - 96px - 42px);
+  }
   .stage3d.narrow .s3-top {
+    left: 10px;
+    right: 10px;
+    top: 8px;
     gap: 8px;
   }
+  .stage3d.narrow .s3-next {
+    padding: 6px 12px;
+    font-size: 0.92rem;
+    white-space: nowrap;
+  }
+  .stage3d.narrow .s3-streak {
+    font-size: 0.92rem;
+    white-space: nowrap;
+  }
   .stage3d.narrow .s3-counts {
-    top: 64px;
+    top: 58px;
     left: 12px;
     right: auto;
     font-size: 0.85rem;
   }
-  .stage3d.narrow .s3-streak {
-    font-size: 1rem;
+  /* Effects sized for a small line: the week's result, a streak party, the gold of a shipped set. */
+  .stage3d.narrow .s3-pop {
+    font-size: 12px;
+  }
+  .stage3d.narrow .s3-pop.week {
+    font-size: 19px;
+  }
+  .stage3d.narrow .s3-pop.party {
+    font-size: 15px;
   }
 }

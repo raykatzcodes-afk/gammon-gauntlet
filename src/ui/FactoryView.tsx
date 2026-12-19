@@ -76,7 +76,7 @@ import { addScore, loadSave, plantOf, storeSave, type Save, type Score } from '.
 import { cardEffects, isTradeOff, moveStation } from '../factory/floor.ts';
 import { staffShort, staffSummary } from './staffText.ts';
 import { shownRoute, stageHeight, terminalStartsOpen } from './stageSize.ts';
-import { useNarrow } from './narrow.ts';
+import { usePhone } from './narrow.ts';
 import { fresh } from './lazyChunk.ts';
 
 // three.js is most of the page's code: it is fetched when the first run starts, not with the page.
@@ -172,7 +172,7 @@ interface Summary {
 }
 
 export function FactoryView({ active }: { active: boolean }) {
-  const narrow = useNarrow();
+  const phone = usePhone();
   const [save, setSave] = useState<Save>(loadSave);
   const [phase, setPhase] = useState<Phase>('between');
   const [paused, setPaused] = useState(false);
@@ -582,7 +582,7 @@ export function FactoryView({ active }: { active: boolean }) {
                 </span>
               )}
             </div>
-            <Suspense fallback={<div className="stage3d loading" style={{ height: stageHeight(drawn.length, narrow) }}>Loading the line…</div>}>
+            <Suspense fallback={<div className="stage3d loading" style={{ height: stageHeight(drawn.length, phone) }}>Loading the line…</div>}>
             <Stage3D
               state={{ route: drawn, built: weekRoute, lot: phase === 'running' ? (anim?.lot ?? null) : null, beat: anim?.beat ?? -1, tickMs }}
               colours={AREA_COLOR}

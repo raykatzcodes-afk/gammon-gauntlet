@@ -3,21 +3,43 @@
 
 import { STATIONS, type Station } from '../factory/content.ts';
 
-/** At most this many stations in a row on a phone: a longer row draws each station too small to see or tap. */
-export const PHONE_COLS = 6;
-/** Screens at most this wide get the phone layout (the stylesheet's phone rules use the same width). */
+/** Screens at most this wide get the phone layout; so does a touch screen at most PHONE_SHORT tall (a phone held sideways). */
 export const PHONE_WIDTH = 700;
+export const PHONE_SHORT = 500;
+/** The stylesheet's phone rules and the code's use this same query. */
+export const PHONE_QUERY = `(max-width: ${PHONE_WIDTH}px), (pointer: coarse) and (max-height: ${PHONE_SHORT}px)`;
 
-/** Stations per row and rows, for a route this long: one row while it fits, then a snake. `maxCols` caps a row. */
+/**
+ * Stations per row and rows, for a route this long: one row while it fits, then a snake. `maxCols` caps a row; the
+ * rows are then made as even as they can be (15 stations in rows of at most 12: 8 and 7, not 12 and a stub of 3).
+ */
 export function gridFor(n: number, maxCols = Infinity): { cols: number; rows: number } {
   const wide = n <= 16 ? Math.max(1, n) : Math.max(12, Math.ceil(Math.sqrt(n * 3.4)));
-  const cols = Math.max(1, Math.min(wide, maxCols));
-  return { cols, rows: Math.max(1, Math.ceil(n / cols)) };
+  const cap = Math.max(1, Math.min(wide, maxCols));
+  const rows = Math.max(1, Math.ceil(n / cap));
+  const cols = Number.isFinite(maxCols) ? Math.max(1, Math.ceil(n / rows)) : cap;
+  return { cols, rows };
 }
 
-/** Height of the stage for a route, in px: it only changes when the number of rows does. A phone's rows are short, so more of them fit. */
-export const stageHeight = (n: number, narrow = false) =>
-  narrow ? Math.min(640, 150 + gridFor(n, PHONE_COLS).rows * 95) : Math.min(620, 230 + gridFor(n).rows * 80);
+/** Stations in a row on a phone this wide (px): about 65 px each, so a station is big enough to see and to tap. */
+export const phoneCols = (width: number) => Math.max(4, Math.min(12, Math.floor(width / 65)));
+
+/** Room on the stage above the line (the Start-week button, the streak, the counts) and below it (Mute, Build the line), px. */
+export const PHONE_TOP = 96;
+export const PHONE_BOTTOM = 42;
+
+/**
+ * Height of the stage, px. On a desktop it only changes when the number of rows does. On a phone it follows the
+ * line's shape at this width (from the 3D view: a row of `cols` stations is about 0.93 x rows / cols of the width
+ * tall, plus the stations' height), so the line fills its box with no empty band above or below it.
+ */
+export function stageHeight(n: number, phone?: { width: number; height: number }): number {
+  if (phone === undefined) return Math.min(620, 230 + gridFor(n).rows * 80);
+  const { cols, rows } = gridFor(n, phoneCols(phone.width));
+  const line = phone.width * (0.08 + (0.93 * rows) / cols);
+  // Never taller than the screen (a phone held sideways is about 390 px tall): the line then draws a little smaller.
+  return Math.round(Math.min(PHONE_TOP + Math.min(line, 700) + PHONE_BOTTOM, phone.height - 16));
+}
 
 /** What a set looks like as it goes down the line: from raw stock to a boxed set, in the order it happens. */
 export const SET_STAGES = ['Raw stock', 'Blank', 'Routed', 'Carved', 'Points painted', 'Lacquered', 'Pieces added', 'Hardware fitted', 'Lined', 'Closed case', 'Boxed'] as const;

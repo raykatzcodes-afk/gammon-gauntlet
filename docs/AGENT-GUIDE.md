@@ -99,8 +99,10 @@ Ask the MES directly instead of reading the screen when you can: `GET /api/healt
 
 ### On a phone
 
-Screens up to 700 px wide get the phone layout (`PHONE_WIDTH` in `src/ui/stageSize.ts`, the `@media (max-width:
-700px)` block at the end of `src/styles.css`): one column, the 3D line in rows of 6, the terminal hidden. On a touch
+Screens up to 700 px wide, and phones held sideways, get the phone layout (`PHONE_QUERY` in `src/ui/stageSize.ts`;
+the same query opens the phone block at the end of `src/styles.css`): one column, the 3D line in even rows of about
+65 px a station, the stage as tall as the line, the terminal hidden. Watch for class names shared between parts of
+the game (`tile`, `slot`, `stat`): three findings (F-028, F-032, F-033) came from one part's rule styling another. On a touch
 screen nothing is draggable: tap a parts-bin card, then **Install** in the inspector (`.floor-inspect button`). Test
 it with Playwright's `devices['iPhone 13']` and `locator.tap()`.
 
