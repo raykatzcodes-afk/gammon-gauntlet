@@ -28,6 +28,19 @@ describe('telemetry client', () => {
     expect(sentRunIds(fetchMock)).toEqual(['a']);
   });
 
+  it('F-029: reads the MES\u2019s answer to the end, so the request is finished and not left open', async () => {
+    // 2026-12-18: a playtest bot saw 38 posts to /api/events fail with ERR_ABORTED at the moment it left the page,
+    // though the MES had answered every one with 200. The answers were never read, so the requests never finished.
+    const answers: Response[] = [];
+    const fetchMock = vi.fn(async () => (answers.push(new Response('{"accepted":1}')), answers[answers.length - 1]));
+    vi.stubGlobal('fetch', fetchMock);
+    const { report } = await import('./client.ts');
+    report([started('a')]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(answers).toHaveLength(1);
+    expect(answers[0].bodyUsed).toBe(true);
+  });
+
   it('keeps events through a network error and sends them on the retry', async () => {
     const fetchMock = vi.fn().mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValue(new Response('{}'));
     vi.stubGlobal('fetch', fetchMock);

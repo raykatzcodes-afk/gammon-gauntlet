@@ -1,0 +1,12 @@
+# Gammon Gauntlet: rules for Cline
+
+Read docs/AGENT-GUIDE.md before running, testing or changing anything. It lists the traps that broke earlier
+attempts (the dev server sends /api to whatever is on port 8080; slow mouse moves for drag and drop; long runs),
+the stable selectors for driving the game, and the commands.
+
+Always:
+- Keep `npm test`, `npm run typecheck` and `npm run lint` green.
+- Every bug found gets an entry in docs/FINDINGS.md (next id after the last one there) and a test named after it.
+- New test files or describe blocks go in the unit matrix of .gitlab-ci.yml (`node ci/check-unit-areas.ts`).
+- Never edit a migration already on main; never end a file with a blank line.
+- Work on a branch from main and open a PR; never force-push.

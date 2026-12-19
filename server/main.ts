@@ -7,6 +7,7 @@
 //                   options come from DATABASE_URL; writes go to whichever node is primary, also after a failover
 //   DB_READS      replica (default with DATABASE_NODES: the dashboard reads from a replica that keeps up) or primary
 //   STACK_NAME    the Docker stack this MES belongs to, written on every run result (optional)
+//   CORS_ORIGIN   another site whose pages may use the API, e.g. https://someone.github.io (optional; '*' = any)
 //   PORT          HTTP port, default 8080
 //   HSMS_PORT     HSMS port, default 5000
 //   STATIC_DIR    built front end to serve, e.g. dist (optional)
@@ -60,7 +61,7 @@ if (runLog) {
   console.log(`running log in ${logDir}/`);
 }
 const host = await startHost({ port: hsmsPort, store });
-const api = await startApi({ port, store, host, runLog, staticDir: process.env.STATIC_DIR });
+const api = await startApi({ port, store, host, runLog, staticDir: process.env.STATIC_DIR, corsOrigin: process.env.CORS_ORIGIN || undefined });
 console.log(`HTTP on ${port}`);
 
 async function shutdown() {

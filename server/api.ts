@@ -5,13 +5,14 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { parseEvent } from '../src/telemetry/events.ts';
-import type { Analytics, Store } from './mes/store.ts';
+import type { Analytics, Leaderboard, Store } from './mes/store.ts';
 import { LineError, type Host } from './host.ts';
 import { parseLogPost, type RunLog } from './runLog.ts';
 
 /** A batch of events: a week's detail is a few kB, and a batch has up to 50 events. */
 const MAX_BODY = 1024 * 1024;
 const ANALYTICS_FRESH_MS = 4000;
+const LEADERBOARD_FRESH_MS = 2000;
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
@@ -49,15 +50,30 @@ export interface ApiOptions {
   host?: Host;
   /** The running log that browsers and the soak harness add to (POST /api/log). */
   runLog?: RunLog;
+  /**
+   * Another site allowed to use the API from a browser (CORS), e.g. https://someone.github.io: the demo build on
+   * GitHub Pages reporting to this MES so its counter and leaderboard are everyone's. '*' allows any site.
+   */
+  corsOrigin?: string;
   /** Folder with the built front end; omitted in development (Vite serves it). */
   staticDir?: string;
   log?: (s: string) => void;
 }
 
-export function startApi({ port, store, host, runLog, staticDir, log = console.log }: ApiOptions): Promise<Server> {
+export function startApi({ port, store, host, runLog, staticDir, corsOrigin, log = console.log }: ApiOptions): Promise<Server> {
+  let board: { at: number; body: Promise<Leaderboard> } | null = null;
   let analytics: { at: number; body: Promise<Analytics> } | null = null;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://local');
+    // Another site's pages may use the API only when this MES was told so; the answer names that one site.
+    if (corsOrigin && url.pathname.startsWith('/api/')) {
+      res.setHeader('access-control-allow-origin', corsOrigin);
+      res.setHeader('vary', 'origin');
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, { 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '86400' });
+        return res.end();
+      }
+    }
     try {
       if (url.pathname === '/api/health') return send(res, 200, { ok: true });
 
@@ -94,6 +110,17 @@ export function startApi({ port, store, host, runLog, staticDir, log = console.l
 
       if (url.pathname === '/api/dashboard' && req.method === 'GET') {
         return send(res, 200, await store.dashboard());
+      }
+
+      // How much everyone has played and the best runs: asked for by every open game, so answered from the last answer for a moment.
+      if (url.pathname === '/api/leaderboard' && req.method === 'GET') {
+        if (!board || Date.now() - board.at > LEADERBOARD_FRESH_MS) board = { at: Date.now(), body: store.leaderboard() };
+        try {
+          return send(res, 200, await board.body);
+        } catch (e) {
+          board = null;
+          throw e;
+        }
       }
 
       // The analytics over the detail tables. Thirty queries: answered from the last answer while it is fresh.

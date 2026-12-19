@@ -178,12 +178,48 @@ export function investmentBands(runs: readonly { upgradeLevels: number; shipped:
     .map(([from, b]) => ({ from, to: from + LEVEL_BAND - 1, runs: b.runs, avgShipped: Math.round(b.shipped / b.runs), avgLots: round1(b.lots / b.runs) }));
 }
 
+/** One finished run on the leaderboard. */
+export interface LeaderRow {
+  rank: number;
+  runId: string;
+  /** The name the player gave; '' when they gave none. A line's runs carry its tool id instead. */
+  player: string;
+  source: 'web' | 'tool';
+  toolId: string | null;
+  product: string;
+  shipped: number;
+  lots: number;
+  capital: number;
+  endedAt: number;
+}
+
+/** How much everyone has played, and the best runs: what GET /api/leaderboard answers. */
+export interface Leaderboard {
+  /** Whose record this is: a server everyone reports to, or one browser's own (the demo build). */
+  scope: 'server' | 'browser';
+  /** Weeks people have played: every week of every browser run. */
+  weeksPlayed: number;
+  /** Weeks the production lines have run on top of that. */
+  weeksByLines: number;
+  /** Browser runs started. */
+  runsPlayed: number;
+  /** Different names on record. */
+  players: number;
+  /** Sets shipped by browser runs. */
+  setsShipped: number;
+  /** Finished runs by sets shipped, best first; the earlier run wins a tie. */
+  top: LeaderRow[];
+}
+
+export const LEADERBOARD_SIZE = 20;
+
 export interface Store {
   record(e: RunEvent): Promise<void>;
   toolOnline(toolId: string, mdln: string, softrev: string, at: number): Promise<void>;
   toolOffline(toolId: string, at: number): Promise<void>;
   alarm(toolId: string, alid: number, text: string, set: boolean, at: number): Promise<void>;
   dashboard(): Promise<Dashboard>;
+  leaderboard(): Promise<Leaderboard>;
   /** The analytics over the detail tables (detailTables.ts). */
   analytics(): Promise<Analytics>;
   close(): Promise<void>;

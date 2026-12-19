@@ -22,7 +22,20 @@ export interface RunStarted {
   product?: ProductId;
   /** The stations every set goes through, in order (what the station yield is judged on). Filled in like `product`. */
   route?: StationId[];
+  /** The name the player gave for the leaderboard (browser runs; a line is known by its tool id). */
+  player?: string;
   at: number;
+}
+
+export const PLAYER_MAX = 20;
+/** A leaderboard name: letters and digits of any script, spaces, and . _ - ; 1 to 20 characters, no space at either end. */
+const PLAYER = /^[\p{L}\p{N}._-](?:[\p{L}\p{N} ._-]{0,18}[\p{L}\p{N}._-])?$/u;
+export const isPlayerName = (s: unknown): s is string => typeof s === 'string' && s.length <= PLAYER_MAX && PLAYER.test(s);
+/** What someone typed as a name, made into one the MES accepts ('' when nothing usable is left). */
+export function cleanPlayer(raw: string): string {
+  const s = raw.normalize('NFC').replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim();
+  // Cut by characters, not by UTF-16 halves, then lose a space the cut may have left at the end.
+  return [...s].slice(0, PLAYER_MAX).join('').slice(0, PLAYER_MAX).trim();
 }
 
 export interface DefectCount {
@@ -104,6 +117,7 @@ export function parseEvent(raw: unknown): RunEvent | null {
         (e.toolId === undefined || (typeof e.toolId === 'string' && e.toolId.length <= 16)) &&
         int('upgradeLevels', 0, 1000) &&
         (e.product === undefined || (typeof e.product === 'string' && PRODUCT_SET.has(e.product))) &&
+        (e.player === undefined || isPlayerName(e.player)) &&
         (e.route === undefined ||
           (Array.isArray(e.route) && e.route.length <= STATION_IDS.length && e.route.every((s) => typeof s === 'string' && STATION_SET.has(s))));
       return ok ? withRoute(e as unknown as RunStarted) : null;

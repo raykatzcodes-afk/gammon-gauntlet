@@ -79,6 +79,37 @@ function suite(name: string, make: () => Promise<Store>) {
       expect(after.equipment[0]).toMatchObject({ state: 'OFFLINE', activeAlarms: [] });
     });
 
+    it('counts every week played and ranks finished runs on the leaderboard', async () => {
+      // A fresh store of its own: the one before is closed first (a MariaDB test store holds the database until it is closed).
+      await store?.close();
+      store = await make();
+      const s = store;
+      {
+        await s.record({ type: 'RUN_STARTED', runId: 'lb-ray', seed: 1, source: 'web', upgradeLevels: 0, product: 'classic', route: CLASSIC, player: 'Ray', at: T });
+        for (let n = 1; n <= 3; n++) await s.record(lot('lb-ray', n, T + n * 1000, { good: 9, scrapped: 1 }));
+        await s.record({ type: 'RUN_ENDED', runId: 'lb-ray', reason: 'QUALITY_HOLD', lots: 3, shipped: 27, capital: 600, kaizens: [], at: T + 4000 });
+        // Same score, later: ranks below.
+        await s.record({ type: 'RUN_STARTED', runId: 'lb-anon', seed: 2, source: 'web', upgradeLevels: 0, product: 'classic', route: CLASSIC, at: T + 5000 });
+        await s.record(lot('lb-anon', 1, T + 6000, { good: 10 }));
+        await s.record({ type: 'RUN_ENDED', runId: 'lb-anon', reason: 'STOPPED', lots: 1, shipped: 27, capital: 100, kaizens: [], at: T + 7000 });
+        // A line's weeks count apart from what people played.
+        await s.record({ type: 'RUN_STARTED', runId: 'lb-line', seed: 3, source: 'tool', toolId: 'LINE-07', upgradeLevels: 0, product: 'classic', route: CLASSIC, at: T });
+        for (let n = 1; n <= 2; n++) await s.record(lot('lb-line', n, T + n * 1000, { good: 20 }));
+        await s.record({ type: 'RUN_ENDED', runId: 'lb-line', reason: 'QUALITY_HOLD', lots: 2, shipped: 40, capital: 900, kaizens: [], at: T + 3000 });
+        // Still running: counted as played, not on the board.
+        await s.record({ type: 'RUN_STARTED', runId: 'lb-going', seed: 4, source: 'web', upgradeLevels: 0, product: 'classic', route: CLASSIC, player: 'Ray', at: T + 8000 });
+        await s.record(lot('lb-going', 1, T + 9000, { good: 99 }));
+        // A resent week changes nothing.
+        await s.record(lot('lb-ray', 1, T + 1000, { good: 9, scrapped: 1 }));
+
+        const b = await s.leaderboard();
+        expect(b).toMatchObject({ scope: 'server', weeksPlayed: 5, weeksByLines: 2, runsPlayed: 3, players: 1, setsShipped: 27 + 10 + 99 });
+        expect(b.top.map((r) => [r.rank, r.runId, r.player, r.shipped])).toEqual([[1, 'lb-line', '', 40], [2, 'lb-ray', 'Ray', 27], [3, 'lb-anon', '', 27]]);
+        expect(b.top[0]).toMatchObject({ source: 'tool', toolId: 'LINE-07', lots: 2, capital: 900, endedAt: T + 3000 });
+        expect(b.top[1]).toMatchObject({ source: 'web', toolId: null, product: 'classic', endedAt: T + 4000 });
+      }
+    });
+
     // F-002: after swarm 2026-12-17 the MES still shows 33 runs as RUNNING
     // (12 from lines stopped mid-run, 21 from closed bot windows), and they
     // stay "active" forever. A line that goes offline mid-run must not leave its run open.

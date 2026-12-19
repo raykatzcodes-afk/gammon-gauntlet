@@ -12,6 +12,7 @@ browser, nothing to install. Press **Go**.
 |---|---|
 | Watch a line build backgammon sets in 3D, week by week, until quality shuts it down | **Go**, on the first screen |
 | Build the line yourself: drag test stations from the parts bin onto it | **Build the line** tab under the line |
+| Put your name on the leaderboard and see how many weeks everyone has played | name field by **Go**; **Leaderboard & coverage** tab |
 | Read the plant like a manufacturing engineer: yield, Pareto, SPC, and 100+ figures on money, quality, stations and staff | **[MES dashboard](https://raykatzcodes-afk.github.io/gammon-gauntlet/#mes)** tab |
 
 ![A week on the line: every set moves down the 3D line, and the week's report opens under it](docs/screens/factory-floor.png)
@@ -216,6 +217,11 @@ The factory builds one of five products a run, each harder to make and worth mor
   wear and defect chance; and for every fault where it was made, what caught it and how the set ended), every
   purchase (`PURCHASE`), every paid repair or service (`MAINTENANCE`) and the run review (`RUN_REVIEWED`). The MES
   keeps them in twelve tables (migration `007_run_detail.sql`) and answers the analytics at `/api/analytics`.
+- **Counter and leaderboard** (`GET /api/leaderboard`, `src/ui/leaderboard.tsx`): every week anyone has played
+  (shown in the header) and the best finished runs by sets shipped. A browser run carries the name its player gave
+  (letters, digits, spaces and `. _ -`, 20 at most; migration `008_players.sql`). On the demo the record is the
+  visitor's own browser, unless the site is built with `GLOBAL_MES_URL` (a repository variable) pointing at a real
+  MES started with `CORS_ORIGIN=https://<owner>.github.io`: then the demo reports there and shows everyone's.
 
 ## Install
 

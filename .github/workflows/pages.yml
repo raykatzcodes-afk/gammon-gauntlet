@@ -34,8 +34,12 @@ jobs:
           cache: npm
       - run: npm ci
       # A relative base, so the same files work under /<repository>/ or anywhere else they are put.
+      # GLOBAL_MES_URL (a repository variable, optional): a real MES that allows this site (its CORS_ORIGIN). With it
+      # the demo's counter and leaderboard are everyone's; without it they are each browser's own.
       - name: Demo build
         run: npx tsc -b && npx vite build --mode demo --base=./
+        env:
+          VITE_GLOBAL_MES: ${{ vars.GLOBAL_MES_URL }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

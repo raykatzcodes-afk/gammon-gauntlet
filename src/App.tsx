@@ -4,6 +4,7 @@ import { THEMES, useTheme, type ThemeId } from './ui/theme.ts';
 import { fitToWindow } from './ui/fit.ts';
 import { fresh } from './ui/lazyChunk.ts';
 import { DEMO, REPO_URL } from './demo/mode.ts';
+import { GlobalCount } from './ui/leaderboard.tsx';
 import './styles.css';
 
 // The dashboard's code is fetched the first time its tab is opened.
@@ -38,6 +39,7 @@ export default function App() {
             MES dashboard
           </button>
         </nav>
+        <GlobalCount />
         {DEMO && (
           <a className="repo-link" href={REPO_URL} target="_blank" rel="noreferrer">
             Source on GitHub ↗
