@@ -3635,3 +3635,28 @@ button.linkish {
   border-radius: 0 4px 4px 0;
   background: var(--gridline);
 }
+/* The demo build: a way to the source in the header, and the dashboard's note that its MES runs in the page. */
+.repo-link {
+  margin-left: auto;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.repo-link:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.repo-link + .theme-picker {
+  margin-left: 0;
+}
+.demo-note {
+  padding: 8px 12px;
+  border-left: 3px solid var(--series-1);
+  border-radius: 0 8px 8px 0;
+  background: var(--surface-1);
+}

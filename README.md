@@ -3,17 +3,43 @@
 A manufacturing shop-floor simulation for a small factory that makes **backgammon sets**, with a roguelike
 upgrade loop and high scores on top. You do not play much: press **Go** and watch the line run.
 
+## ▶ Play it now
+
+**[raykatzcodes-afk.github.io/gammon-gauntlet](https://raykatzcodes-afk.github.io/gammon-gauntlet/)**: opens in your
+browser, nothing to install. Press **Go**.
+
+| In the first minute | Where |
+|---|---|
+| Watch a line build backgammon sets in 3D, week by week, until quality shuts it down | **Go**, on the first screen |
+| Build the line yourself: drag test stations from the parts bin onto it | **Build the line** tab under the line |
+| Read the plant like a manufacturing engineer: yield, Pareto, SPC, and 100+ figures on money, quality, stations and staff | **[MES dashboard](https://raykatzcodes-afk.github.io/gammon-gauntlet/#mes)** tab |
+
+![A week on the line: every set moves down the 3D line, and the week's report opens under it](docs/screens/factory-floor.png)
+
+![The MES dashboard's Quality page: how sets ended by week, the failure rate against the shutdown limit, faults by kind](docs/screens/dashboard-quality.png)
+
+That page is the demo build: static files, with the MES running in your browser and three simulated production
+lines already at work, so the dashboard has a plant to show at once. The real thing behind it is a Node server on
+a MariaDB cluster with failover, and headless lines that report over SECS/GEM (HSMS), the protocol fab equipment
+speaks. One command runs all of it: `docker compose up --build`, then http://localhost:8080.
+
+**What is in here, for someone reading the code:** a React + three.js front end; a deterministic factory
+simulation shared by the browser and the headless lines; a SECS-II / HSMS / GEM implementation written from the
+standards; an MES on MariaDB (migrations, a 4-node cluster with a failover controller, backups, four storage
+engines); 320+ tests, a findings log where every failure gets a test (`docs/FINDINGS.md`), and CI on GitHub Actions.
+
 **Contents:** [Quick start](#quick-start) · [Player's guide](#players-guide) · [The rules in full](#the-rules-in-full) ·
 [The plant systems](#the-plant-systems-around-it) · [Install](#install) · [Run it](#run-it) · [Tests](#tests) ·
 [Database](#database) · [Where things are](#where-things-are)
 
 ## Quick start
 
-Three ways to run it, from least to most. All need the code and, for the first two, Node 24 (see [Install](#install)).
+Four ways to run it, from least to most. All but the first need the code and, for the next two, Node 24 (see [Install](#install)).
 
 | You want | Commands | Then open |
 |---|---|---|
-| **Just to play** | `npm install` then `npm run dev` | http://localhost:5173 |
+| **Just to play, nothing installed** | none | [the demo](https://raykatzcodes-afk.github.io/gammon-gauntlet/) |
+| **Just to play, from the code** | `npm install` then `npm run dev` (or `npm run demo` for the demo build, with its dashboard) | http://localhost:5173 |
 | **To play with the MES dashboard** (data kept in memory) | `npm run server` in one terminal, `npm run dev` in another | http://localhost:5173, dashboard tab |
 | **The whole factory in Docker**: front end, backend, a MariaDB cluster with failover, analytics, two automatic lines | `docker compose up --build` (needs only Docker; the first build takes a few minutes) | http://localhost:8080 |
 
@@ -355,6 +381,7 @@ verification off.
 | `src/factory/progress.ts` | Buying levels, stations and products; test coverage report; the headless lines' buying strategy |
 | `src/ui/` | `FactoryView` (the game), `DashboardView` (SVG charts), `save.ts` (bank, levels, high scores) |
 | `src/telemetry/` | Run events (the MES contract) and the browser's background reporter |
+| `src/demo/` | The demo build (`npm run demo`, `npm run build:demo`, GitHub Pages): the MES's in-memory store run in the page behind the server's routes, three simulated lines, the player's runs kept in the browser |
 | `server/secs/` | `secs2.ts` SECS-II item codec, `hsms.ts` HSMS framing + connection, `gem.ts` GEM messages and reports |
 | `server/host.ts` | The HSMS host: establish comms, event reports, alarms, remote commands |
 | `server/mes/` | The MES store interface, in-memory and MariaDB implementations, Pareto, RTY and I-chart maths |
