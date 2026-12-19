@@ -10,6 +10,8 @@
 //   managers     walk the line
 //   servicers    one machine a day each, Monday to Friday: the week's jobs
 //                (LotResult.maintenance) are played out as the week goes by
+//   HR, shareholders  not on the floor (the office and the owners): they have an
+//                icon for the rest of the game, but no marker on the line
 
 import { DAY_NAMES, ROLE, STAFF, STATION, WORK_DAYS, type Crew, type RoleId, type Station, type StationId } from '../factory/content.ts';
 
@@ -35,7 +37,7 @@ export interface Staffing {
 
 export const STAFF_ICON: Record<StaffRole, string> = {
   operator: '👷', engineer: ROLE.engineer.icon, manager: ROLE.manager.icon, technician: ROLE.technician.icon,
-  inspector: ROLE.inspector.icon, servicer: ROLE.servicer.icon,
+  inspector: ROLE.inspector.icon, servicer: ROLE.servicer.icon, hr: ROLE.hr.icon, shareholder: ROLE.shareholder.icon,
 };
 
 const weight = (s: Station) => (s.kind === 'process' ? STAFF.perProcess : s.kind === 'test' ? STAFF.perTest : STAFF.perAid);

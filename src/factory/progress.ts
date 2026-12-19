@@ -21,7 +21,9 @@ import type { Rng } from './rng.ts';
 export function carryOver(o: Owned): Owned {
   const { plant } = o;
   const known = [...new Set([...(o.known ?? []), ...(plant.materials ?? []).filter((m) => m !== 'wood'), ...(plant.options ?? [])])];
-  return { ...o, known, plant: { ...plant, workers: STAFF.start, crew: {}, materials: ['wood'], options: [] } };
+  // Owners (shareholders) stay; the staff leave.
+  const stays = Object.fromEntries(ROLES.filter((r) => r.stays && (plant.crew?.[r.id] ?? 0) > 0).map((r) => [r.id, plant.crew![r.id]]));
+  return { ...o, known, plant: { ...plant, workers: STAFF.start, crew: stays, materials: ['wood'], options: [] } };
 }
 
 export interface Owned {
@@ -180,7 +182,7 @@ export function listPrice(o: Owned, kind: Purchase['kind'], id: string): number 
     }
     case 'crew': {
       const r = ROLE[id as RoleId];
-      if (!r) return null;
+      if (!r || (r.tier !== undefined && r.tier > topTier(o))) return null;
       const have = plant.crew?.[r.id] ?? 0;
       if (have >= roleCap(r.id, routeFor(plant.product, plant.installed).length)) return null;
       const academy = (plant.giga ?? []).reduce((m, g) => m * (GIGA[g].hireMult ?? 1), 1);
@@ -282,6 +284,8 @@ export function nextPurchase(owned: Owned, bank: number): Purchase | null {
     if (p.kind === 'station' && STATION[p.id].tier > tier) continue;
     if (p.kind === 'mk' && WORKSHOP[p.id].tier > tier) continue;
     if (p.kind === 'giga' && GIGA[p.id].tier > tier) continue;
+    // HR and shareholders are the player's calls (no casino; auto-restart), not the headless lines'.
+    if (p.kind === 'crew' && (p.id === 'hr' || p.id === 'shareholder')) continue;
     // People and robots cost money every week: a line takes one on only while its payroll stays under a fifth of what a week clears.
     if (p.kind === 'crew' || p.kind === 'robot') {
       const after = lineFor(applyPurchase(owned, p).plant, []);

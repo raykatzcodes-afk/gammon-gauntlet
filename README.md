@@ -201,8 +201,15 @@ mil-spec sealed and autonomous magnetic. Each is harder to make and worth more.
   wedged in a canal, tariffs, a supplier down, an AI startup buying up your parts, a cloud outage. Your own
   plant: an ESD outbreak (someone wore a fleece on the electronics floor), an AI-powered hack, a chatbot that
   rewrote the work instructions, firmware pushed on a Friday, a reply-all storm. Good news too: a viral clip, a
-  trade deal, an AI scheduler that works and nobody dares touch. During a **company holiday** the 🎰 roulette
-  table opens in the shop: up to 10 spins with your own bank.
+  trade deal, an AI scheduler that works and nobody dares touch. A **company holiday** stops the line and asks:
+  the 🎰 casino (up to 10 spins of roulette with your bank; **Back to work** when you are done) or a **$50 cash
+  prize**. An **HR manager** (shop, Staff) keeps the company away from the casino: the cash, with no stop.
+- **Shareholders** (Staff, once you have tooled for the autonomous set) are owners, not staff: they stay through a
+  shutdown, each adds 5% to the run review's bonus, and they unlock **🎩 Auto-restart runs**. With it ticked, a
+  finished run starts the next by itself, hires the operators the line needs and buys another shareholder if the
+  bank covers it: the plant farms on its own.
+- **A choice locked behind a machine** (🔧 in the build spec, or a red machine chip in the shop) takes you to that
+  machine in the line builder, with its upgrade lit and what the next Mk unlocks.
 - **Upgrade cards show their effects as chips**, green for what you gain and red for what it costs. Cards
   marked ⚖️ Trade-off give with one hand and take with the other (an AI copilot: +3 sets a week, all defects +15%).
 - **A few shop items are on sale** after each run (a dot marks the tab).

@@ -136,7 +136,7 @@ describe('git hygiene', () => {
     expect(css).toMatch(/^\.tile \{[^}]*flex: none/m);
   });
 
-  it('F-034: the line builder fills the workbench\u2019s fixed height, so a long inspector scrolls inside it instead of being cut off', async () => {
+  it('F-035: the line builder fills the workbench\u2019s fixed height, so a long inspector scrolls inside it instead of being cut off', async () => {
     // 2026-12-19: CNC routing's inspector was 920 px tall in a 522 px workbench; its Upgrade to Mk II button was below the cut.
     // .dock-pane > .floor { height: 100% } took 100% of a pane with no height of its own (auto), so the line builder grew to
     // its content and the workbench (overflow: hidden) clipped it; the inspector's own scrolling never started.

@@ -303,6 +303,10 @@ export function buildSections(a: AnalyticsData): Section[] {
   const days = R('servicingDay');
   const actions = R('actions');
   const eventName = (id: string) => EVENT[id as EventId]?.name ?? id;
+  const holidays = R('holidays');
+  const casino = R('casino');
+  const holidayCount = sum(holidays, 'n');
+  const choiceName: Record<string, string> = { casino: 'Went to the casino', cash: 'Took the cash prize', hr: 'HR said no (cash)' };
   const upkeep: Section = {
     id: 'events', title: 'Events & upkeep', sub: 'The weekly events (tariffs, breakdowns, rush orders...) and the repairs and services done about them.',
     stats: [
@@ -310,6 +314,10 @@ export function buildSections(a: AnalyticsData): Section[] {
       { label: 'Servicer jobs', value: fmt.int(sum(servicing, 'n')), sub: `${fmt.int(sum(servicing.filter((s) => s.kind === 'repair'), 'n'))} repairs, ${fmt.int(sum(servicing.filter((s) => s.kind === 'service'), 'n'))} services` },
       { label: 'Paid upkeep', value: fmt.usd(sum(actions, 'cost')), sub: `${fmt.int(sum(actions, 'n'))} repairs and services the plant manager called in` },
       { label: 'A quiet week earns', value: fmt.usd(quietProfit), sub: 'average profit of a week with no event' },
+      { label: 'Company holidays', value: fmt.int(holidayCount), sub: `${fmt.int(n(holidays.find((h) => h.choice === 'casino'), 'n'))} went to the casino` },
+      { label: 'Casino net', value: fmt.usd(sum(casino, 'delta')), sub: `${fmt.int(sum(casino, 'n'))} spins, ${fmt.usd(sum(casino, 'stake'))} staked` },
+      { label: 'Holiday cash paid', value: fmt.usd(sum(holidays, 'cash')), sub: 'the cash prize, asked for or HR\u2019s' },
+      { label: 'House edge seen', value: fmt.pct(pct(-sum(casino, 'delta'), sum(casino, 'stake'))), sub: 'of every dollar staked (single zero: 2.7%)' },
     ],
     charts: [
       { type: 'bars', title: 'Events by weeks they lasted', sub: 'How many weeks each event was going on', fmt: 'int', rows: top(events.map((e) => ({ label: eventName(String(e.event_id)), value: n(e, 'n'), note: `${n(e, 'runs')} runs` })), 12) },
@@ -324,6 +332,8 @@ export function buildSections(a: AnalyticsData): Section[] {
         type: 'trend', kind: 'stack', title: 'The servicers\u2019 week', sub: 'Jobs done on each day', x: DAYS.slice(0, 5), xTitle: 'Day', fmt: 'int',
         series: ['repair', 'service'].map((k) => ({ name: k === 'repair' ? 'Repairs' : 'Services', values: DAYS.slice(0, 5).map((_, d) => sum(days.filter((x) => n(x, 'day_no') === d && x.kind === k), 'n')) })),
       },
+      { type: 'share', title: 'What the company did on holiday', sub: 'Every company holiday: the casino, the cash prize, or HR\u2019s no', fmt: 'int', parts: ['casino', 'cash', 'hr'].map((c) => ({ name: choiceName[c], value: n(holidays.find((h) => h.choice === c), 'n') })) },
+      { type: 'bars', title: 'The casino by bet', sub: 'What each kind of bet won or lost the bank, all spins', fmt: 'usd', rows: top(casino.map((c) => ({ label: String(c.bet).replace(/-/g, ' '), value: n(c, 'delta'), note: `${n(c, 'n')} spins, ${fmt.usd(n(c, 'stake'))} staked` })), 12) },
       { type: 'bars', title: 'Paid repairs and services by station', sub: 'What the plant manager spent calling the crew in', fmt: 'usd', rows: top([...new Set(actions.map((s) => String(s.station)))].map((id) => ({ label: station(id), value: sum(actions.filter((s) => s.station === id), 'cost'), note: `${sum(actions.filter((s) => s.station === id), 'n')} jobs` })), 12) },
     ],
   };

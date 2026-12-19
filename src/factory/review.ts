@@ -3,6 +3,7 @@
 // would fix it, and a grade that pays a bonus into the bank.
 
 import {
+  SHAREHOLDER_BONUS,
   CLASS_LABEL, DEFECT_LABEL, GIGAS, LOOKBACK_LOTS, MATERIAL, OPTION, PRODUCT, PRODUCTS, ROLE, SHOP_STATIONS, STAFF, STATION, UPGRADE, UPGRADES, WORKSHOP, EVENT,
   type DefectClass, type StationId,
 } from './content.ts';
@@ -281,7 +282,10 @@ export function reviewRun(run: FactoryRun): RunReview {
     notes,
     score, parts, grade,
     // A share of what the run earned, with a small floor so a bad run still pays something.
-    payout: Math.max(100 * (tier + 1), Math.round((Math.max(0, money.profit) * PAYOUT[grade]) / 10) * 10),
+    // Shareholders add their share on top (SHAREHOLDER_BONUS each).
+    payout: Math.round(
+      (Math.max(100 * (tier + 1), Math.round((Math.max(0, money.profit) * PAYOUT[grade]) / 10) * 10) * (1 + SHAREHOLDER_BONUS * (run.plant.crew?.shareholder ?? 0))) / 10,
+    ) * 10,
   };
 }
 

@@ -1,10 +1,10 @@
 // Where the staff stand on the 3D line, and where the servicers go day by day.
 
 import { describe, expect, it } from 'vitest';
-import { routeFor, STAFF } from '../factory/content.ts';
+import { ROLES, routeFor, STAFF } from '../factory/content.ts';
 import { FactoryRun, staffNeed } from '../factory/sim.ts';
 import { makeRng } from '../factory/rng.ts';
-import { dayOf, managersAt, operatorsAt, servicersOn, staffPlan } from './staffPlan.ts';
+import { dayOf, managersAt, operatorsAt, servicersOn, STAFF_ICON, staffPlan } from './staffPlan.ts';
 
 const route = routeFor('smart', ['SPI', 'AOI', 'ICT']);
 
@@ -39,7 +39,7 @@ describe('staff on the line', () => {
     expect(at('technician').map((s) => s.id)).toEqual([tests.at(-1)!.id]);
   });
 
-  it('F-035: operators go to the sets: each works a busy station of their own stretch, moving on as the sets come down', () => {
+  it('F-036: operators go to the sets: each works a busy station of their own stretch, moving on as the sets come down', () => {
     const ops = staffPlan(route, { onSite: 3, need: 3, crew: {} }).filter((m) => m.role === 'operator');
     expect(ops.every((m) => m.from! <= m.at && m.at <= m.to!)).toBe(true);
     // No sets on the line: everyone at their place.
@@ -85,7 +85,7 @@ describe('servicers on the line', () => {
     expect(servicersOn(route, 2, jobs, 1)[1].tag).toBe('Tue · servicing Reflow oven');
   });
 
-  it('F-035: on a day with nothing to service a servicer goes round checking a machine, a different one each day, never one taken', () => {
+  it('F-036: on a day with nothing to service a servicer goes round checking a machine, a different one each day, never one taken', () => {
     const wed = servicersOn(route, 2, jobs, 2);
     expect(wed[1].kind).toBe('idle');
     expect(wed[1].tag).toBe(`Wed · checking ${route[wed[1].at].name} (nothing worn enough to service)`);
@@ -119,5 +119,12 @@ describe('servicers on the line', () => {
     }
     expect(weeks).toBeGreaterThan(50);
     expect(STAFF.perProcess).toBeGreaterThan(0);
+  });
+
+  it('F-034: every role has an icon on the line, and the office roles (HR, shareholders) are not placed on the floor', () => {
+    for (const r of ROLES) expect(STAFF_ICON[r.id], r.id).toBe(r.icon);
+    const plan = staffPlan(route, { onSite: 6, need: 6, crew: { hr: 1, shareholder: 3, engineer: 1 } });
+    expect(plan.some((m) => m.role === 'engineer')).toBe(true);
+    expect(plan.filter((m) => m.role === 'hr' || m.role === 'shareholder')).toEqual([]);
   });
 });
