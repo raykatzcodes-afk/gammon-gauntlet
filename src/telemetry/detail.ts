@@ -152,8 +152,38 @@ export interface RunReviewed {
   at: number;
 }
 
-export type DetailEvent = PlantReported | LotDetail | PurchaseMade | MaintenanceDone | RunReviewed;
-export const DETAIL_TYPES = ['PLANT_REPORTED', 'LOT_DETAIL', 'PURCHASE', 'MAINTENANCE', 'RUN_REVIEWED'] as const;
+export const HOLIDAY_CHOICES = ['casino', 'cash', 'hr'] as const;
+
+/** A company holiday's answer: the casino, the cash prize, or HR's no-gambling cash prize. */
+export interface HolidayChoice {
+  type: 'HOLIDAY';
+  runId: string;
+  lotNo: number;
+  choice: (typeof HOLIDAY_CHOICES)[number];
+  /** The cash prize paid (0 for the casino). */
+  cash: number;
+  at: number;
+}
+
+/** One spin at the holiday roulette table, played with the bank. */
+export interface RouletteSpin {
+  type: 'SPIN';
+  runId: string;
+  lotNo: number;
+  /** The bet as the table names it: red, odd, dozen-2, number-17... */
+  bet: string;
+  stake: number;
+  /** Where the ball landed, 0-36. */
+  landed: number;
+  /** What the bank gained (negative: lost). */
+  delta: number;
+  at: number;
+}
+
+export type DetailEvent = PlantReported | LotDetail | PurchaseMade | MaintenanceDone | RunReviewed | HolidayChoice | RouletteSpin;
+export const DETAIL_TYPES = ['PLANT_REPORTED', 'LOT_DETAIL', 'PURCHASE', 'MAINTENANCE', 'RUN_REVIEWED', 'HOLIDAY', 'SPIN'] as const;
+/** A detail event, by its type: what the stores keep in the detail tables (one list, so a new type cannot be left out). */
+export const isDetailEvent = (e: { type: string }): e is DetailEvent => (DETAIL_TYPES as readonly string[]).includes(e.type);
 
 // ---- building them from a run ------------------------------------------------
 
@@ -342,6 +372,16 @@ export function parseDetail(raw: unknown): DetailEvent | null {
         typeof e.topCause === 'string' && (e.topCause === '' || STATION_SET.has(e.topCause)) && intIn(e.topCauseLost, 0, 2_000_000_000) &&
         list(e.parts, 8, (x) => typeof x.label === 'string' && x.label.length <= 32 && intIn(x.points, 0, 100) && intIn(x.max, 0, 100));
       return ok ? (e as unknown as RunReviewed) : null;
+    }
+    case 'HOLIDAY': {
+      const ok = intIn(e.lotNo, 0, 10000) && (HOLIDAY_CHOICES as readonly unknown[]).includes(e.choice) && intIn(e.cash, 0, 1_000_000) && (e.choice !== 'casino' || e.cash === 0);
+      return ok ? (e as unknown as HolidayChoice) : null;
+    }
+    case 'SPIN': {
+      const ok =
+        intIn(e.lotNo, 0, 10000) && typeof e.bet === 'string' && /^[a-z0-9-]{1,16}$/.test(e.bet) && intIn(e.stake, 1, 2_000_000_000) &&
+        intIn(e.landed, 0, 36) && intIn(e.delta, -2_000_000_000, 2_000_000_000) && (e.delta as number) >= -(e.stake as number);
+      return ok ? (e as unknown as RouletteSpin) : null;
     }
     default:
       return null;

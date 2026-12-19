@@ -965,7 +965,7 @@ export const GIGA: Record<GigaId, Giga> = Object.fromEntries(GIGAS.map((g) => [g
 
 // ---- staff classes: operators man the line; the others each bring a buff ------
 
-export type RoleId = 'engineer' | 'manager' | 'technician' | 'inspector' | 'servicer';
+export type RoleId = 'engineer' | 'manager' | 'technician' | 'inspector' | 'servicer' | 'hr' | 'shareholder';
 
 /** Working days in a week: a servicer looks after one machine a day. */
 export const WORK_DAYS = 5;
@@ -983,6 +983,10 @@ export interface Role {
   /** Most the plant has room for: one per this many stations on the line, and never more than max. */
   perStations: number;
   max: number;
+  /** Lowest product tier the plant must have tooled for before they can be taken on (absent = any). */
+  tier?: number;
+  /** Stays when the plant shuts down (an owner, not an employee). */
+  stays?: boolean;
 }
 
 export const ROLES: readonly Role[] = [
@@ -996,7 +1000,16 @@ export const ROLES: readonly Role[] = [
     text: 'Every test station catches 1.5% more, per inspector.' },
   { id: 'servicer', name: 'Servicer', plural: 'Servicers', icon: '🧰', wage: 26, hireBase: 600, perStations: 30, max: 2,
     text: 'Walks the floor and looks after one machine a day, five a week, at no charge: repairs a breakdown first, otherwise services whichever machine is failing most (up to half its wear off; a machine is never serviced back to new).' },
+  { id: 'hr', name: 'HR manager', plural: 'HR', icon: '🙅', wage: 18, hireBase: 900, perStations: 1000, max: 1,
+    text: 'Keeps the company away from the roulette table: a company holiday pays everyone the $50 cash prize. No casino, and the line does not stop to ask.' },
+  { id: 'shareholder', name: 'Shareholder', plural: 'Shareholders', icon: '🎩', wage: 0, hireBase: 2_000_000, perStations: 1, max: 20, tier: 4, stays: true,
+    text: 'An owner, not an employee: unlocks Auto-restart (when a run ends the next one starts by itself, with the operators it needs hired and another shareholder bought if the bank covers it). Each one adds 5% to the run review\u2019s bonus. Shareholders stay when the plant shuts down.' },
 ];
+
+/** Each shareholder adds this share to the run review's bonus. */
+export const SHAREHOLDER_BONUS = 0.05;
+/** A company holiday's cash prize, for a plant that does not go to the casino (or whose HR manager says no). */
+export const HOLIDAY_CASH = 50;
 
 export const ROLE: Record<RoleId, Role> = Object.fromEntries(ROLES.map((r) => [r.id, r])) as Record<RoleId, Role>;
 export type Crew = Partial<Record<RoleId, number>>;

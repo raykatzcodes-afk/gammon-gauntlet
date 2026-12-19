@@ -9,7 +9,7 @@
 //   on a touch screen                        no dragging: tap a station, and the inspector (scrolled to) has the buttons
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode, type RefObject } from 'react';
-import { AREA_LABEL, DEFECT_LABEL, MAX_MK, PRODUCT, type Area, type MaterialId, type ProductId, type Station, type StationId } from '../factory/content.ts';
+import { AREA_LABEL, DEFECT_LABEL, MATERIALS, MAX_MK, OPTIONS, PRODUCT, type Area, type MaterialId, type ProductId, type Station, type StationId } from '../factory/content.ts';
 import { floorSlots, stationFacts, type FloorSlot } from '../factory/floor.ts';
 import { isTouch, useNarrow } from './narrow.ts';
 import type { StationHealth } from '../factory/sim.ts';
@@ -39,7 +39,7 @@ export interface FloorPlanProps {
   /** Repair and service buttons for a station, while a run is going. */
   maintain?: (id: StationId) => ReactNode;
   /** Show this station in the inspector (a new `n` each time it is asked for). */
-  focus?: { id: StationId; n: number } | null;
+  focus?: { id: StationId; n: number; machine?: boolean } | null;
 }
 
 type Filter = 'all' | 'test' | 'aid' | 'afford';
@@ -281,6 +281,7 @@ export function FloorPlan(p: FloorPlanProps) {
       {selected && (
         <Inspector
           boxRef={inspector}
+          machineAsked={p.focus?.machine ? p.focus.n : undefined}
           slot={selected}
           line={onLine}
           p={p}
@@ -295,8 +296,10 @@ export function FloorPlan(p: FloorPlanProps) {
   );
 }
 
-function Inspector({ boxRef, slot, line, p, canPlace, cost, onPlace, onTakeOff, onSelect }: {
+function Inspector({ boxRef, machineAsked, slot, line, p, canPlace, cost, onPlace, onTakeOff, onSelect }: {
   boxRef: RefObject<HTMLElement | null>;
+  /** Set (to a new number each time) when something sent the player here for this station's machine. */
+  machineAsked?: number;
   slot: FloorSlot; line: readonly StationId[]; p: FloorPlanProps; canPlace: boolean; cost: number | null;
   onPlace: () => void; onTakeOff: () => void; onSelect: (id: StationId) => void;
 }) {
@@ -305,6 +308,16 @@ function Inspector({ boxRef, slot, line, p, canPlace, cost, onPlace, onTakeOff, 
   const h = p.health?.get(st.id);
   const mk = p.mk[st.id] ?? 1;
   const mkPrice = f.machine && mk < MAX_MK ? p.price('mk', st.id) : null;
+  // What the next Mk of this machine lets the plant use.
+  const unlocks = [
+    ...MATERIALS.filter((m) => m.needs.some((n) => n.workshop === st.id && n.mk === mk + 1)).map((m) => `${m.icon} ${m.name}`),
+    ...OPTIONS.filter((o) => o.needs.some((n) => n.workshop === st.id && n.mk === mk + 1)).map((o) => `${o.icon} ${o.name}`),
+  ];
+  // Sent here for the machine (a locked choice's 🔧): bring its upgrade into view and light it up for a moment.
+  const machineBox = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (machineAsked !== undefined) requestAnimationFrame(() => machineBox.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+  }, [machineAsked]);
   const on = slot.step !== null;
   return (
     <aside ref={boxRef} className="floor-inspect" style={{ '--area': p.colours[st.area] } as CSSProperties} aria-live="polite">
@@ -399,7 +412,7 @@ function Inspector({ boxRef, slot, line, p, canPlace, cost, onPlace, onTakeOff, 
         {f.seals && <p className="ins-note warn">🔒 Electronics are sealed in from here. A fault in them found after this step can rarely be reworked: test before it.</p>}
 
         {f.machine && (
-          <section>
+          <section key={machineAsked ?? 'machine'} ref={machineBox} className={`ins-machine ${machineAsked !== undefined ? 'lit' : ''}`}>
             <h4>The machine</h4>
             <ol className="ins-mk">
               {f.machine.map((t, i) => (
@@ -413,9 +426,11 @@ function Inspector({ boxRef, slot, line, p, canPlace, cost, onPlace, onTakeOff, 
                 </li>
               ))}
             </ol>
+            {mk < MAX_MK && unlocks.length > 0 && <p className="small">Mk {ROMAN[mk + 1]} unlocks: <b>{unlocks.join(', ')}</b></p>}
             {mk < MAX_MK ? (
               <button type="button" className="primary" disabled={mkPrice === null || mkPrice > p.bank} onClick={() => p.onBuy('mk', st.id)}>
                 Upgrade to Mk {ROMAN[mk + 1]} · {mkPrice === null ? '—' : money(mkPrice)}
+                {mkPrice !== null && mkPrice > p.bank && ` (${money(mkPrice - p.bank)} short)`}
               </button>
             ) : (
               <span className="muted small">Top tier.</span>

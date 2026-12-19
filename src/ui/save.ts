@@ -38,6 +38,8 @@ export interface Save {
   deals: Deal[];
   /** Go straight on to the next week instead of stopping at the weekly report. */
   autoWeek: boolean;
+  /** With a shareholder: when a run ends, the next one starts by itself. */
+  autoRestart: boolean;
   giga: GigaId[];
   /** Part options qualified. */
   options: OptionId[];
@@ -54,7 +56,7 @@ const KEY = 'gammon-gauntlet-save';
 export const MAX_SCORES = 10;
 export const EMPTY: Save = {
   bank: 0, levels: {}, installed: [], products: ['classic'], product: 'classic', runs: 0, scores: [], autoPick: true,
-  mk: {}, workers: STAFF.start, materials: ['wood'], material: 'wood', deals: [], autoWeek: false, giga: [], options: [], spec: {},
+  mk: {}, workers: STAFF.start, materials: ['wood'], material: 'wood', deals: [], autoWeek: false, autoRestart: false, giga: [], options: [], spec: {},
   crew: {}, robots: {}, known: [], stored: [],
 };
 
@@ -115,7 +117,7 @@ export function loadSave(): Save {
     const base = {
       crew, robots, known: strings(raw.known).filter((k) => k in OPTION || (MATERIAL_IDS as readonly string[]).includes(k)),
       bank: 0, levels, installed, products: [...new Set(products)], product, runs: 0, scores: [], autoPick: true, mk, workers, materials,
-      material: 'wood' as MaterialId, deals: [], autoWeek: false, giga, options, spec,
+      material: 'wood' as MaterialId, deals: [], autoWeek: false, autoRestart: false, giga, options, spec,
     };
     const deals = Array.isArray(raw.deals)
       ? raw.deals.filter(
@@ -129,6 +131,7 @@ export function loadSave(): Save {
       deals,
       material: isMaterial(raw.material) && materials.includes(raw.material) ? raw.material : 'wood',
       autoWeek: raw.autoWeek === true,
+      autoRestart: raw.autoRestart === true,
       bank: isCount(raw.bank) ? (raw.bank as number) : 0,
       levels,
       installed,

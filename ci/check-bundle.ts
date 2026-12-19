@@ -18,10 +18,13 @@ const DIST = join(import.meta.dirname, '..', 'dist');
 // 100 kB until December 2026; 125 since the game grew from 7 stations to 104 with materials, part options,
 // machines, staff, robots and the run review (about 58 kB of game on top of React), with the dashboard and 3D split out.
 // 130 since 2026-12-19: the global counter, the name field and the leaderboard (about 1.2 kB) took it to 125.8.
-const JS_KB = Number(process.env.BUNDLE_JS_KB ?? 130);
+// 140 since 2026-12-19 (later): the phone layout, the holiday dialog, HR, shareholders and the machine navigation took
+// it to 132.7. The next trim is the shop's tabs, loaded when the shop opens (docs/TODO.md).
+const JS_KB = Number(process.env.BUNDLE_JS_KB ?? 140);
 const LAZY_KB = Number(process.env.BUNDLE_LAZY_KB ?? 220);
 // 9 kB until the line builder (belt, parts bin, inspector, workbench tabs) added about 1 kB of styles on 2026-12-18;
 // 12 since 2026-12-19 (the analytics pages and the leaderboard took it to 11.1).
+// 13 since the phone layout and the holiday dialog (12.3); 12.4 with the staff on the line.
 const CSS_KB = Number(process.env.BUNDLE_CSS_KB ?? 13);
 const errors: string[] = [];
 

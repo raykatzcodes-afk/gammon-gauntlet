@@ -1,10 +1,10 @@
 // Where the staff stand on the 3D line, and where the servicers go day by day.
 
 import { describe, expect, it } from 'vitest';
-import { routeFor, STAFF } from '../factory/content.ts';
+import { ROLES, routeFor, STAFF } from '../factory/content.ts';
 import { FactoryRun, staffNeed } from '../factory/sim.ts';
 import { makeRng } from '../factory/rng.ts';
-import { dayOf, managersAt, servicersOn, staffPlan } from './staffPlan.ts';
+import { dayOf, managersAt, servicersOn, STAFF_ICON, staffPlan } from './staffPlan.ts';
 
 const route = routeFor('smart', ['SPI', 'AOI', 'ICT']);
 
@@ -96,5 +96,12 @@ describe('servicers on the line', () => {
     }
     expect(weeks).toBeGreaterThan(50);
     expect(STAFF.perProcess).toBeGreaterThan(0);
+  });
+
+  it('F-034: every role has an icon on the line, and the office roles (HR, shareholders) are not placed on the floor', () => {
+    for (const r of ROLES) expect(STAFF_ICON[r.id], r.id).toBe(r.icon);
+    const plan = staffPlan(route, { onSite: 6, need: 6, crew: { hr: 1, shareholder: 3, engineer: 1 } });
+    expect(plan.some((m) => m.role === 'engineer')).toBe(true);
+    expect(plan.filter((m) => m.role === 'hr' || m.role === 'shareholder')).toEqual([]);
   });
 });

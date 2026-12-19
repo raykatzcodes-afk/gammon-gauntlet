@@ -3,6 +3,7 @@
 // a run we never saw start create it.
 
 import { withRoute, type LotCompleted, type RunEvent } from '../../src/telemetry/events.ts';
+import { isDetailEvent } from '../../src/telemetry/detail.ts';
 import { keyOf, ROWSET_NAMES, ROWSETS, rowsOf, runQuery, TABLE_NAMES, type Analytics, type Row, type Rowsets, type TableName } from './detailTables.ts';
 import {
   controlChart,
@@ -46,19 +47,16 @@ export class MemoryStore implements Store {
 
   async record(e: RunEvent): Promise<void> {
     this.received.set(e.type, (this.received.get(e.type) ?? 0) + 1);
-    switch (e.type) {
-      case 'PLANT_REPORTED':
-      case 'LOT_DETAIL':
-      case 'PURCHASE':
-      case 'MAINTENANCE':
-      case 'RUN_REVIEWED': {
-        for (const { table, row } of rowsOf(e)) {
-          const rows = this.detail.get(table)!;
-          const key = keyOf(table, row);
-          if (!rows.has(key)) rows.set(key, row);
-        }
-        return;
+    // The detail of a run goes to the detail tables (every type in DETAIL_TYPES: a new one cannot be left out).
+    if (isDetailEvent(e)) {
+      for (const { table, row } of rowsOf(e)) {
+        const rows = this.detail.get(table)!;
+        const key = keyOf(table, row);
+        if (!rows.has(key)) rows.set(key, row);
       }
+      return;
+    }
+    switch (e.type) {
       case 'RUN_STARTED': {
         const { product, route } = withRoute(e);
         if (!this.routes.has(e.runId)) this.routes.set(e.runId, route);

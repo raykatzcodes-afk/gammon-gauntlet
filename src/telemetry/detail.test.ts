@@ -103,3 +103,18 @@ describe('the detail of a run', () => {
     ]);
   });
 });
+
+describe('company holidays and the casino on the wire', () => {
+  const base = { runId: 'h-1', lotNo: 4, at: 1 };
+  it('a holiday\u2019s answer and a spin pass the check; what cannot be true does not', () => {
+    expect(parseDetail({ ...base, type: 'HOLIDAY', choice: 'cash', cash: 50 })).not.toBeNull();
+    expect(parseDetail({ ...base, type: 'HOLIDAY', choice: 'hr', cash: 50 })).not.toBeNull();
+    expect(parseDetail({ ...base, type: 'HOLIDAY', choice: 'casino', cash: 0 })).not.toBeNull();
+    expect(parseDetail({ ...base, type: 'HOLIDAY', choice: 'casino', cash: 50 })).toBeNull(); // the casino pays no prize
+    expect(parseDetail({ ...base, type: 'HOLIDAY', choice: 'lottery', cash: 0 })).toBeNull();
+    expect(parseDetail({ ...base, type: 'SPIN', bet: 'number-17', stake: 100, landed: 17, delta: 3500 })).not.toBeNull();
+    expect(parseDetail({ ...base, type: 'SPIN', bet: 'red', stake: 100, landed: 37, delta: 100 })).toBeNull(); // no 37 on the wheel
+    expect(parseDetail({ ...base, type: 'SPIN', bet: 'red', stake: 100, landed: 2, delta: -200 })).toBeNull(); // cannot lose more than the stake
+    expect(parseDetail({ ...base, type: 'SPIN', bet: '<b>red</b>', stake: 100, landed: 2, delta: 100 })).toBeNull();
+  });
+});

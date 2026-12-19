@@ -4,7 +4,7 @@
 // points at a database it may wipe.
 
 import { afterAll, describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FactoryRun, simulateRun } from '../../src/factory/sim.ts';
 import { makeRng } from '../../src/factory/rng.ts';
@@ -36,6 +36,11 @@ function season(): RunEvent[] {
     events.push(runReviewed(run.runId, reviewRun(run), t + 2));
     events.push({ type: 'PURCHASE', runId: run.runId, lotNo: run.lotsDone, kind: 'station', id: 'WEIGH', cost: 800, bank: 1200 + i, midRun: i === 1, at: t + 3 });
     events.push({ type: 'MAINTENANCE', runId: run.runId, lotNo: 2, station: 'CNC', kind: 'service', cost: 60, at: t + 4 });
+    events.push({ type: 'HOLIDAY', runId: run.runId, lotNo: 3, choice: i === 0 ? 'casino' : 'cash', cash: i === 0 ? 0 : 50, at: t + 5 });
+    if (i === 0) {
+      events.push({ type: 'SPIN', runId: run.runId, lotNo: 3, bet: 'red', stake: 100, landed: 7, delta: 100, at: t + 6 });
+      events.push({ type: 'SPIN', runId: run.runId, lotNo: 3, bet: 'number-17', stake: 50, landed: 0, delta: -50, at: t + 7 });
+    }
   });
   return events;
 }
@@ -88,6 +93,10 @@ function suite(name: string, make: () => Promise<Store>) {
       expect(once.rows.purchasesByKind).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'station', mid_run: 1, n: 1, cost: 800 }), expect.objectContaining({ kind: 'station', mid_run: 0, n: 2, cost: 1600 })]));
       expect(once.rows.actions).toEqual([expect.objectContaining({ station: 'CNC', kind: 'service', n: 3, cost: 180 })]);
       expect(once.rows.reviews.reduce((s, r) => s + Number(r.n), 0)).toBe(3);
+      // Holidays and the casino: one casino trip, two cash prizes; two spins, net +$50.
+      expect(once.rows.holidays).toEqual(expect.arrayContaining([expect.objectContaining({ choice: 'casino', n: 1, cash: 0 }), expect.objectContaining({ choice: 'cash', n: 2, cash: 100 })]));
+      expect(once.rows.casino.reduce((s, r) => s + Number(r.delta), 0)).toBe(50);
+      expect(once.rows.casino.map((r) => r.bet).sort()).toEqual(['number-17', 'red']);
       expect(once.eventLog.find((x) => x.type === 'LOT_DETAIL')!.n).toBeGreaterThanOrEqual(weeks.length);
     });
   });
@@ -116,7 +125,9 @@ describe.skipIf(!url)('both stores (set TEST_DATABASE_URL)', () => {
 });
 
 describe('the detail tables', () => {
-  const migration = readFileSync(join(import.meta.dirname, '..', 'db', 'migrations', '007_run_detail.sql'), 'utf8');
+  // Every migration: the detail tables began in 007, and later ones add more (009: holidays and the casino).
+  const dir = join(import.meta.dirname, '..', 'db', 'migrations');
+  const migration = readdirSync(dir).filter((f) => f.endsWith('.sql')).sort().map((f) => readFileSync(join(dir, f), 'utf8')).join('\n');
 
   it('the migration has every table with every column the store writes, and its key', () => {
     for (const t of TABLE_NAMES) {
@@ -147,7 +158,7 @@ describe('the detail tables', () => {
 
   it('a week is the same rows however it arrived: over HTTP as JSON, or over HSMS as a SECS-II report', () => {
     const events = season();
-    for (const type of ['PLANT_REPORTED', 'LOT_DETAIL', 'PURCHASE', 'MAINTENANCE', 'RUN_REVIEWED'] as const) {
+    for (const type of ['PLANT_REPORTED', 'LOT_DETAIL', 'PURCHASE', 'MAINTENANCE', 'RUN_REVIEWED', 'HOLIDAY', 'SPIN'] as const) {
       const e = events.find((x) => x.type === type)!;
       const wire = decode(encode(eventReport(1, e)));
       const back = parseEvent(parseEventReport(wire, 'LINE-01'));

@@ -81,6 +81,14 @@ export const TABLES = {
     pk: ['run_id', 'label'],
     cols: ['run_id', 'label', 'points', 'max_points'],
   },
+  holidays: {
+    pk: ['run_id', 'decided_at'],
+    cols: ['run_id', 'decided_at', 'lot_no', 'choice', 'cash'],
+  },
+  roulette_spins: {
+    pk: ['run_id', 'spun_at'],
+    cols: ['run_id', 'spun_at', 'lot_no', 'bet', 'stake', 'landed', 'delta'],
+  },
 } as const satisfies Record<string, TableSpec>;
 
 export type TableName = keyof typeof TABLES;
@@ -164,6 +172,14 @@ export function rowsOf(e: DetailEvent): TableRow[] {
       add('maintenance_actions', { run_id: e.runId, done_at: e.at, station: e.station, kind: e.kind, lot_no: e.lotNo, cost: e.cost });
       return out;
 
+    case 'HOLIDAY':
+      add('holidays', { run_id: e.runId, decided_at: e.at, lot_no: e.lotNo, choice: e.choice, cash: e.cash });
+      return out;
+
+    case 'SPIN':
+      add('roulette_spins', { run_id: e.runId, spun_at: e.at, lot_no: e.lotNo, bet: e.bet, stake: e.stake, landed: e.landed, delta: e.delta });
+      return out;
+
     case 'RUN_REVIEWED':
       add('run_reviews', {
         run_id: e.runId, grade: e.grade, score: e.score, payout: e.payout, weeks: e.weeks,
@@ -177,7 +193,7 @@ export function rowsOf(e: DetailEvent): TableRow[] {
 }
 
 /** The time columns (made_at and caught_at are stations, not times). */
-const TIME_COLS = new Set(['completed_at', 'bought_at', 'done_at', 'reviewed_at']);
+const TIME_COLS = new Set(['completed_at', 'bought_at', 'done_at', 'reviewed_at', 'decided_at', 'spun_at']);
 export const isTime = (col: string) => TIME_COLS.has(col);
 export const keyOf = (table: TableName, row: Row) => TABLES[table].pk.map((c) => row[c]).join('\u0001');
 
@@ -261,6 +277,8 @@ export const ROWSETS = {
   reviews: { from: 'run_reviews', keys: ['grade'], sums: ['score', 'payout', 'weeks', 'sales', 'materials_cost', 'wages', 'warranty', 'profit', 'best_week', 'worst_week', 'shutdown_failure_x10'] },
   causes: { from: 'run_reviews', keys: ['top_cause'], sums: ['top_cause_lost'] },
   scoreParts: { from: 'review_parts', keys: ['label'], sums: ['points', 'max_points'] },
+  holidays: { from: 'holidays', keys: ['choice'], sums: ['cash'], runs: true },
+  casino: { from: 'roulette_spins', keys: ['bet'], sums: ['stake', 'delta'], runs: true },
 } as const satisfies Record<string, Query>;
 
 export type RowsetName = keyof typeof ROWSETS;
@@ -280,7 +298,7 @@ export function sqlOf(q: Query): string {
 }
 
 /** Text columns: everything else the analytics read is a number. */
-const TEXT_COLS = new Set(['run_id', 'station', 'item', 'code', 'made_at', 'caught_at', 'option_id', 'event_id', 'top_cause', 'label', 'target', 'cls', 'grade', 'kind', 'material', 'product', 'outcome', 'slot']);
+const TEXT_COLS = new Set(['run_id', 'station', 'item', 'code', 'made_at', 'caught_at', 'option_id', 'event_id', 'top_cause', 'label', 'target', 'cls', 'grade', 'kind', 'material', 'product', 'outcome', 'slot', 'choice', 'bet']);
 
 /** What the database answered as plain rows: numbers as numbers (SUM comes back as text), times as epoch ms. */
 export function cleanRow(raw: Record<string, unknown>): Row {

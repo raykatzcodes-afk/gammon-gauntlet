@@ -11,6 +11,7 @@
 import { readFileSync } from 'node:fs';
 import mysql, { type Pool, type PoolOptions, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
 import { withRoute, type RunEvent } from '../../src/telemetry/events.ts';
+import { isDetailEvent } from '../../src/telemetry/detail.ts';
 import { migrate } from '../db/migrate.ts';
 import { cleanRow, insertSql, insertValues, ROWSET_NAMES, ROWSETS, rowsOf, sqlOf, TABLE_NAMES, type Analytics, type Rowsets } from './detailTables.ts';
 import { applyEngineLayout, type EngineReport } from '../db/engines.ts';
@@ -210,15 +211,13 @@ export class MariaDbStore implements Store {
   }
 
   private async apply(pool: Pool, e: RunEvent): Promise<void> {
+    // The detail of a run (every type in DETAIL_TYPES). Each row has a natural key: a resend, or a write sent again
+    // after a failover, changes nothing.
+    if (isDetailEvent(e)) {
+      for (const { table, row } of rowsOf(e)) await pool.execute(insertSql(table), insertValues(table, row));
+      return;
+    }
     switch (e.type) {
-      case 'PLANT_REPORTED':
-      case 'LOT_DETAIL':
-      case 'PURCHASE':
-      case 'MAINTENANCE':
-      case 'RUN_REVIEWED':
-        // Each row has a natural key: a resend, or a write sent again after a failover, changes nothing.
-        for (const { table, row } of rowsOf(e)) await pool.execute(insertSql(table), insertValues(table, row));
-        return;
       case 'RUN_STARTED': {
         const { product, route } = withRoute(e);
         await pool.execute(

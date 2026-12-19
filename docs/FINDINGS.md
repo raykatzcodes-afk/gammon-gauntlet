@@ -583,3 +583,17 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
   (a tablet), 700 and 701 px: nothing wider than the page. A run turned from upright to sideways and back, and a
   desktop window dragged to 600 px and back: the 3D line lays itself out again in even rows, all 16 labels inside
   the stage, the week's result inside it, no page errors.
+
+## Merging the staff on the line with the holiday branch, 2026-12-19
+
+### F-034: the 3D line's staff icons did not know the new office roles
+- **Seen:** 2026-12-19, merging `main` (with #13, the staff on the 3D line) into #15 (HR manager and shareholders):
+  `npm run typecheck` failed, `src/ui/staffPlan.ts(33,14): error TS2739` (`STAFF_ICON` is missing `hr`,
+  `shareholder`). Git merged both files cleanly; only the types saw it. Tests and the build still passed.
+- **Defect pinned:** `STAFF_ICON` lists an icon for every `StaffRole`, and #15 added two roles to `RoleId` that #13's
+  list was written without. Without the type check, an HR manager or shareholder handed to the line would have had
+  no icon.
+- **Test:** `F-034: every role has an icon on the line, and the office roles (HR, shareholders) are not placed on
+  the floor` (failed on its assertion before the fix: `hr: expected undefined to be '🙅'`).
+- **Fix:** `STAFF_ICON` takes every role's icon from `ROLE`, and `staffPlan` says why HR and shareholders get no
+  marker: they are the office and the owners, not floor staff.
