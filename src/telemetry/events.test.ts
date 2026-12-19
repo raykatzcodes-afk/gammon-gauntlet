@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { STATIONS } from '../factory/content.ts';
-import { parseEvent, type RunEvent } from './events.ts';
+import { cleanPlayer, isPlayerName, parseEvent, type RunEvent } from './events.ts';
 
 const at = Date.UTC(2026, 11, 16, 12);
 const started: RunEvent = { type: 'RUN_STARTED', runId: 'run-1', seed: 7, source: 'web', upgradeLevels: 0, at };
@@ -80,5 +80,25 @@ describe('telemetry validation', () => {
     expect(bad(ended, { kaizens: ['free_money'] })).toBeNull();
     expect(bad(ended, { kaizens: 'checker_scale' })).toBeNull();
     expect(bad(ended, { reason: 'STOPPED', kaizens: [] })).not.toBeNull();
+  });
+});
+
+describe('leaderboard names', () => {
+  it('a run start may carry a name; one that could break a page or a query is turned away', () => {
+    expect(parseEvent({ ...started, player: 'Ray K.' })).toMatchObject({ player: 'Ray K.' });
+    expect(parseEvent({ ...started, player: 'Zoë_2026' })).not.toBeNull();
+    for (const player of ['', ' Ray', 'Ray ', '<script>', "Robert'); DROP", 'a'.repeat(21), 42, 'tab\there']) {
+      expect(parseEvent({ ...started, player }), String(player)).toBeNull();
+    }
+    expect(isPlayerName('x')).toBe(true);
+  });
+
+  it('what someone types is made into a name the MES accepts', () => {
+    expect(cleanPlayer('  Ray   K.  ')).toBe('Ray K.');
+    expect(cleanPlayer('<b>Ray</b>')).toBe('bRayb');
+    expect(cleanPlayer('🎲🎲')).toBe('');
+    expect(cleanPlayer('a'.repeat(30))).toHaveLength(20);
+    expect(cleanPlayer('abcdefghijklmnopqrs tuv')).toBe('abcdefghijklmnopqrs');
+    for (const raw of ['  Ray   K.  ', 'Zoë', 'x'.repeat(40), 'abcdefghijklmnopqrs tuv']) expect(isPlayerName(cleanPlayer(raw)), raw).toBe(true);
   });
 });

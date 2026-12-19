@@ -15,7 +15,8 @@ export async function installDemoMes(): Promise<BrowserMes> {
   const mes = new BrowserMes(storage);
   const lines = await seedPlant(mes.store, Date.now());
   await mes.restore();
-  routeApiTo(mes);
+  // Set at build time (the Pages workflow reads the repository variable GLOBAL_MES_URL); empty = this browser only.
+  routeApiTo(mes, globalThis, (import.meta.env.VITE_GLOBAL_MES as string | undefined) ?? '');
   keepRunning(mes.store, lines);
   return mes;
 }

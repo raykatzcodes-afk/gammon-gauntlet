@@ -3660,3 +3660,48 @@ button.linkish {
   border-radius: 0 8px 8px 0;
   background: var(--surface-1);
 }
+/* The counter of weeks played (header), the name field (start row) and the leaderboard. */
+.global-count {
+  margin-left: auto;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.global-count + .repo-link,
+.global-count + .theme-picker {
+  margin-left: 0;
+}
+.player-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+.player-name input {
+  width: 170px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+.board {
+  margin-bottom: 14px;
+}
+.board h3 {
+  margin: 0 0 6px;
+}
+.scores tr.mine td {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  font-weight: 600;
+}
+.scores .you {
+  color: var(--accent);
+}

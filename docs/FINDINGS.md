@@ -63,6 +63,8 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-026 | Game UI | The open floor terminal lay over the parts bin: cards under it could not be dragged, and the press selected the page's text | Fixed (on `feature/factory-floor-overhaul`) | `src/ui/stageSize.test.ts` |
 | F-027 | Game UI | A station placed mid-week showed in the line builder but not on the 3D line until the next week | Fixed (on `feature/factory-floor-overhaul`) | `src/ui/stageSize.test.ts` |
 | F-028 | Dashboard | The eight headline figures at the top of the MES dashboard were squashed into 86 px boxes with their text overlapping: they wore the line builder's `tile` class | Fixed (on `feature/factory-floor-overhaul`) | `ci/checks.test.ts` |
+| F-029 | Game client | A playtest bot counted 38 posts to `/api/events` as failed (`ERR_ABORTED`) though the MES had answered all of them 200: the game never read the answers, so the requests stayed open until the page went away | Fixed (on `feature/global-leaderboard`) | `src/telemetry/client.test.ts` |
+| F-030 | Game client | A run stopped during a week: the run's end counted that week (weeks, sets shipped, profit), but the week's own report was never sent, so the MES's weeks did not add up to its runs | Fixed (on `feature/global-leaderboard`) | `src/ui/stopEvents.test.ts` |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -515,3 +517,31 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
   a generated query used `load` as a column alias, a reserved word (MariaDB refused it; the alias is `event_load`);
   the stations a fault was made at and caught by were written as dates, because their columns end in `_at`
   (the time columns are a list now); a plant that owned nothing left no row at all (the product is a row of its own).
+
+## Playtest bot, 2026-12-18 (`tools/playtest.ts`, two tries by another agent)
+
+### F-029: posts to the MES were never finished
+- **Seen:** `captures/playtest-2026-12-19T03-27-08` (2 runs at top speed against the dev server): 38 `requestfailed`
+  entries, `POST /api/events net::ERR_ABORTED`, all in the same second (03:29:25), the moment the bot left the page.
+  A trace of one full run showed 15 posts, every one answered 200 and the largest 3,000 bytes: nothing was lost.
+  (The 400s of the earlier try, `captures/playtest-2026-12-19T01-58-24`, 55 of them, were something else: the dev
+  server's front end was newer than the Docker backend it forwards `/api` to, which did not know the detail
+  events yet. That is F-024's cause seen from the other side: rebuild the stack after pulling.)
+- **Defect pinned:** `src/telemetry/client.ts` looked at the status of the MES's answer and never read its body. A
+  request whose answer is not read is not finished: the browser keeps it open and reports it as aborted when the
+  page is left, so a test that counts failed requests sees one for every post of the session.
+- **Test:** `F-029: reads the MES's answer to the end, so the request is finished and not left open` (checked that
+  it fails on its assertion without the fix).
+- **Fix:** the client reads the answer to its end, for `/api/events` and `/api/log`.
+
+### F-030: a run stopped mid-week lost that week's report
+- **Seen:** 2026-12-19, a scripted playtest of the new leaderboard against a local MES: two named players each
+  stopped a run during its second week. The leaderboard showed 2 weeks for each run; the counter of weeks played
+  said 2 in all, and sets shipped 18 against 19 + 18 on the board.
+- **Defect pinned:** a week is built (`FactoryRun.nextLot`) when it starts moving down the 3D line, and its events
+  wait in the animation until the last set leaves. `stopRun` sent the run's end, which counts the week, and threw
+  the waiting events away. Older than the leaderboard; the counter made it visible.
+- **Test:** `F-030: a week on the line when Stop is pressed is reported before the run ends, so the weeks add up`
+  (checked that it fails on its assertion: 1 week reported, the end says 2).
+- **Fix:** `stopEvents` (`src/ui/stopEvents.ts`) sends the waiting week's reports, stamped at the stop, before the
+  run's end. The bank is unchanged: as before, a week stopped part-way does not pay into it.

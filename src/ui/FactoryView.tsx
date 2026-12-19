@@ -70,6 +70,8 @@ import { makeRng, randomSeed } from '../factory/rng.ts';
 import { report } from '../telemetry/client.ts';
 import type { RunEvent } from '../telemetry/events.ts';
 import { runReviewed } from '../telemetry/detail.ts';
+import { BoardTable, loadPlayer, PlayerName } from './leaderboard.tsx';
+import { stopEvents } from './stopEvents.ts';
 import { addScore, loadSave, plantOf, storeSave, type Save, type Score } from './save.ts';
 import { cardEffects, isTradeOff, moveStation } from '../factory/floor.ts';
 import { staffShort, staffSummary } from './staffText.ts';
@@ -221,7 +223,7 @@ export function FactoryView({ active }: { active: boolean }) {
 
   function startRun() {
     const seed = randomSeed();
-    const run = new FactoryRun({ runId: crypto.randomUUID(), seed, plant: plantOf(save), rng: makeRng(seed), source: 'web', material: save.material, spec: save.spec });
+    const run = new FactoryRun({ runId: crypto.randomUUID(), seed, plant: plantOf(save), rng: makeRng(seed), source: 'web', material: save.material, spec: save.spec, player: loadPlayer() });
     runRef.current = run;
     animRef.current = null;
     report([run.start(Date.now())]);
@@ -413,8 +415,9 @@ export function FactoryView({ active }: { active: boolean }) {
   function stopRun() {
     const run = runRef.current;
     if (!run) return;
-    const e = run.stop(Date.now());
-    if (e) report([e]);
+    // The week on the line was built and is counted in the run's end: its report goes first (F-030).
+    const now = Date.now();
+    report(stopEvents(animRef.current?.events ?? null, run.stop(now), now));
     say('Run stopped by the plant manager.');
     endRun(run, lastLot?.rollingPct ?? 0);
   }
@@ -1615,7 +1618,7 @@ function Between({ save, summary, onStart, shop }: { save: Save; summary: Summar
     ['shop', '🛒 Shop'],
     ['spec', '🎛️ Build spec'],
     ['products', '📦 Products'],
-    ['scores', '🏆 Coverage & scores'],
+    ['scores', '🏆 Leaderboard & coverage'],
   ];
   return (
     <div className="between">
@@ -1666,6 +1669,7 @@ function Between({ save, summary, onStart, shop }: { save: Save; summary: Summar
           Next run: {product.icon} <b>{product.name}</b> · {route.length} stations · {money(product.margin)} a set ·{' '}
           {save.workers}/{staffNeeded(plant)} staff
         </span>
+        <PlayerName />
       </div>
       {save.workers < staffNeeded(plant) && <p className="bad small">⚠️ Short-handed for this line: hire in the shop's Staff tab.</p>}
       {/* The same workbench as during a run: one box of one size, tabs that are always there. */}
@@ -1723,10 +1727,11 @@ function Between({ save, summary, onStart, shop }: { save: Save; summary: Summar
       <Products save={save} shop={shop} />
       </div>
       <div className="dock-pane" hidden={tab !== 'scores'}>
+      <BoardTable />
       <div className="between-grid">
         <Coverage save={save} />
         <div>
-          <h3>High scores</h3>
+          <h3>Your high scores</h3>
           {save.scores.length === 0 ? (
             <p className="muted">No runs yet.</p>
           ) : (

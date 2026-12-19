@@ -460,6 +460,8 @@ export class FactoryRun {
   private readonly rng: Rng;
   private readonly source: 'web' | 'tool';
   private readonly toolId: string | undefined;
+  /** The player's leaderboard name, when they gave one. */
+  private readonly player: string | undefined;
   private picked: KaizenId[] = [];
   private lots: LotResult[] = [];
   private ended: RunEndReason | null = null;
@@ -474,8 +476,9 @@ export class FactoryRun {
   private spec: Spec = {};
   private going: ActiveEvent[] = [];
 
-  constructor(opts: { runId: string; seed: number; plant: Plant; rng: Rng; source: 'web' | 'tool'; toolId?: string; material?: MaterialId; spec?: Spec }) {
+  constructor(opts: { runId: string; seed: number; plant: Plant; rng: Rng; source: 'web' | 'tool'; toolId?: string; material?: MaterialId; spec?: Spec; player?: string }) {
     this.runId = opts.runId;
+    this.player = opts.player || undefined;
     this.seed = opts.seed;
     this.plant = copyPlant(opts.plant);
     this.rng = opts.rng;
@@ -682,7 +685,7 @@ export class FactoryRun {
     this.reportedRoute = route.join();
     return {
       type: 'RUN_STARTED', runId: this.runId, seed: this.seed, source: this.source, toolId: this.toolId, upgradeLevels,
-      product: this.plant.product, route, at,
+      product: this.plant.product, route, ...(this.player ? { player: this.player } : {}), at,
     };
   }
 

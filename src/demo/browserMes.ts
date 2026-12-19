@@ -102,6 +102,8 @@ export class BrowserMes {
     if (path === '/api/log' && method === 'POST') return { status: 200, body: { accepted: 0 } };
     if (path === '/api/dashboard' && method === 'GET') return { status: 200, body: await this.store.dashboard() };
     if (path === '/api/analytics' && method === 'GET') return { status: 200, body: await this.store.analytics() };
+    // This browser's own record: its plant's lines and whoever played here.
+    if (path === '/api/leaderboard' && method === 'GET') return { status: 200, body: { ...(await this.store.leaderboard()), scope: 'browser' } };
     // Remote commands go to lines over HSMS: there is no HSMS host in a browser.
     if (/^\/api\/tools\//.test(path)) return { status: 503, body: { error: 'no_host' } };
     return { status: 404, body: { error: 'not_found' } };
@@ -111,15 +113,36 @@ export class BrowserMes {
 /**
  * Sends every request for /api/... to the MES in this page and leaves the rest to the network.
  * Returns the function that puts the real fetch back.
+ *
+ * With `globalMes` (the address of a real MES that allows this site, see CORS_ORIGIN in server/main.ts) the
+ * counter and the leaderboard are everyone's: the player's events are sent there as well as kept here, and the
+ * leaderboard is read from there. When it does not answer, the page's own leaderboard is shown instead.
  */
-export function routeApiTo(mes: BrowserMes, target: { fetch: typeof fetch } = globalThis): () => void {
+export function routeApiTo(mes: BrowserMes, target: { fetch: typeof fetch } = globalThis, globalMes = ''): () => void {
   const real = target.fetch;
+  const remote = globalMes.replace(/\/+$/, '');
   target.fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     const path = url.startsWith('/') ? url.split(/[?#]/)[0] : new URL(url).pathname;
     if (!path.startsWith('/api/')) return real.call(target, input, init);
     const method = (init?.method ?? (typeof input === 'object' && 'method' in input ? input.method : 'GET')).toUpperCase();
-    const answer = await mes.handle(method, path, typeof init?.body === 'string' ? init.body : undefined);
+    const body = typeof init?.body === 'string' ? init.body : undefined;
+    if (remote && path === '/api/leaderboard' && method === 'GET') {
+      try {
+        const res = await real.call(target, `${remote}/api/leaderboard`, { signal: AbortSignal.timeout(5000) });
+        if (res.ok) return res;
+      } catch {
+        // The shared MES is away: fall through to this page's own.
+      }
+    }
+    const answer = await mes.handle(method, path, body);
+    // What this page accepted goes to the shared MES too. Play never waits on it, and its answer is read to the end (F-029).
+    if (remote && path === '/api/events' && method === 'POST' && answer.status === 200) {
+      void real
+        .call(target, `${remote}/api/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: true })
+        .then((res) => res.arrayBuffer())
+        .catch(() => {});
+    }
     return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
   };
   return () => {

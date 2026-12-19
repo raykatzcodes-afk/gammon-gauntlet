@@ -123,6 +123,7 @@ export function withRunLog(store: Store, log: RunLog): LoggedStore {
     },
     dashboard: () => store.dashboard(),
     analytics: () => store.analytics(),
+    leaderboard: () => store.leaderboard(),
     close: () => store.close(),
     tick() {
       const now = log.now();

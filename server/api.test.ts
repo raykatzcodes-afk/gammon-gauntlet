@@ -162,3 +162,35 @@ describe('MES HTTP API remote commands', () => {
     }
   });
 });
+
+describe('MES HTTP API leaderboard', () => {
+  it('answers the counter and the leaderboard, and takes a player\u2019s name with a run', async () => {
+    await post('/api/events', JSON.stringify([
+      { type: 'RUN_STARTED', runId: 'lb-1', seed: 1, source: 'web', upgradeLevels: 0, player: 'Ray', at },
+      { type: 'LOT_COMPLETED', runId: 'lb-1', lotNo: 1, sets: 10, good: 10, reworked: 0, scrapped: 0, escaped: 0, capital: 100, defects: [], cycleMs: 0, at: at + 1 },
+      { type: 'RUN_ENDED', runId: 'lb-1', reason: 'STOPPED', lots: 1, shipped: 10, capital: 100, kaizens: [], at: at + 2 },
+    ]));
+    const r = await fetch(`${base}/api/leaderboard`);
+    expect(r.status).toBe(200);
+    expect(r.headers.get('access-control-allow-origin')).toBeNull();
+    const b = (await r.json()) as { weeksPlayed: number; top: { runId: string; player: string }[] };
+    expect(b.weeksPlayed).toBeGreaterThanOrEqual(1);
+    expect(b.top.find((x) => x.runId === 'lb-1')).toMatchObject({ player: 'Ray' });
+    // A name that is not one is turned away with its run.
+    expect((await post('/api/events', JSON.stringify({ type: 'RUN_STARTED', runId: 'lb-2', seed: 1, source: 'web', upgradeLevels: 0, player: '<img src=x>', at }))).status).toBe(400);
+  });
+
+  it('lets one other site use the API only when it was told to (CORS_ORIGIN)', async () => {
+    const open = await startApi({ port: 0, store: new MemoryStore(), corsOrigin: 'https://example.github.io', log: () => {} });
+    const url = `http://127.0.0.1:${(open.address() as AddressInfo).port}`;
+    try {
+      const pre = await fetch(`${url}/api/events`, { method: 'OPTIONS' });
+      expect(pre.status).toBe(204);
+      expect(pre.headers.get('access-control-allow-origin')).toBe('https://example.github.io');
+      expect(pre.headers.get('access-control-allow-methods')).toContain('POST');
+      expect((await fetch(`${url}/api/leaderboard`)).headers.get('access-control-allow-origin')).toBe('https://example.github.io');
+    } finally {
+      await new Promise((r) => open.close(r));
+    }
+  });
+});

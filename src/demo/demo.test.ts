@@ -172,3 +172,44 @@ describe('the demo plant', () => {
     expect(((await mes.handle('GET', '/api/dashboard')).body as { kpis: { lotsCompleted: number } }).kpis.lotsCompleted).toBe(lots);
   });
 });
+
+describe('the demo leaderboard', () => {
+  it('without a shared MES, it is this browser\u2019s own: the plant\u2019s lines and whoever played here', async () => {
+    const mes = new BrowserMes();
+    await seedPlant(mes.store, NOW, 2, 30);
+    const events = aRun(8).map((e) => (e.type === 'RUN_STARTED' ? { ...e, player: 'Visitor' } : e));
+    for (let i = 0; i < events.length; i += 50) await mes.handle('POST', '/api/events', JSON.stringify(events.slice(i, i + 50)));
+    const b = (await mes.handle('GET', '/api/leaderboard')).body as { scope: string; weeksPlayed: number; players: number; top: { player: string; source: string }[] };
+    expect(b.scope).toBe('browser');
+    expect(b.weeksPlayed).toBe(events.filter((e) => e.type === 'LOT_COMPLETED').length);
+    expect(b.players).toBe(1);
+    expect(b.top.some((r) => r.player === 'Visitor')).toBe(true);
+    expect(b.top.some((r) => r.source === 'tool')).toBe(true);
+  });
+
+  it('with a shared MES, the player\u2019s events go there too and its leaderboard is shown; when it is away, this browser\u2019s is', async () => {
+    const sent: { url: string; body?: string }[] = [];
+    let up = true;
+    const target = {
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        sent.push({ url: String(input), body: init?.body as string | undefined });
+        if (!up) throw new TypeError('Failed to fetch');
+        return new Response(JSON.stringify({ scope: 'server', weeksPlayed: 1234, top: [] }), { status: 200 });
+      }) as typeof fetch,
+    };
+    const undo = routeApiTo(new BrowserMes(), target, 'https://mes.example.org/');
+    const events = aRun(9).slice(0, 5);
+    expect((await target.fetch('/api/events', { method: 'POST', body: JSON.stringify(events) })).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sent.map((s) => s.url)).toEqual(['https://mes.example.org/api/events']);
+    expect(JSON.parse(sent[0].body!)).toHaveLength(5);
+    expect(await (await target.fetch('/api/leaderboard')).json()).toMatchObject({ scope: 'server', weeksPlayed: 1234 });
+    up = false;
+    expect(await (await target.fetch('/api/leaderboard')).json()).toMatchObject({ scope: 'browser' });
+    // A bad batch stays here: nothing is sent on.
+    const before = sent.length;
+    expect((await target.fetch('/api/events', { method: 'POST', body: '{nope' })).status).toBe(400);
+    expect(sent.length).toBe(before);
+    undo();
+  });
+});

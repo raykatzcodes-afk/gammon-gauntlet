@@ -26,7 +26,7 @@ import {
   stationYields,
   type Dashboard,
   type RunRow,
-  type Store, LEVEL_BAND, RUN_BAND, THROUGHPUT_MINUTES, bucketFor, RUN_HISTORY, STATION_TREND } from './store.ts';
+  type Store, type Leaderboard, LEADERBOARD_SIZE, LEVEL_BAND, RUN_BAND, THROUGHPUT_MINUTES, bucketFor, RUN_HISTORY, STATION_TREND } from './store.ts';
 
 const time = (ms: number) => new Date(ms);
 const num = (v: unknown) => Number(v ?? 0);
@@ -222,8 +222,8 @@ export class MariaDbStore implements Store {
       case 'RUN_STARTED': {
         const { product, route } = withRoute(e);
         await pool.execute(
-          `INSERT IGNORE INTO runs (run_id, source, tool_id, seed, upgrade_levels, product, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          [e.runId, e.source, e.toolId ?? null, e.seed, e.upgradeLevels, product, time(e.at)],
+          `INSERT IGNORE INTO runs (run_id, source, tool_id, seed, upgrade_levels, product, player, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [e.runId, e.source, e.toolId ?? null, e.seed, e.upgradeLevels, product, e.player ?? '', time(e.at)],
         );
         if (route.length) {
           await pool.query(
@@ -497,6 +497,34 @@ export class MariaDbStore implements Store {
         })),
         lines: lines.map((l) => ({ toolId: String(l.tool_id), runs: num(l.runs), shipped: num(l.shipped), capital: num(l.capital) })),
       },
+    };
+  }
+
+  async leaderboard(): Promise<Leaderboard> {
+    const weeks = await this.rows(
+      `SELECT r.source AS source, COUNT(*) AS weeks, SUM(l.good + l.reworked) AS shipped
+       FROM lots l JOIN runs r ON r.run_id = l.run_id GROUP BY r.source`,
+    );
+    const [who] = await this.rows(`SELECT SUM(source = 'web') AS runs, COUNT(DISTINCT NULLIF(player, '')) AS players FROM runs`);
+    const best = await this.rows(
+      `SELECT run_id, player, source, tool_id, product, shipped, lots, capital, started_at, ended_at
+       FROM runs WHERE status <> 'RUNNING' ORDER BY shipped DESC, started_at, run_id LIMIT ?`,
+      [LEADERBOARD_SIZE],
+    );
+    const web = weeks.find((w) => w.source === 'web');
+    const tool = weeks.find((w) => w.source === 'tool');
+    return {
+      scope: 'server',
+      weeksPlayed: num(web?.weeks),
+      weeksByLines: num(tool?.weeks),
+      runsPlayed: num(who?.runs),
+      players: num(who?.players),
+      setsShipped: num(web?.shipped),
+      top: best.map((r, i) => ({
+        rank: i + 1, runId: String(r.run_id), player: String(r.player ?? ''), source: r.source === 'tool' ? ('tool' as const) : ('web' as const),
+        toolId: r.tool_id ? String(r.tool_id) : null, product: String(r.product), shipped: num(r.shipped), lots: num(r.lots), capital: num(r.capital),
+        endedAt: new Date(r.ended_at ?? r.started_at).getTime(),
+      })),
     };
   }
 

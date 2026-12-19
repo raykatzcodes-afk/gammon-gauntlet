@@ -16,7 +16,7 @@ import {
   type Dashboard,
   type RunRow,
   type Store,
-  type Tool, investmentBands, runLengthBands, THROUGHPUT_MINUTES, bucketFor, RUN_HISTORY, STATION_TREND, type History, type Insights } from './store.ts';
+  type Tool, type Leaderboard, LEADERBOARD_SIZE, investmentBands, runLengthBands, THROUGHPUT_MINUTES, bucketFor, RUN_HISTORY, STATION_TREND, type History, type Insights } from './store.ts';
 
 export class MemoryStore implements Store {
   private runs = new Map<string, RunRow>();
@@ -29,6 +29,9 @@ export class MemoryStore implements Store {
   private alarms = new Map<string, Map<number, string>>();
   /** The detail tables, each keyed by its natural key (a resend changes nothing). */
   private detail = new Map<TableName, Map<string, Row>>(TABLE_NAMES.map((t) => [t, new Map()]));
+  /** Leaderboard names and when each run ended. */
+  private players = new Map<string, string>();
+  private endedAt = new Map<string, number>();
   /** Events received, by type. */
   private received = new Map<string, number>();
 
@@ -60,6 +63,7 @@ export class MemoryStore implements Store {
         const { product, route } = withRoute(e);
         if (!this.routes.has(e.runId)) this.routes.set(e.runId, route);
         if (this.runs.has(e.runId)) return;
+        if (e.player) this.players.set(e.runId, e.player);
         this.runs.set(e.runId, {
           runId: e.runId, source: e.source, toolId: e.toolId ?? null, status: 'RUNNING', product,
           upgradeLevels: e.upgradeLevels, lots: 0, shipped: 0, capital: 0, startedAt: e.at,
@@ -89,6 +93,7 @@ export class MemoryStore implements Store {
       case 'RUN_ENDED': {
         const run = this.run(e.runId, e.at);
         if (run.status !== 'RUNNING') return;
+        this.endedAt.set(e.runId, e.at);
         Object.assign(run, { status: e.reason, lots: e.lots, shipped: e.shipped, capital: e.capital });
         return;
       }
@@ -290,6 +295,29 @@ export class MemoryStore implements Store {
       highScores: [...finished].sort(byShipped).slice(0, HIGH_SCORES),
       insights: this.insights(runs, finished, lots),
       history: this.history(runs, finished, lots),
+    };
+  }
+
+  async leaderboard(): Promise<Leaderboard> {
+    const runs = [...this.runs.values()];
+    const source = new Map(runs.map((r) => [r.runId, r.source]));
+    const lots = [...this.lots.values()];
+    const web = lots.filter((l) => (source.get(l.runId) ?? 'web') === 'web');
+    const top = runs
+      .filter((r) => r.status !== 'RUNNING')
+      .sort((a, b) => b.shipped - a.shipped || a.startedAt - b.startedAt || a.runId.localeCompare(b.runId))
+      .slice(0, LEADERBOARD_SIZE);
+    return {
+      scope: 'server',
+      weeksPlayed: web.length,
+      weeksByLines: lots.length - web.length,
+      runsPlayed: runs.filter((r) => r.source === 'web').length,
+      players: new Set(this.players.values()).size,
+      setsShipped: web.reduce((s, l) => s + l.good + l.reworked, 0),
+      top: top.map((r, i) => ({
+        rank: i + 1, runId: r.runId, player: this.players.get(r.runId) ?? '', source: r.source, toolId: r.toolId, product: r.product,
+        shipped: r.shipped, lots: r.lots, capital: r.capital, endedAt: this.endedAt.get(r.runId) ?? r.startedAt,
+      })),
     };
   }
 

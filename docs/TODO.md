@@ -42,6 +42,15 @@ a stack for each run (`npm run stack`); the failover unit tests and the Docker d
 - [ ] Set the repository's website to the Pages address, so it shows beside the description.
 - [ ] The demo's lines are always the same three (fixed seeds). A visitor's own runs are kept in localStorage (about 1.5 MB), nowhere else.
 
+## Global leaderboard (2026-12-19)
+
+- [ ] **The demo's leaderboard is per browser until there is a public MES.** GitHub Pages serves static files only.
+      For one leaderboard for every visitor: host the MES somewhere public (Docker image as is, or `npm run server`
+      on any Node 24 host, with MariaDB for data that lasts), start it with `CORS_ORIGIN=https://raykatzcodes-afk.github.io`,
+      and set the repository variable `GLOBAL_MES_URL` to its address. The next Pages deploy then reports there.
+- [ ] A public MES takes events from anyone: add a rate limit per address and a size cap on names per hour before
+      opening it, and a way to remove a name.
+
 ## Pipelines (to look at on 2026-12-18)
 
 Failed or never run:
@@ -68,7 +77,7 @@ To improve:
       resize the shards if it is over a few minutes (300 seeds x 3 profiles take about 8 s here; `maxed` is the slow one).
 - [ ] 17 new unit areas were added in one go (30 now). Check the job count and minutes in the first GitLab run
       (docs/CI.md now estimates 94 jobs, ~114 minutes a merge).
-- [ ] The bundle budgets were raised on purpose (first load 100 to 125 kB, 220 kB for on-demand code, CSS 6 to 9 kB):
+- [ ] The bundle budgets were raised on purpose (first load 100 to 125 to 130 kB, 220 kB for on-demand code, CSS 6 to 9 to 12 kB; the last raise on 2026-12-19 for the leaderboard):
       confirm them or trim.
 - [x] PR #3 (`ci/gitlab`) is closed and PR #4 merged: `main` contains both (2026-12-18).
 
