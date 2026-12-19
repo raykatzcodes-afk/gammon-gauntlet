@@ -77,7 +77,7 @@ To improve:
       resize the shards if it is over a few minutes (300 seeds x 3 profiles take about 8 s here; `maxed` is the slow one).
 - [ ] 17 new unit areas were added in one go (30 now). Check the job count and minutes in the first GitLab run
       (docs/CI.md now estimates 94 jobs, ~114 minutes a merge).
-- [ ] The bundle budgets were raised on purpose (first load 100 to 125 to 130 kB, 220 kB for on-demand code, CSS 6 to 9 to 12 kB; the last raise on 2026-12-19 for the leaderboard):
+- [ ] The bundle budgets were raised on purpose (first load 100 to 125 to 130 kB, 220 kB for on-demand code, CSS 6 to 9 to 12 to 13 kB; the last raise on 2026-12-19, when the staff on the line met the phone layout at 12.1 kB):
       confirm them or trim.
 - [x] PR #3 (`ci/gitlab`) is closed and PR #4 merged: `main` contains both (2026-12-18).
 

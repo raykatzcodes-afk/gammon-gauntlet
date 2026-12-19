@@ -22,7 +22,7 @@ const JS_KB = Number(process.env.BUNDLE_JS_KB ?? 130);
 const LAZY_KB = Number(process.env.BUNDLE_LAZY_KB ?? 220);
 // 9 kB until the line builder (belt, parts bin, inspector, workbench tabs) added about 1 kB of styles on 2026-12-18;
 // 12 since 2026-12-19 (the analytics pages and the leaderboard took it to 11.1).
-const CSS_KB = Number(process.env.BUNDLE_CSS_KB ?? 12);
+const CSS_KB = Number(process.env.BUNDLE_CSS_KB ?? 13);
 const errors: string[] = [];
 
 if (!existsSync(join(DIST, 'index.html'))) throw new Error('dist/index.html missing: run npm run build first');
