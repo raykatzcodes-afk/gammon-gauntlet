@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { routeFor } from '../factory/content.ts';
-import { crewOnFloor, newWalker, sendTo, standSpot, STAND_BACK, stepWalker, walkWay, WALK_SPEED, MAX_SPEED, type Floor, type Spot } from './crewMotion.ts';
+import { crewOnFloor, flyStep, newWalker, orbitAt, railStep, ROBOT_LANE, ROBOT_MODE, robotsOnFloor, robotSpot, sendTo, standSpot, STAND_BACK, stepWalker, walkWay, WALK_SPEED, MAX_SPEED, type Floor, type Spot } from './crewMotion.ts';
 
 const route = routeFor('smart', ['SPI', 'AOI', 'ICT']);
 const staffing = { onSite: 6, need: 6, crew: { engineer: 2, inspector: 1, technician: 1, servicer: 2, manager: 1, hr: 1, shareholder: 1 } };
@@ -93,5 +93,69 @@ describe('people on the line as figures', () => {
     const w = sendTo(newWalker(standSpot(machine(1), 0)), to, floor);
     const moved = stepWalker(w, 0.2);
     expect(sendTo(moved, to, floor)).toBe(moved);
+  });
+});
+
+describe('robots on the line', () => {
+  const fleet = { roomba: 1, mule: 1, agv: 2, cobot: 2, tender: 1, drone: 1, segway: 1, blimp: 1, hexapod: 1, dog: 1, oht: 1, crane: 1, snake: 1, android: 2 };
+
+  it('every robot the plant owns is on the floor, at a station of the line, with a label', () => {
+    const bots = robotsOnFloor(route, fleet, new Set([2, 5]), 0);
+    expect(bots).toHaveLength(Object.values(fleet).reduce((a, b) => a + b, 0));
+    expect(new Set(bots.map((b) => b.key)).size).toBe(bots.length);
+    for (const b of bots) {
+      expect(b.at).toBeGreaterThanOrEqual(0);
+      expect(b.at).toBeLessThan(route.length);
+      expect(b.label).toContain(route[b.at].name);
+      expect(b.mode).toBe(ROBOT_MODE[b.kind]);
+    }
+    expect(robotsOnFloor([], fleet, new Set(), 0)).toEqual([]);
+    expect(robotsOnFloor(route, {}, new Set(), 0)).toEqual([]);
+  });
+
+  it('mounted arms stay on process steps and do not share one; movers go where the sets are', () => {
+    const busy = new Set([3, 9]);
+    const bots = robotsOnFloor(route, fleet, busy, 12345);
+    const arms = bots.filter((b) => b.mode === 'fixed');
+    for (const a of arms) expect(route[a.at].kind).toBe('process');
+    expect(new Set(arms.map((a) => a.at)).size).toBe(arms.length);
+    for (const b of bots.filter((x) => x.kind === 'agv' || x.kind === 'oht' || x.kind === 'crane' || x.kind === 'android')) expect(busy.has(b.at)).toBe(true);
+    for (const d of bots.filter((x) => x.kind === 'drone')) expect(route[d.at].kind).toBe('test');
+  });
+
+  it('rounds move on over time, but the same moment gives the same places', () => {
+    const at = (now: number) => robotsOnFloor(route, fleet, new Set(), now).map((b) => b.at).join();
+    expect(at(1000)).toBe(at(1000));
+    expect(at(0)).not.toBe(at(60_000));
+  });
+
+  it('ground robots keep to their lane, clear of the machines and the people behind them', () => {
+    const m = machine(4);
+    for (let n = 0; n < 4; n++) {
+      const s = robotSpot(m, 'ground', n);
+      expect(s.z).toBeCloseTo(m.z - ROBOT_LANE);
+      expect(onMachine(s, 16)).toBe(false);
+    }
+    expect(robotSpot(m, 'ground', 1).x).not.toBe(robotSpot(m, 'ground', 2).x);
+  });
+
+  it('a circling robot stays on its circle round the machine', () => {
+    const m = machine(2);
+    for (const t of [0, 1.3, 7, 40]) expect(Math.hypot(orbitAt(m, t, 0.4).x - m.x, orbitAt(m, t, 0.4).z - m.z)).toBeCloseTo(0.9);
+    expect(orbitAt(m, 1, 0)).not.toEqual(orbitAt(m, 2, 0));
+  });
+
+  it('flying goes straight at its speed and stops on the spot; a rail moves along the line', () => {
+    let w = newWalker({ x: 0, z: 0 });
+    for (let i = 0; i < 10; i++) w = flyStep(w, { x: 10, z: 0 }, 0.1, 4);
+    expect(w.x).toBeCloseTo(4);
+    expect(w.moving).toBe(true);
+    for (let i = 0; i < 40; i++) w = flyStep(w, { x: 10, z: 0 }, 0.1, 4);
+    expect(w).toMatchObject({ x: 10, z: 0, moving: false });
+    let r = { s: 2, moving: true };
+    for (let i = 0; i < 5; i++) r = railStep(r.s, 0, 0.1, 3);
+    expect(r.s).toBeCloseTo(0.5);
+    for (let i = 0; i < 5; i++) r = railStep(r.s, 0, 0.1, 3);
+    expect(r).toEqual({ s: 0, moving: false });
   });
 });

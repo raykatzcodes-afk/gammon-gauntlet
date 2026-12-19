@@ -31,6 +31,7 @@ import {
   type Station, type StationId, type WorkshopId,
 } from './content.ts';
 import { pick, type Rng } from './rng.ts';
+import { BASE_POWER, BROWNOUT, MODULE, type LineModule, type ModuleFx, type ModuleId } from './modules.ts';
 import type { RunEvent } from '../telemetry/events.ts';
 import { lotDetail, plantItems, plantReported, specOf } from '../telemetry/detail.ts';
 
@@ -53,6 +54,12 @@ export interface Plant {
   crew?: Crew;
   /** Robots owned, by kind. */
   robots?: Fleet;
+  /** Line modules bought (modules.ts). */
+  modules?: readonly ModuleId[];
+  /** The modules in the line's tool slots, in slot order (at most `slots`). */
+  fitted?: readonly ModuleId[];
+  /** Tool slots on the line (missing = START_SLOTS). */
+  slots?: number;
 }
 
 function copyPlant(p: Plant): Plant {
@@ -60,11 +67,49 @@ function copyPlant(p: Plant): Plant {
     product: p.product, levels: { ...p.levels }, installed: [...p.installed], mk: { ...p.mk }, workers: p.workers,
     materials: p.materials ? [...p.materials] : undefined, giga: p.giga ? [...p.giga] : undefined,
     options: p.options ? [...p.options] : undefined, crew: { ...p.crew }, robots: { ...p.robots },
+    modules: p.modules ? [...p.modules] : undefined, fitted: p.fitted ? [...p.fitted] : undefined, slots: p.slots,
   };
 }
 
 const gigasOf = (plant: Plant): Giga[] => (plant.giga ?? []).map((g) => GIGA[g]);
 const gigaProd = (plant: Plant, f: (g: Giga) => number | undefined) => gigasOf(plant).reduce((p, g) => p * (f(g) ?? 1), 1);
+
+/** A module in a slot, and whether it works: one that needs a layer of the software stack under it does nothing without it. */
+export interface Fitted {
+  module: LineModule;
+  /** Its slot (0 = the first). */
+  slot: number;
+  active: boolean;
+}
+
+/** The modules in the line's slots, and which of them work. */
+export function fittedOf(plant: Plant): Fitted[] {
+  const list = (plant.fitted ?? []).map((id) => MODULE[id]).filter((x): x is LineModule => !!x);
+  const groups = new Set(list.map((x) => x.group).filter((g) => g));
+  // A layer only counts when it works itself: an ERP needs an MES that has its host.
+  const works = (x: LineModule, seen = 0): boolean => {
+    if (!x.needs) return true;
+    if (seen > 4 || !groups.has(x.needs)) return false;
+    const under = list.find((y) => y.group === x.needs);
+    return !!under && works(under, seen + 1);
+  };
+  return list.map((module, slot) => ({ module, slot, active: works(module) }));
+}
+
+/** Power the line's modules draw and what the plant can supply, in ⚡. Over the supply, the line browns out. */
+export function powerOf(plant: Plant): { supply: number; draw: number; over: number } {
+  const fitted = fittedOf(plant);
+  const supply = BASE_POWER + fitted.reduce((s, f) => s + (f.active && (f.module.power ?? 0) < 0 ? -f.module.power! : 0), 0);
+  const draw = fitted.reduce((s, f) => s + Math.max(0, f.module.power ?? 0), 0);
+  return { supply, draw, over: Math.max(0, draw - supply) };
+}
+
+/** The effects of the working modules, and of every robot that has some (once per robot owned). */
+const moduleFx = (plant: Plant): ModuleFx[] => [
+  ...fittedOf(plant).filter((f) => f.active).map((f) => f.module),
+  ...ROBOTS.flatMap((r) => (r.fx ? Array.from({ length: plant.robots?.[r.id] ?? 0 }, () => r.fx as ModuleFx) : [])),
+];
+const fxProd = (plant: Plant, f: (x: ModuleFx) => number | undefined) => moduleFx(plant).reduce((p, x) => p * (f(x) ?? 1), 1);
 
 export const CLASSIC_PLANT: Plant = { product: 'classic', levels: {}, installed: [] };
 
@@ -113,7 +158,8 @@ export function staffNeed(route: readonly Station[], plant: Plant): number {
   const raw = route.reduce((s, st) => s + (st.kind === 'process' ? STAFF.perProcess : st.kind === 'test' ? STAFF.perTest : STAFF.perAid), 0);
   const steps = mkSteps(route, plant);
   // Each cobot arm takes over one operator's station.
-  return Math.max(1, Math.ceil(raw * Math.max(0.4, 1 - STAFF.mkSaving * steps) * gigaProd(plant, (g) => g.staffMult)) - (plant.robots?.cobot ?? 0));
+  const modules = moduleFx(plant).reduce((s, x) => s + (x.staff ?? 0), 0);
+  return Math.max(1, Math.ceil(raw * Math.max(0.4, 1 - STAFF.mkSaving * steps) * gigaProd(plant, (g) => g.staffMult)) - (plant.robots?.cobot ?? 0) + modules);
 }
 
 /** One line of a set's cost: the board stock or the parts used at a station. */
@@ -161,11 +207,13 @@ export interface Line {
   /** Operators: needed by the line, on the payroll, and in this week (flu keeps some at home). */
   staff: { need: number; workers: number; onSite: number };
   /** Wages of everyone, and robot upkeep, inside `wages`. */
-  payroll: { operators: number; crew: number; robots: number };
+  payroll: { operators: number; crew: number; robots: number; modules: number };
+  /** The line modules in the slots (which work), their power and the brownout when they draw more than the plant supplies. */
+  modules: { fitted: { id: ModuleId; slot: number; active: boolean }[]; power: { supply: number; draw: number; over: number } };
   /** Weeks of wear taken off a station by servicing it (see FactoryRun.service). */
   serviced?: Partial<Record<StationId, number>>;
   /** Where this week's sets per week come from, as factors on the base lot. */
-  throughput: { base: number; material: number; automation: number; staffing: number; events: number; giga: number };
+  throughput: { base: number; material: number; automation: number; staffing: number; events: number; giga: number; modules: number };
 }
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
@@ -174,7 +222,15 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
   const lv = (id: keyof Levels) => plant.levels[id] ?? 0;
   const product = PRODUCT[plant.product];
   const route = routeFor(plant.product, plant.installed, week.material);
-  const cards = kaizens.map((k) => KAIZEN[k]);
+  // Upgrade cards and the working line modules act the same way on the line.
+  const fitted = fittedOf(plant);
+  const power = powerOf(plant);
+  const cards: Pick<ModuleFx, 'cut' | 'detect' | 'classDetect' | 'rework' | 'marginMult' | 'returnMult' | 'lotSize' | 'shutdown'>[] = [
+    ...kaizens.map((k) => KAIZEN[k]),
+    ...moduleFx(plant),
+  ];
+  const fxp = (f: (x: ModuleFx) => number | undefined) => fxProd(plant, f);
+  const brownout = { lot: BROWNOUT.lot ** power.over, defects: BROWNOUT.defects ** power.over };
   const onRoute = new Set(route.map((s) => s.id));
   const material = MATERIAL[week.material];
   const evs = week.events.map((e) => ({ ...e, def: EVENT[e.id] }));
@@ -214,7 +270,7 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
     if (ws) x *= MK_DEFECTS ** (mkOf(plant, ws.id) - 1);
     if (s.area === 'WOOD' && s.kind === 'process' && !pickAt.has(s.id)) x *= material.boardDefects;
     x *= pickAt.get(s.id)?.defects ?? 1;
-    if (s.kind === 'process') x *= staff.defects * processCut;
+    if (s.kind === 'process') x *= staff.defects * processCut * brownout.defects;
     if (s.id === 'SAND' || s.id === 'PAINT' || s.id === 'FINISH') x *= dustCut;
     for (const e of evs) {
       if (e.def.allDefects && s.kind === 'process') x *= e.def.allDefects;
@@ -248,15 +304,18 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
       allCost *
       evs.reduce((p, e) => p * (e.def.target === 'part' && e.station === s.id ? (e.def.costMult ?? 1) : 1), 1) *
       gigaProd(plant, (g) => (g.partCut && (g.partCut.all || g.partCut.stations?.includes(s.id)) ? g.partCut.mult : undefined)) *
-      0.98 ** n(bots.mule);
+      0.98 ** n(bots.mule) *
+      fxp((x) => x.partsMult);
     costs.push({ station: s.id, name: pick ? `${pick.name} (${SLOTS.find((sl) => sl.id === pick.slot)!.name.toLowerCase()})` : (s.parts ?? s.name), cost: base * mult });
   }
   costs.sort((a, b) => b.cost - a.cost);
-  const wageScale = (1 + product.tier / 2) * gigaProd(plant, (g) => g.wageMult) * evProd((d) => d.wagesMult);
+  const wageScale = (1 + product.tier / 2) * gigaProd(plant, (g) => g.wageMult) * evProd((d) => d.wagesMult) * fxp((x) => x.wageMult);
   const payroll = {
     operators: Math.round(workers * STAFF.wage * wageScale),
     crew: Math.round(ROLES.reduce((sum, r) => sum + n(crew[r.id]) * r.wage, 0) * wageScale),
     robots: ROBOTS.reduce((sum, r) => sum + n(bots[r.id]) * r.upkeep, 0),
+    // Every module in a slot costs its upkeep, working or not.
+    modules: Math.round(fitted.reduce((sum, f) => sum + (f.module.upkeep ?? 0), 0)),
   };
   const perSet = costs.reduce((sum, c) => sum + c.cost, 0);
 
@@ -286,18 +345,19 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
       Math.round(
         (BASE.lotSize + lv('lean') + sum((k) => k.lotSize)) * material.throughput * specThroughput * automation * staff.throughput *
           managerGain * botThroughput *
-          evProd((d) => d.lotMult) * gigaProd(plant, (g) => g.lotMult),
+          evProd((d) => d.lotMult) * gigaProd(plant, (g) => g.lotMult) * fxp((x) => x.lotMult) * brownout.lot,
       ),
     ),
     shutdownPct: BASE.shutdownPct + sum((k) => k.shutdown),
     warnPct: BASE.warnPct,
-    ramp: BASE.ramp * 0.96 ** lv('quality'),
+    ramp: BASE.ramp * 0.96 ** lv('quality') * fxp((x) => x.rampMult),
     material,
     materialCost: Math.round(perSet * 100) / 100,
     costs,
-    wages: payroll.operators + payroll.crew + payroll.robots,
+    wages: payroll.operators + payroll.crew + payroll.robots + payroll.modules,
     staff: { need, workers, onSite },
     payroll,
+    modules: { fitted: fitted.map((f) => ({ id: f.module.id, slot: f.slot, active: f.active })), power },
     throughput: {
       base: BASE.lotSize + lv('lean') + sum((k) => k.lotSize),
       material: material.throughput * specThroughput,
@@ -305,6 +365,7 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
       staffing: staff.throughput * managerGain * botThroughput,
       events: evProd((d) => d.lotMult),
       giga: gigaProd(plant, (g) => g.lotMult),
+      modules: fxp((x) => x.lotMult) * brownout.lot,
     },
   };
 }
@@ -777,8 +838,11 @@ export class FactoryRun {
     const process = route.filter((s) => s.kind === 'process');
     const parts = route.filter((s) => (s.cost ?? 0) > 0);
     const electronics = process.filter((s) => ELECTRONICS_AREAS.includes(s.area));
+    // Some line modules keep an event from starting at all (a firewall, a UPS...).
+    const shielded = new Set(moduleFx(this.plant).flatMap((x) => x.shield ?? []));
     const choices = EVENTS.filter((d) => {
       if (this.going.some((e) => e.id === d.id)) return false;
+      if (shielded.has(d.id)) return false;
       // A supplier only goes down when there is something to switch to.
       if (d.blocksMaterial) return usable.length >= 2;
       // Static and firmware need electronics to bite; a test gremlin needs a test station.

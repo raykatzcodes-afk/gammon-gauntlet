@@ -4,7 +4,7 @@
 // the end of a row to change rows, never through a machine) and one step of a walk.
 // No three.js here: Stage3D.tsx builds the figures and poses them, the tests check this.
 
-import type { Station, StationId } from '../factory/content.ts';
+import { ROBOT, type Fleet, type RobotId, type Station, type StationId } from '../factory/content.ts';
 import { managersAt, operatorsAt, servicersOn, staffPlan, type StaffRole, type Staffing } from './staffPlan.ts';
 
 export interface Spot {
@@ -147,11 +147,11 @@ export function turn(from: number, to: number): number {
  * the line), turning towards where they go; at the end they turn to face the machine. Never moves more than the
  * pace allows, so nobody jumps across the floor.
  */
-export function stepWalker(w: Walker, dt: number): Walker {
+export function stepWalker(w: Walker, dt: number, pace = WALK_SPEED, top = MAX_SPEED): Walker {
   let { x, z, heading, gait } = w;
   const way = [...w.way];
   let left = way.reduce((s, p, i) => s + Math.hypot(p.x - (i === 0 ? x : way[i - 1].x), p.z - (i === 0 ? z : way[i - 1].z)), 0);
-  const speed = Math.min(MAX_SPEED, Math.max(WALK_SPEED, left * 2.5));
+  const speed = Math.min(top, Math.max(pace, left * 2.5));
   let budget = speed * dt;
   let face = 0;
   while (way.length && budget > 0) {
@@ -186,4 +186,128 @@ export function sendTo(w: Walker, to: Spot, floor: Floor): Walker {
   const end = w.way.at(-1) ?? { x: w.x, z: w.z };
   if (Math.abs(end.x - to.x) < 1e-3 && Math.abs(end.z - to.z) < 1e-3) return w;
   return { ...w, way: walkWay({ x: w.x, z: w.z }, to, floor) };
+}
+
+// ---- robots ----
+// Every robot the plant owns is on the floor too. Each kind gets about in its own way:
+//   ground  along the aisles like the people, in a lane of its own behind theirs (roomba, mule, AGV, courier,
+//           dog, hexapod, android); some circle the machine they are at (cleaning, sniffing, inspecting)
+//   fly     straight over the line, above everyone (drone, blimp)
+//   rail    along the line itself, overhead (hoist pod, gantry crane)
+//   fixed   mounted at one machine (cobot arm, machine tender, snake arm)
+
+export type RobotKind = RobotId;
+export type RobotMode = 'ground' | 'fly' | 'rail' | 'fixed';
+
+export const ROBOT_MODE: Record<RobotKind, RobotMode> = {
+  roomba: 'ground', mule: 'ground', agv: 'ground', segway: 'ground', dog: 'ground', hexapod: 'ground', android: 'ground',
+  drone: 'fly', blimp: 'fly', oht: 'rail', crane: 'rail', cobot: 'fixed', tender: 'fixed', snake: 'fixed',
+};
+
+/** Robots that circle the machine they are at instead of standing at it. */
+export const ORBITS: ReadonlySet<RobotKind> = new Set(['roomba', 'dog', 'hexapod']);
+
+/** How long a robot of each kind stays at one station before it goes to the next, in ms. */
+const DWELL: Record<RobotKind, number> = {
+  roomba: 7000, mule: 3200, agv: 2600, segway: 2400, dog: 5200, hexapod: 6400, android: 1100, drone: 2200, blimp: 9000,
+  oht: 1800, crane: 2600, cobot: Infinity, tender: Infinity, snake: Infinity,
+};
+
+export interface RobotOnFloor {
+  key: string;
+  kind: RobotKind;
+  /** Which one of its kind (0, 1...). */
+  n: number;
+  at: number;
+  mode: RobotMode;
+  /** Working its station now (a set is there, or it has its own job), else passing or waiting. */
+  busy: boolean;
+  label: string;
+}
+
+/** The lane the ground robots drive in: behind the people's places, so they pass behind them. */
+export const ROBOT_LANE = 1.32;
+
+/**
+ * Where every robot is going this moment. Ground and flying robots move on through the line every so often, each
+ * starting from a different place; workers of sets (AGVs, hoists, cranes, androids) go to stations with a set on
+ * them; mounted arms are spread over the process steps and work while a set is at theirs.
+ */
+export function robotsOnFloor(route: readonly Station[], fleet: Fleet, busy: ReadonlySet<number>, now: number): RobotOnFloor[] {
+  const n = route.length;
+  const out: RobotOnFloor[] = [];
+  if (n === 0) return out;
+  const process = route.map((s, i) => [s, i] as const).filter(([s]) => s.kind === 'process').map(([, i]) => i);
+  const tests = route.map((s, i) => [s, i] as const).filter(([s]) => s.kind === 'test').map(([, i]) => i);
+  const busyList = [...busy].sort((a, b) => a - b);
+  const kinds = Object.keys(ROBOT_MODE) as RobotKind[];
+  // Mounted arms take turns over the process steps, so two never share a machine while there are machines to spare.
+  let fixedSeen = 0;
+  const fixedTotal = kinds.filter((k) => ROBOT_MODE[k] === 'fixed').reduce((s, k) => s + Math.max(0, Math.floor(fleet[k] ?? 0)), 0);
+  for (const kind of kinds) {
+    const count = Math.max(0, Math.floor(fleet[kind] ?? 0));
+    const mode = ROBOT_MODE[kind];
+    for (let k = 0; k < count; k++) {
+      const name = `${ROBOT[kind].name} ${k + 1}`;
+      if (mode === 'fixed') {
+        const pool = process.length ? process : route.map((_, i) => i);
+        const at = pool[Math.min(pool.length - 1, Math.floor(((fixedSeen++ + 0.5) * pool.length) / Math.max(1, fixedTotal)))];
+        out.push({ key: `${kind}-${k}`, kind, n: k, at, mode, busy: busy.has(at), label: `${name}: works ${route[at].name}` });
+        continue;
+      }
+      const step = Math.floor(now / DWELL[kind]);
+      // The ones that move work go where the sets are; the others make their rounds.
+      const follows = kind === 'agv' || kind === 'oht' || kind === 'crane' || kind === 'android';
+      let at: number;
+      if (follows && busyList.length) at = busyList[(step + k * 3) % busyList.length];
+      else if (kind === 'drone' && tests.length) at = tests[(step + k) % tests.length];
+      else at = (Math.floor(((k + 0.5) * n) / count) + step) % n;
+      const doing: Record<RobotKind, string> = {
+        roomba: 'cleaning round', mule: 'delivering kits to', agv: 'moving work at', segway: 'rushing parts to', dog: 'patrolling round',
+        hexapod: 'inspecting', android: 'working', drone: 'filming', blimp: 'watching over', oht: 'loading', crane: 'lifting at',
+        cobot: 'working', tender: 'tending', snake: 'reaching into',
+      };
+      out.push({ key: `${kind}-${k}`, kind, n: k, at, mode, busy: follows ? busy.has(at) : true, label: `${name}: ${doing[kind]} ${route[at].name}` });
+    }
+  }
+  return out;
+}
+
+/** A spot for a robot at a machine: ground robots in their lane, a little apart; fixed ones at the machine's front corner. */
+export function robotSpot(machine: Spot, mode: RobotMode, nth: number): Spot {
+  const side = nth === 0 ? 0 : (nth % 2 === 1 ? -1 : 1) * Math.ceil(nth / 2);
+  if (mode === 'fixed') return { x: machine.x + 0.42 - side * 0.3, z: machine.z + 0.7 };
+  if (mode === 'ground') return { x: machine.x + side * 0.45, z: machine.z - ROBOT_LANE };
+  return { x: machine.x + side * 0.35, z: machine.z + (mode === 'fly' ? -0.2 : 0) };
+}
+
+/** Where a circling robot is on its circle round a machine (Astra's orbit, with the radius kept clear of the people). */
+export function orbitAt(machine: Spot, t: number, seed: number, radius = 0.9): Spot {
+  const a = t * 0.9 + seed * 2.1;
+  return { x: machine.x + Math.cos(a) * radius, z: machine.z + Math.sin(a) * radius };
+}
+
+/** A step straight towards a point (flying), at most `speed * dt`; heading turns to face the way. */
+export function flyStep(w: Walker, to: Spot, dt: number, speed: number): Walker {
+  const dx = to.x - w.x, dz = to.z - w.z;
+  const d = Math.hypot(dx, dz);
+  const go = Math.min(d, speed * dt);
+  const moving = d > 1e-3;
+  const want = moving ? Math.atan2(dx, dz) : w.heading;
+  const turnBy = turn(w.heading, want);
+  return {
+    x: moving ? w.x + (dx / d) * go : to.x,
+    z: moving ? w.z + (dz / d) * go : to.z,
+    heading: w.heading + Math.sign(turnBy) * Math.min(Math.abs(turnBy), 6 * dt),
+    gait: w.gait + go * STRIDE,
+    way: [],
+    moving,
+  };
+}
+
+/** A step along the line (a rail over the belt): `s` is a place on the route (0 = the first station), moving towards `to`. */
+export function railStep(s: number, to: number, dt: number, perSecond = 3): { s: number; moving: boolean } {
+  const d = to - s;
+  const go = Math.min(Math.abs(d), perSecond * dt);
+  return { s: s + Math.sign(d) * go, moving: Math.abs(d) > 1e-3 };
 }

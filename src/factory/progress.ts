@@ -7,7 +7,8 @@ import {
   routeFor, upgradeCost,
   type DefectClass, type GigaId, type RobotId, type RoleId, type Levels, type MaterialId, type OptionId, type ProductId, type StationId, type UpgradeId, type WorkshopId,
 } from './content.ts';
-import { coverage, lineFor, mkOf, staffNeed, type Plant } from './sim.ts';
+import { coverage, fittedOf, lineFor, mkOf, staffNeed, type Plant } from './sim.ts';
+import { MAX_SLOTS, MODULE, MODULES, START_SLOTS, slotCost, type LineModule, type ModuleId } from './modules.ts';
 import type { Rng } from './rng.ts';
 
 /** Everything a factory owns between runs. `plant.product` is what the next run builds. */
@@ -32,6 +33,8 @@ export interface Owned {
   products: ProductId[];
   /** Materials and part options qualified at some point (restocking one costs less). */
   known?: readonly string[];
+  /** Runs finished (line modules unlock with them). */
+  runs?: number;
 }
 
 export const NEW_FACTORY: Owned = {
@@ -126,10 +129,12 @@ export type Purchase =
   | { kind: 'giga'; id: GigaId; cost: number }
   | { kind: 'crew'; id: RoleId; cost: number }
   | { kind: 'robot'; id: RobotId; cost: number }
+  | { kind: 'module'; id: ModuleId; cost: number }
+  | { kind: 'slot'; id: 'line'; cost: number }
   | { kind: 'hire'; id: 'worker'; cost: number };
 
 /** What can be bought while a run is going (it takes effect next week). Products and giga projects wait for the shutdown. */
-export const MID_RUN: readonly Purchase['kind'][] = ['level', 'station', 'mk', 'material', 'option', 'hire', 'crew', 'robot'];
+export const MID_RUN: readonly Purchase['kind'][] = ['level', 'station', 'mk', 'material', 'option', 'hire', 'crew', 'robot', 'module', 'slot'];
 
 /** A shop item on sale until the next run ends. */
 export interface Deal {
@@ -142,6 +147,79 @@ export interface Deal {
 const restock = (o: Owned, id: string, price: number) => ((o.known ?? []).includes(id) ? Math.max(10, Math.round((price * RESTOCK) / 10) * 10) : price);
 
 const topTier = (o: Owned) => Math.max(...o.products.map((p) => PRODUCT[p].tier));
+
+/** A line module is available once the plant has built its tier of product and finished enough runs. */
+export const unlocked = (o: Owned, x: LineModule) => topTier(o) >= x.unlock.tier && (o.runs ?? 0) >= x.unlock.runs;
+
+/** The modules available now, and the next ones to come (the nearest unlock first). */
+export function moduleUnlocks(o: Owned): { open: LineModule[]; next: { tier: number; runs: number; count: number } | null } {
+  const open = MODULES.filter((x) => unlocked(o, x));
+  const shut = MODULES.filter((x) => !unlocked(o, x)).sort((a, b) => a.unlock.tier - b.unlock.tier || a.unlock.runs - b.unlock.runs);
+  if (!shut.length) return { open, next: null };
+  const first = shut[0].unlock;
+  return { open, next: { ...first, count: shut.filter((x) => x.unlock.tier === first.tier && x.unlock.runs === first.runs).length } };
+}
+
+/** Tool slots on the line. */
+export const slotsOf = (plant: Plant) => plant.slots ?? START_SLOTS;
+
+/**
+ * Puts an owned module into the line's slots (at the end) or takes it out. Null when that cannot be done: not owned,
+ * no free slot, already in, or a second module of the same software layer (one ERP, one MES, one host, one BI tool).
+ */
+export function fitModule(plant: Plant, id: ModuleId, on: boolean): Plant | null {
+  const x = MODULE[id];
+  const fitted = plant.fitted ?? [];
+  if (!x || !(plant.modules ?? []).includes(id)) return null;
+  if (!on) return fitted.includes(id) ? { ...plant, fitted: fitted.filter((f) => f !== id) } : null;
+  if (fitted.includes(id) || fitted.length >= slotsOf(plant)) return null;
+  if (x.group && fitted.some((f) => MODULE[f]?.group === x.group)) return null;
+  return { ...plant, fitted: [...fitted, id] };
+}
+
+/** Swaps a module into the place of one in a slot (the other goes back to the shelf). Null when it cannot. */
+export function swapModule(plant: Plant, out: ModuleId, inn: ModuleId): Plant | null {
+  const fitted = plant.fitted ?? [];
+  const at = fitted.indexOf(out);
+  const x = MODULE[inn];
+  if (at < 0 || !x || !(plant.modules ?? []).includes(inn) || fitted.includes(inn)) return null;
+  if (x.group && fitted.some((f, i) => i !== at && MODULE[f]?.group === x.group)) return null;
+  return { ...plant, fitted: fitted.map((f, i) => (i === at ? inn : f)) };
+}
+
+/** Why a module cannot go in a slot now, or null when it can. */
+export function fitBlock(plant: Plant, id: ModuleId): string | null {
+  const x = MODULE[id];
+  const fitted = plant.fitted ?? [];
+  if (!x) return 'Unknown module';
+  if (fitted.includes(id)) return 'Already in a slot';
+  const same = x.group && fitted.find((f) => MODULE[f]?.group === x.group);
+  if (same) return `Only one of its kind: ${MODULE[same].name} is in a slot (swap them)`;
+  if (fitted.length >= slotsOf(plant)) return 'Every slot is full: take a module out, or buy another slot';
+  return null;
+}
+
+/**
+ * A headless line's view of a module: it fits in a free slot, works (has the layer it needs), keeps the power within
+ * supply, and the line's week (sets x what each clears, less wages and a price on defects) is no worse with it.
+ */
+export function worthFitting(o: Owned, id: ModuleId): boolean {
+  const plant = { ...o.plant, modules: [...(o.plant.modules ?? []), id] };
+  const after = fitModule(plant, id, true);
+  if (!after) return false;
+  const f = fittedOf(after).find((x) => x.module.id === id);
+  if (!f?.active) return false;
+  const week = (p: Plant) => {
+    const l = lineFor(p, []);
+    if (l.modules.power.over > 0) return -Infinity;
+    const defects = l.route.reduce((sum, st) => sum + st.baseDefect * (l.defectMult[st.id] ?? 1), 0);
+    return l.lotSize * (l.margin - l.materialCost) * (1 - defects) - l.wages - l.lotSize * l.returnCost * defects * (1 - l.detectBoost);
+  };
+  return week(after) >= week(o.plant);
+}
+
+/** Modules in slots that do nothing for want of the layer under them. */
+export const idleModules = (plant: Plant) => fittedOf(plant).filter((f) => !f.active).map((f) => f.module);
 
 /** List price of an item, or null when it cannot be bought right now (owned, maxed, locked). */
 export function listPrice(o: Owned, kind: Purchase['kind'], id: string): number | null {
@@ -194,6 +272,14 @@ export function listPrice(o: Owned, kind: Purchase['kind'], id: string): number 
       const have = plant.robots?.[r.id] ?? 0;
       return have >= r.max ? null : robotCost(r.id, have);
     }
+    case 'module': {
+      const x = MODULE[id];
+      return !x || !unlocked(o, x) || (plant.modules ?? []).includes(id) ? null : x.price;
+    }
+    case 'slot': {
+      const have = slotsOf(plant);
+      return have >= MAX_SLOTS ? null : slotCost(have);
+    }
     case 'hire': {
       const workers = plant.workers ?? STAFF.start;
       // Past STAFF.maxExtra times what the line needs, more hands add nothing (see staffEffect).
@@ -235,6 +321,9 @@ function catalogue(o: Owned): Purchase[] {
   for (const g of GIGAS) add('giga', g.id);
   for (const r of ROLES) add('crew', r.id);
   for (const r of ROBOTS) add('robot', r.id);
+  for (const x of MODULES) add('module', x.id);
+  // Another slot is only worth it once the ones there are full.
+  if ((o.plant.fitted ?? []).length >= slotsOf(o.plant)) add('slot', 'line');
   return out;
 }
 
@@ -280,6 +369,8 @@ export function nextPurchase(owned: Owned, bank: number): Purchase | null {
   let best: Purchase | null = null;
   for (const p of catalogue(owned)) {
     if (p.kind === 'product') continue;
+    // Line modules are trades: a line takes one only if it fits now and its week does not come out worse (F-038).
+    if (p.kind === 'module' && !worthFitting(owned, p.id)) continue;
     if (p.kind === 'level' && UPGRADE[p.id].tier > tier) continue;
     if (p.kind === 'station' && STATION[p.id].tier > tier) continue;
     if (p.kind === 'mk' && WORKSHOP[p.id].tier > tier) continue;
@@ -309,6 +400,8 @@ export function describe(p: Purchase, after: Owned): string {
     case 'crew': return `${ROLE[p.id].name.toLowerCase()} #${after.plant.crew?.[p.id]}`;
     case 'robot': return `${ROBOT[p.id].name.toLowerCase()} #${after.plant.robots?.[p.id]}`;
     case 'hire': return `worker #${after.plant.workers}`;
+    case 'module': return `line module ${MODULE[p.id].name}`;
+    case 'slot': return `tool slot #${slotsOf(after.plant)}`;
   }
 }
 
@@ -336,6 +429,13 @@ export function applyPurchase(owned: Owned, p: Purchase): Owned {
       return { ...owned, plant: { ...plant, robots: { ...plant.robots, [p.id]: (plant.robots?.[p.id] ?? 0) + 1 } } };
     case 'hire':
       return { ...owned, plant: { ...plant, workers: (plant.workers ?? STAFF.start) + 1 } };
+    case 'module': {
+      // A module bought goes straight into a free slot when it can.
+      const bought = { ...plant, modules: [...(plant.modules ?? []), p.id] };
+      return { ...owned, plant: fitModule(bought, p.id, true) ?? bought };
+    }
+    case 'slot':
+      return { ...owned, plant: { ...plant, slots: slotsOf(plant) + 1 } };
   }
 }
 

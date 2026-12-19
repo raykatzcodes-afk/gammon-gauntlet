@@ -154,7 +154,7 @@ describe('staff classes and robots', () => {
 
   it('everyone is paid every week, and robots only cost upkeep', () => {
     const l = lineFor(plant({ workers: 4, crew: { engineer: 1, manager: 1 }, robots: { roomba: 3 } }), []);
-    expect(l.payroll).toEqual({ operators: 4 * 12, crew: 20 + 24, robots: 3 * 2 });
+    expect(l.payroll).toEqual({ operators: 4 * 12, crew: 20 + 24, robots: 3 * 2, modules: 0 });
     expect(l.wages).toBe(48 + 44 + 6);
   });
 

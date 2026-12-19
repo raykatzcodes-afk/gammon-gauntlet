@@ -1029,7 +1029,9 @@ export const roleCap = (role: RoleId, stations: number) => Math.min(ROLE[role].m
 
 // ---- robots: bought by the unit, a little upkeep every week, no wages ------------
 
-export type RobotId = 'roomba' | 'agv' | 'cobot' | 'drone' | 'mule' | 'tender';
+export type RobotId =
+  | 'roomba' | 'agv' | 'cobot' | 'drone' | 'mule' | 'tender'
+  | 'segway' | 'blimp' | 'hexapod' | 'dog' | 'oht' | 'crane' | 'snake' | 'android';
 
 export interface Robot {
   id: RobotId;
@@ -1044,6 +1046,8 @@ export interface Robot {
   max: number;
   /** Lowest product tier it is sold for. */
   tier: number;
+  /** What each one does, like a line module's effects (applied once per robot owned). */
+  fx?: Pick<Kaizen, 'cut' | 'classDetect' | 'rework'> & { lotMult?: number; partsMult?: number; wageMult?: number; staff?: number; rampMult?: number; shield?: EventId[] };
 }
 
 export const ROBOTS: readonly Robot[] = [
@@ -1059,6 +1063,23 @@ export const ROBOTS: readonly Robot[] = [
     text: 'Loads and unloads the machines the same way every time: rework-proof handling, all process defects −3% each.' },
   { id: 'drone', name: 'Inspection drone', icon: '🛸', cost: 12000, growth: 1.8, upkeep: 7, max: 5, tier: 1,
     text: 'Flies the line with a camera: every test station catches 1% more each.' },
+  // The second fleet: each one does its own job on the floor, and has its own way of moving there.
+  { id: 'segway', name: 'Balancing courier', icon: '🛞', cost: 1500, growth: 1.6, upkeep: 4, max: 5, tier: 0,
+    text: 'Self-balancing on one wheel, it rushes kits from stores to the stations: parts cost −1.5% each.', fx: { partsMult: 0.985 } },
+  { id: 'blimp', name: 'Watch blimp', icon: '🎈', cost: 900, growth: 1.7, upkeep: 3, max: 3, tier: 0,
+    text: 'Floats over the line with a camera on the network racks: no crypto-mining intern, and defects climb 1% slower each.', fx: { rampMult: 0.99, shield: ['crypto_intern'] } },
+  { id: 'hexapod', name: 'Hexapod inspector', icon: '🕷️', cost: 6000, growth: 1.7, upkeep: 8, max: 4, tier: 1,
+    text: 'Six legs, a probe and a camera: it circles each machine looking for trouble. Dimension and solder tests catch 3% more each.', fx: { classDetect: { classes: ['DIM', 'SOLDER'], add: 0.03 } } },
+  { id: 'dog', name: 'Robot dog patrol', icon: '🐕', cost: 7000, growth: 1.7, upkeep: 7, max: 4, tier: 1,
+    text: 'Trots round the machines listening for bad bearings: defects climb 1.5% slower each, and it wags.', fx: { rampMult: 0.985 } },
+  { id: 'oht', name: 'Overhead hoist pod', icon: '🚡', cost: 9000, growth: 1.7, upkeep: 9, max: 6, tier: 2,
+    text: 'Rides a rail on the ceiling and lowers the work into each tool, as in a 300 mm fab: +2.5% sets a week each.', fx: { lotMult: 1.025 } },
+  { id: 'crane', name: 'Gantry crane', icon: '🏗️', cost: 15000, growth: 1.8, upkeep: 12, max: 3, tier: 2,
+    text: 'Straddles the line and lifts the heavy cases into place: assembly and packing defects −4% each, +1% sets a week.', fx: { cut: [{ stations: ['ASSY', 'PACK'], mult: 0.96 }], lotMult: 1.01 } },
+  { id: 'snake', name: 'Snake-arm robot', icon: '🐍', cost: 30000, growth: 1.8, upkeep: 15, max: 4, tier: 3,
+    text: 'Twelve joints that curl round corners into the sealed cases: case and sealing defects −5% each.', fx: { cut: [{ areas: ['CASE', 'SEAL'], mult: 0.95 }] } },
+  { id: 'android', name: 'Android line hand', icon: '🦿', cost: 40000, growth: 1.9, upkeep: 20, max: 6, tier: 3,
+    text: 'Walks to any station and works it like an operator: the line needs one operator fewer each. It charges overnight on the wage budget: wages +1% each.', fx: { staff: -1, wageMult: 1.01 } },
 ];
 
 export const ROBOT: Record<RobotId, Robot> = Object.fromEntries(ROBOTS.map((r) => [r.id, r])) as Record<RobotId, Robot>;

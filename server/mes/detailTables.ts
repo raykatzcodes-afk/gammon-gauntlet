@@ -13,6 +13,7 @@
 
 import { EVENT, STATION, type EventId } from '../../src/factory/content.ts';
 import type { DetailEvent, Flow } from '../../src/telemetry/detail.ts';
+import { MODULE } from '../../src/factory/modules.ts';
 
 export type Row = Record<string, number | string>;
 
@@ -29,7 +30,7 @@ export const TABLES = {
       'run_id', 'lot_no', 'product', 'material', 'sets', 'good', 'reworked', 'scrapped', 'escapes', 'false_fails', 'faults',
       'sales', 'warranty', 'materials_cost', 'wages', 'capital', 'price', 'unit_cost_cents', 'return_cost',
       'failure_x10', 'rolling_x10', 'warn_x10', 'shutdown_x10', 'warned', 'tripped',
-      'staff_need', 'staff_workers', 'staff_on_site', 'pay_operators', 'pay_crew', 'pay_robots',
+      'staff_need', 'staff_workers', 'staff_on_site', 'pay_operators', 'pay_crew', 'pay_robots', 'pay_modules', 'power_draw', 'power_supply',
       'tp_base', 'tp_material_pm', 'tp_automation_pm', 'tp_staffing_pm', 'tp_events_pm', 'tp_giga_pm',
       'rework_pm', 'detect_boost_pm', 'events_active', 'news', 'route_len', 'tests_on_line', 'wear_sum', 'serviced', 'completed_at',
     ],
@@ -57,6 +58,10 @@ export const TABLES = {
   lot_options: {
     pk: ['run_id', 'lot_no', 'slot'],
     cols: ['run_id', 'lot_no', 'slot', 'option_id', 'sets', 'capital', 'failures'],
+  },
+  lot_modules: {
+    pk: ['run_id', 'lot_no', 'slot'],
+    cols: ['run_id', 'lot_no', 'slot', 'module', 'cat', 'active', 'upkeep', 'power', 'sets', 'capital', 'failures'],
   },
   plant_items: {
     pk: ['run_id', 'lot_no', 'kind', 'item'],
@@ -127,7 +132,8 @@ export function rowsOf(e: DetailEvent): TableRow[] {
         failure_x10: e.failureX10, rolling_x10: e.rollingX10, warn_x10: e.warnX10, shutdown_x10: e.shutdownX10,
         warned: e.warning ? 1 : 0, tripped: e.shutdown ? 1 : 0,
         staff_need: e.staff.need, staff_workers: e.staff.workers, staff_on_site: e.staff.onSite,
-        pay_operators: e.payroll.operators, pay_crew: e.payroll.crew, pay_robots: e.payroll.robots,
+        pay_operators: e.payroll.operators, pay_crew: e.payroll.crew, pay_robots: e.payroll.robots, pay_modules: e.payroll.modules ?? 0,
+        power_draw: e.power?.draw ?? 0, power_supply: e.power?.supply ?? 0,
         tp_base: e.throughput.base, tp_material_pm: e.throughput.materialPm, tp_automation_pm: e.throughput.automationPm,
         tp_staffing_pm: e.throughput.staffingPm, tp_events_pm: e.throughput.eventsPm, tp_giga_pm: e.throughput.gigaPm,
         rework_pm: e.reworkPm, detect_boost_pm: e.detectBoostPm, events_active: e.events.length, news: e.news,
@@ -161,6 +167,13 @@ export function rowsOf(e: DetailEvent): TableRow[] {
       }
       e.maintenance.forEach((m, i) => add('lot_maintenance', { run_id: e.runId, lot_no: e.lotNo, seq: i + 1, day_no: m.day, station: m.station, kind: m.kind }));
       for (const sp of e.spec) add('lot_options', { run_id: e.runId, lot_no: e.lotNo, slot: sp.slot, option_id: sp.option, sets: e.sets, capital, failures });
+      for (const md of e.modules ?? []) {
+        const x = MODULE[md.id];
+        add('lot_modules', {
+          run_id: e.runId, lot_no: e.lotNo, slot: md.slot, module: md.id, cat: x?.cat ?? '', active: md.active ? 1 : 0,
+          upkeep: Math.round(x?.upkeep ?? 0), power: x?.power ?? 0, sets: e.sets, capital, failures,
+        });
+      }
       return out;
     }
 
@@ -233,7 +246,7 @@ const week: Key = { as: 'week', sql: `LEAST(lot_no, ${WEEK_CAP})`, js: (r) => Ma
 const LOT_SUMS = [
   'sets', 'good', 'reworked', 'scrapped', 'escapes', 'false_fails', 'faults', 'sales', 'warranty', 'materials_cost', 'wages', 'capital',
   'price', 'unit_cost_cents', 'return_cost', 'failure_x10', 'rolling_x10', 'warned', 'tripped',
-  'staff_need', 'staff_workers', 'staff_on_site', 'pay_operators', 'pay_crew', 'pay_robots',
+  'staff_need', 'staff_workers', 'staff_on_site', 'pay_operators', 'pay_crew', 'pay_robots', 'pay_modules', 'power_draw', 'power_supply',
   'tp_base', 'tp_material_pm', 'tp_automation_pm', 'tp_staffing_pm', 'tp_events_pm', 'tp_giga_pm',
   'rework_pm', 'detect_boost_pm', 'events_active', 'route_len', 'tests_on_line', 'wear_sum', 'serviced',
 ] as const;
@@ -269,6 +282,15 @@ export const ROWSETS = {
   servicingDay: { from: 'lot_maintenance', keys: ['day_no', 'kind'], sums: [] },
   actions: { from: 'maintenance_actions', keys: ['station', 'kind'], sums: ['cost'] },
   byOption: { from: 'lot_options', keys: ['slot', 'option_id'], sums: ['sets', 'capital', 'failures'] },
+  byModule: { from: 'lot_modules', keys: ['module', 'cat', 'active'], sums: ['sets', 'capital', 'failures', 'upkeep'] },
+  byModuleCat: { from: 'lot_modules', keys: ['cat'], sums: ['sets', 'capital', 'failures', 'upkeep'], runs: true },
+  // Weeks the modules drew more power than the plant supplied (a brownout) against the others.
+  byBrownout: {
+    from: 'lot_details',
+    keys: [{ as: 'brownout', sql: 'IF(power_draw > power_supply, 1, 0)', js: (r) => (n(r, 'power_draw') > n(r, 'power_supply') ? 1 : 0) }],
+    sums: LOT_SUMS,
+    runs: true,
+  },
   plant: { from: 'plant_items', keys: ['kind', 'item'], sums: ['qty'], runs: true },
   plantRuns: { from: 'plant_items', keys: [], sums: [], runs: true },
   purchasesByKind: { from: 'purchases', keys: ['kind', 'mid_run'], sums: ['cost'], runs: true },

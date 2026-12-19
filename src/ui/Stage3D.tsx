@@ -17,7 +17,11 @@ import { hasWebGL } from './webgl.ts';
 import { gridFor, phoneCols, SET_STAGES, slotsAlong, stageHeight, stagesAlong } from './stageSize.ts';
 import { usePhone } from './narrow.ts';
 import { dayOf, servicersOn, type Staffing } from './staffPlan.ts';
-import { crewOnFloor, newWalker, sendTo, standSpot, stepWalker, type OnFloor, type Walker } from './crewMotion.ts';
+import {
+  crewOnFloor, flyStep, newWalker, orbitAt, ORBITS, railStep, robotsOnFloor, robotSpot, sendTo, standSpot, stepWalker,
+  type OnFloor, type RobotOnFloor, type Walker,
+} from './crewMotion.ts';
+import { animate, makeRobot, ROBOT_SPEED, type RobotModel } from './robots3d.ts';
 import { makeFigure, pose, type Figure } from './figures3d.ts';
 import { DAY_NAMES } from '../factory/content.ts';
 
@@ -599,6 +603,11 @@ class LineScene {
   private people = new Map<string, { fig: Figure; walker: Walker; info: OnFloor; tag: HTMLElement; seed: number; tx: number; ty: number }>();
   /** The line was laid out again: everyone is put straight at their place, not walked across the new floor. */
   private crewPlaced = false;
+  /** Every robot on the floor, by its key: its model, how it is getting about, what it does, its hover tag. */
+  private bots = new Map<
+    string,
+    { model: RobotModel; walker: Walker; rail: number; blend: number; info: RobotOnFloor; tag: HTMLElement; seed: number; tx: number; ty: number }
+  >();
 
   /** Where the people's hover tags and the servicers' day panel go (a layer over the line, like the labels). */
   setStaffLayer(el: HTMLElement | null) {
@@ -619,6 +628,115 @@ class LineScene {
       p.tag.remove();
     }
     this.people.clear();
+    for (const b of this.bots.values()) {
+      this.crewGroup.remove(b.model.root);
+      b.tag.remove();
+    }
+    this.bots.clear();
+  }
+
+  /** A place along the drawn line: `s` = 0 at the first station, n - 1 at the last. */
+  private pathAt(s: number): { x: number; z: number; heading: number } {
+    const n = this.path.length - 2;
+    const c = Math.max(0, Math.min(n - 1, s));
+    const i = Math.min(n - 2, Math.floor(c));
+    const a = this.path[i + 1], b = this.path[Math.max(i + 2, 1)] ?? a;
+    const f = n < 2 ? 0 : c - i;
+    return { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f, heading: Math.atan2(b.x - a.x, b.z - a.z) };
+  }
+
+  /** The robots: each gets about its own way (crewMotion.ts robotsOnFloor) and works its station (robots3d.ts). */
+  private drawRobots(now: number, dt: number, layer: HTMLElement, busy: Set<number>, floor: { minX: number; maxX: number }, place: boolean) {
+    const fleet = this.staffing?.robots ?? {};
+    const t = now / 1000;
+    const list = robotsOnFloor(this.route, fleet, busy, this.calm ? 0 : now);
+    const nth = new Map<string, number>();
+    const seen = new Set<string>();
+    for (const info of list) {
+      seen.add(info.key);
+      const group = `${info.mode}|${info.at}`;
+      const k = nth.get(group) ?? 0;
+      nth.set(group, k + 1);
+      const m = this.path[info.at + 1];
+      const machine = { x: m.x, z: m.z };
+      const spot = robotSpot(machine, info.mode, k);
+      let b = this.bots.get(info.key);
+      if (!b) {
+        const model = makeRobot(info.kind);
+        this.crewGroup.add(model.root);
+        const tag = document.createElement('span');
+        layer.append(tag);
+        b = { model, walker: newWalker(spot), rail: info.at, blend: 0, info, tag, seed: this.bots.size + 0.37 * info.n, tx: NaN, ty: NaN };
+        this.bots.set(info.key, b);
+      }
+      b.info = info;
+      const pace = ROBOT_SPEED[info.kind];
+      let x = spot.x, z = spot.z, heading = 0, moving = false;
+      if (info.mode === 'ground') {
+        b.walker = place ? newWalker(spot) : stepWalker(sendTo(b.walker, spot, floor), dt, pace, pace * 2.5);
+        moving = b.walker.moving;
+        ({ x, z, heading } = b.walker);
+        if (ORBITS.has(info.kind)) {
+          // At its machine it goes round it (cleaning, sniffing, inspecting), easing in and out of the circle.
+          const want = !moving && info.busy ? 1 : 0;
+          b.blend += Math.sign(want - b.blend) * Math.min(Math.abs(want - b.blend), dt * 1.5);
+          if (this.calm) b.blend = want;
+          const o = orbitAt(machine, this.calm ? 0 : t, b.seed);
+          x += (o.x - x) * b.blend;
+          z += (o.z - z) * b.blend;
+          if (b.blend > 0.5) {
+            const a = t * 0.9 + b.seed * 2.1;
+            heading = Math.atan2(-Math.sin(a), Math.cos(a));
+          }
+          if (b.blend > 0.05 && !this.calm) {
+            moving = true;
+            b.walker.gait += dt * 0.9 * 0.9 * 7.5;
+          }
+        }
+      } else if (info.mode === 'fly') {
+        b.walker = place ? newWalker(spot) : flyStep(b.walker, spot, dt, pace);
+        moving = b.walker.moving;
+        ({ x, z, heading } = b.walker);
+      } else if (info.mode === 'rail') {
+        const r = place ? { s: info.at, moving: false } : railStep(b.rail, info.at, dt, pace);
+        b.rail = r.s;
+        moving = r.moving;
+        const at = this.pathAt(r.s);
+        ({ x, z } = at);
+        // Square to the belt: the crane's beam goes across it.
+        heading = at.heading;
+        b.walker = { ...b.walker, x, z, gait: b.walker.gait + (moving ? dt * pace * 7.5 : 0) };
+      } else {
+        heading = Math.atan2(machine.x - spot.x, machine.z - spot.z);
+      }
+      const root = b.model.root;
+      root.position.set(x, 0, z);
+      root.rotation.y = heading;
+      animate(b.model, { t, seed: b.seed, moving, busy: info.busy, gait: b.walker.gait, calm: this.calm });
+      if (b.model.spark) {
+        const colour = info.kind === 'agv' || info.kind === 'oht' ? GOLD : info.kind === 'snake' ? GREEN : AMBER;
+        this.burst(new THREE.Vector3(m.x, 0.5, m.z), colour, 4, 0.45);
+      }
+      const high = info.mode === 'fly' ? (info.kind === 'blimp' ? 2.9 : 1.9) : info.mode === 'rail' ? 2.2 : info.kind === 'android' ? 1.0 : 0.55;
+      const at = this.toScreen(new THREE.Vector3(x, high, z));
+      if (!(Math.abs(at.x - b.tx) <= 0.5 && Math.abs(at.y - b.ty) <= 0.5)) {
+        b.tx = at.x;
+        b.ty = at.y;
+        b.tag.style.left = `${at.x}px`;
+        b.tag.style.top = `${at.y}px`;
+      }
+      if (b.tag.title !== info.label) {
+        b.tag.className = `s3-person robot ${info.kind}`;
+        b.tag.title = info.label;
+        b.tag.setAttribute('aria-label', info.label);
+      }
+    }
+    for (const [key, b] of this.bots) {
+      if (seen.has(key)) continue;
+      this.crewGroup.remove(b.model.root);
+      b.tag.remove();
+      this.bots.delete(key);
+    }
   }
 
   /** The layer's parts: the tags over the figures, then the servicers' day. The figures themselves are in the scene. */
@@ -667,13 +785,15 @@ class LineScene {
     // A week on the line runs Monday to Friday; between weeks the servicers stand where Friday left them.
     const day = lot ? dayOf(Math.max(0, this.shown) / total) : 4;
     const clock = this.calm ? 0 : now;
-    const crew = crewOnFloor({ route: this.route, staffing: s, busy: lot ? this.busyStations() : new Set(), jobs: this.lastJobs, day, now: clock, weekOn: !!lot });
+    const busy = lot ? this.busyStations() : new Set<number>();
+    const crew = crewOnFloor({ route: this.route, staffing: s, busy, jobs: this.lastJobs, day, now: clock, weekOn: !!lot });
     this.drawDayPanel(servicersOn(this.route, s.crew.servicer ?? 0, this.lastJobs, day), day, !!lot);
 
     const xs = this.path.map((p) => p.x);
     const floor = { minX: Math.min(...xs), maxX: Math.max(...xs) };
     const place = !this.crewPlaced || this.calm;
     this.crewPlaced = true;
+    this.drawRobots(now, dt, layer, busy, floor, place);
     // People at one station stand side by side, in a fixed order (by job, then number), so nobody swaps places.
     const nth = new Map<number, number>();
     const seen = new Set<string>();

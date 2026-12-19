@@ -182,7 +182,8 @@ Phones (and any window up to 700 px wide, or a phone held sideways) get a one-co
 | **Tools & machines** | Each step's machine has three tiers: more sets, fewer defects, fewer people, new options |
 | **Plant improvements** | 13 improvements, 5 levels each, that last from run to run |
 | **Board materials**, **Parts & finishes** | The build spec: what a set costs to make, what it sells for, how hard it is to build |
-| **Staff**, **Robots** | A short-handed line makes fewer sets and more defects |
+| **Staff**, **Robots** | A short-handed line makes fewer sets and more defects. 14 robots walk, roll, fly or ride a rail on the 3D line: floor cleaners, a robot dog, a hexapod inspector, drones, a blimp, overhead hoists, a gantry crane, cobot and snake arms, androids |
+| **🧩 Line modules** (own tab) | The line starts with 3 tool slots and can have 25. 106 modules in 8 categories (patterning, etch, metrology, test, automation, ERP · MES · SECS/GEM, facilities, experimental) unlock a few at a time as you climb the products and finish runs. Every one gives something and costs something (upkeep, power, slower lots, more defects somewhere else). An ERP needs an MES under it, an MES a SECS/GEM host; big tools draw ⚡, and over the plant's supply the line browns out. Filter by category and by what you want (more sets, fewer defects, cheaper, power...); the inspector shows the line with and without it |
 | **Giga projects** (between runs only) | Big permanent projects: own sawmill, second shift, clean room, lights-out factory |
 
 Between runs you can also tool up for the next **product**: classic hardwood, then smart LED, tracked travel,

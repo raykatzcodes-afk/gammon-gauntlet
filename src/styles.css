@@ -4193,3 +4193,127 @@ button.linkish {
   border-radius: 0 8px 8px 0;
   background: var(--panel);
 }
+
+/* ---- line modules: the tool slots and their parts bin (src/ui/Modules.tsx; the line builder's shapes) ---- */
+.modbelt {
+  height: 132px;
+}
+.tile.modslot {
+  --area: var(--slot-edge);
+  width: 74px;
+  height: 108px;
+}
+.tile.modslot.empty {
+  --area: var(--accent);
+}
+.tile.modslot.locked {
+  opacity: 0.35;
+  cursor: default;
+}
+.tile.modslot.buyslot:not(:disabled) {
+  border-color: var(--accent);
+}
+.mod-filters {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+.mod-filters .bin-filter {
+  flex-wrap: wrap;
+}
+.mod-filters .n {
+  opacity: 0.7;
+  font-size: 0.7rem;
+}
+.mod-filters .sep {
+  width: 12px;
+}
+.new-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 3px;
+  border-radius: 50%;
+  background: var(--warn);
+  vertical-align: top;
+}
+.new-tag {
+  margin-right: 4px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--warn);
+  color: #1c1a10;
+  font-size: 0.62rem;
+}
+.modgrid {
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-auto-rows: 58px;
+}
+.bin-card.modcard.inslot {
+  border-style: dashed;
+  opacity: 0.75;
+}
+.bc-fx {
+  display: flex;
+  gap: 3px;
+  overflow: hidden;
+}
+.bc-fx .fx {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.64rem;
+}
+.mod-next {
+  margin: 4px 2px 0;
+}
+.mod-fx h4 {
+  margin: 8px 0 3px;
+  font-size: 0.78rem;
+}
+.mod-fx p,
+.mod-swap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+}
+.mod-diff {
+  width: 100%;
+  margin-top: 10px;
+  border-collapse: collapse;
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+}
+.mod-diff td,
+.mod-diff th {
+  padding: 2px 4px;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+}
+.mod-diff td:first-child {
+  text-align: left;
+  color: var(--muted);
+}
+.mod-diff td.good {
+  color: var(--good);
+  font-weight: 700;
+}
+.mod-diff td.bad {
+  color: var(--bad);
+  font-weight: 700;
+}
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  /* 100 modules must not make the page 10,000 px long: the list scrolls in its own box, the chips slide sideways. */
+  .modfloor .bin-grid.modgrid {
+    max-height: 55vh;
+    grid-auto-rows: 58px;
+  }
+  .mod-filters .bin-filter {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .mod-filters .bin-filter button {
+    flex: none;
+  }
+}

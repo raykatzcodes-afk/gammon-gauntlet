@@ -20,7 +20,9 @@ const DIST = join(import.meta.dirname, '..', 'dist');
 // 130 since 2026-12-19: the global counter, the name field and the leaderboard (about 1.2 kB) took it to 125.8.
 // 140 since 2026-12-19 (later): the phone layout, the holiday dialog, HR, shareholders and the machine navigation took
 // it to 132.7. The next trim is the shop's tabs, loaded when the shop opens (docs/TODO.md).
-const JS_KB = Number(process.env.BUNDLE_JS_KB ?? 140);
+// 150 since 2026-12-19: the 106 line modules (each with its effects and its joke) and 8 more robots are game rules the
+// sim needs from the first week, about 12 kB; their tab (Modules.tsx) loads later with the line builder.
+const JS_KB = Number(process.env.BUNDLE_JS_KB ?? 150);
 const LAZY_KB = Number(process.env.BUNDLE_LAZY_KB ?? 220);
 // 9 kB until the line builder (belt, parts bin, inspector, workbench tabs) added about 1 kB of styles on 2026-12-18;
 // 12 since 2026-12-19 (the analytics pages and the leaderboard took it to 11.1).

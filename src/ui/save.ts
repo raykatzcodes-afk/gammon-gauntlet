@@ -9,6 +9,7 @@ import {
 } from '../factory/content.ts';
 import type { Plant } from '../factory/sim.ts';
 import { listPrice, staffNeeded, type Deal } from '../factory/progress.ts';
+import { MAX_SLOTS, MODULE, START_SLOTS, type ModuleId } from '../factory/modules.ts';
 
 export interface Score {
   shipped: number;
@@ -50,6 +51,12 @@ export interface Save {
   robots: Fleet;
   /** Materials and part options qualified at some point: restocking one after a shutdown costs less. */
   known: string[];
+  /** Line modules bought, the ones in the line's tool slots (in slot order) and how many slots the line has. */
+  modules: ModuleId[];
+  fitted: ModuleId[];
+  slots: number;
+  /** Modules the player has seen in the bin since they unlocked (the rest wear a NEW tag). */
+  seenModules: ModuleId[];
 }
 
 const KEY = 'gammon-gauntlet-save';
@@ -57,7 +64,7 @@ export const MAX_SCORES = 10;
 export const EMPTY: Save = {
   bank: 0, levels: {}, installed: [], products: ['classic'], product: 'classic', runs: 0, scores: [], autoPick: true,
   mk: {}, workers: STAFF.start, materials: ['wood'], material: 'wood', deals: [], autoWeek: false, autoRestart: false, giga: [], options: [], spec: {},
-  crew: {}, robots: {}, known: [], stored: [],
+  crew: {}, robots: {}, known: [], stored: [], modules: [], fitted: [], slots: START_SLOTS, seenModules: [],
 };
 
 const isCount = (n: unknown) => Number.isInteger(n) && (n as number) >= 0;
@@ -66,7 +73,7 @@ const BUYABLE = new Set(SHOP_STATIONS.map((s) => s.id));
 
 export const plantOf = (s: Save): Plant => ({
   product: s.product, levels: s.levels, installed: s.installed, mk: s.mk, workers: s.workers, materials: s.materials,
-  giga: s.giga, options: s.options, crew: s.crew, robots: s.robots,
+  giga: s.giga, options: s.options, crew: s.crew, robots: s.robots, modules: s.modules, fitted: s.fitted, slots: s.slots,
 });
 const isMaterial = (m: unknown): m is MaterialId => typeof m === 'string' && (MATERIAL_IDS as readonly string[]).includes(m);
 
@@ -114,7 +121,16 @@ export function loadSave(): Save {
       const n = raw.robots?.[r.id];
       if (isCount(n) && (n as number) > 0) robots[r.id] = Math.min(r.max, n as number);
     }
+    const modules = strings(raw.modules).filter((x) => x in MODULE);
+    const slots = isCount(raw.slots) ? Math.max(START_SLOTS, Math.min(MAX_SLOTS, raw.slots as number)) : START_SLOTS;
+    // Only bought modules go in slots, one of each software layer, no more than there are slots.
+    const fitted: ModuleId[] = [];
+    for (const id of strings(raw.fitted)) {
+      const g = MODULE[id]?.group;
+      if (modules.includes(id) && fitted.length < slots && !(g && fitted.some((f) => MODULE[f].group === g))) fitted.push(id);
+    }
     const base = {
+      modules, fitted, slots, seenModules: strings(raw.seenModules).filter((x) => x in MODULE),
       crew, robots, known: strings(raw.known).filter((k) => k in OPTION || (MATERIAL_IDS as readonly string[]).includes(k)),
       bank: 0, levels, installed, products: [...new Set(products)], product, runs: 0, scores: [], autoPick: true, mk, workers, materials,
       material: 'wood' as MaterialId, deals: [], autoWeek: false, autoRestart: false, giga, options, spec,

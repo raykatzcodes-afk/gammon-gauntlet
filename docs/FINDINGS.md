@@ -68,6 +68,8 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-031 | Phones | The whole game was drawn at zoom 0.7 on a phone: the small-window fit (for the Claude app's side panel) took every screen under 980 px for one | Fixed (on `feature/mobile`) | `src/ui/stageSize.test.ts` |
 | F-032 | Game UI | The dashboard's tile style (padding, border) was written for every `.stat`, and the game's run figures are `.stat` too: extra padding on a desktop, the figures spread over a whole phone screen | Fixed (on `feature/mobile`) | `ci/checks.test.ts` |
 | F-033 | Game UI | The line builder's tiles were squeezed: an older `.slot { height: 52px }` (the station grid) also held the builder's slots, so a tile shrank to 93 of its 118 px on a desktop and to 48 px on a phone, with "Mk I" over the station's name | Fixed (on `feature/mobile`) | `ci/checks.test.ts` |
+| F-038 | Sim | With 8 more robots in the shop, the headless lines bought everything there was within 50 runs (F-003's test: "line 1: expected 0 to be greater than 0") | Fixed (on `feature/line-modules`) | `src/factory/sim.test.ts` F-003, `src/factory/modules.test.ts` F-038 |
+| F-039 | Content | Two of the 106 line modules had no cost on their card (`solar_roof`, `vibration_slab`), and the spreadsheet "host" no gain: no trade-off, so nothing to choose | Fixed (on `feature/line-modules`) | `src/factory/modules.test.ts` F-039 |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -650,3 +652,29 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
   (390 x 844): operators go from set to set on their stretch, servicers run to the day's machine and reach it within
   the day, people change rows round the end of the line. Not flagged in the running log: it is a matter of what is
   drawn, which the log cannot see.
+
+## Line modules and the robots, 2026-12-19
+
+### F-038: the headless lines ran out of things to buy once the robots were cheaper to stack
+- **Seen:** 2026-12-19, `npm test` after adding the 8 new robots (segway, blimp, hexapod, dog, overhead hoist, gantry
+  crane, snake arm, android) with effects on the line: `F-003: a headless line does not run out of things to buy within
+  50 runs` failed with "line 1: expected 0 to be greater than 0". The lines' buying strategy (`nextPurchase`) bought every
+  robot, then everything else, and had nothing left by run 50.
+- **Defect pinned:** the shop the headless lines see had no deep end any more. The fix is not to make them buy less, but
+  to give the plant somewhere to keep growing: tool slots (3 up to 25, each dearer) and 106 line modules, which a line
+  buys only when `worthFitting` says the module works, keeps the power within supply and leaves its week no worse.
+- **Tests:** F-003 (`src/factory/sim.test.ts`) counts modules left as things to buy; `F-038: a headless line fits only
+  what pays ...` (`src/factory/modules.test.ts`) checks an ERP with no MES and a power-hungry EUV scanner are refused and
+  that some module is worth fitting on a new plant. A scratch simulation showed lines filling 6 slots by run 8 and 25 by
+  run 40.
+
+### F-039: line modules without a trade-off
+- **Seen:** 2026-12-19, the new catalogue test failed on `solar_roof` and `vibration_slab` (no cost on the card) and
+  `excel_host` (no gain).
+- **Defect pinned:** the point of the modules is a choice: every one must give something and take something, and both
+  must show on its card. The solar roof and the waffle slab only gave. The spreadsheet "host" had a real gain (an MES
+  can run on it) that the card did not say, because `moduleEffects` showed only number effects.
+- **Tests:** `F-039: has about a hundred modules in every category, each with a gain and a cost on its card`.
+- **Fix:** the solar roof costs $12 a week (someone hoses the pigeons off it), the isolated slab slows the line 2%;
+  a host's card says "Lets an MES run on it", an MES's "Lets an ERP and BI run on it". Not in the running log: it is
+  content, checked by the test before it ships.

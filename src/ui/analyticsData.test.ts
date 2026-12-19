@@ -74,7 +74,7 @@ describe('the analytics pages', () => {
 
   it('show well over fifty figures, every one with a title that is its own', () => {
     expect(countFigures(sections)).toBeGreaterThanOrEqual(100);
-    expect(sections.map((s) => s.id)).toEqual(['money', 'quality', 'stations', 'materials', 'people', 'events', 'shop', 'reviews', 'data']);
+    expect(sections.map((s) => s.id)).toEqual(['money', 'quality', 'stations', 'materials', 'people', 'events', 'shop', 'modules', 'reviews', 'data']);
     const titles = sections.flatMap((s) => [...s.stats.map((x) => `${s.id}: ${x.label}`), ...s.charts.map((c) => `${s.id}: ${c.title}`)]);
     expect(new Set(titles).size).toBe(titles.length);
     for (const s of sections) {

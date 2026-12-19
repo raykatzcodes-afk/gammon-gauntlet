@@ -26,7 +26,13 @@ function season(): RunEvent[] {
   const plants = [
     { product: 'classic', levels: {}, installed: [] },
     { product: 'smart', levels: { cnc: 2 }, installed: ['SPI', 'AOI'], crew: { servicer: 2 }, robots: { roomba: 1 }, mk: { CNC: 2 } },
-    { product: 'classic', levels: { quality: 1 }, installed: ['MOIST'], materials: ['bamboo'] },
+    {
+      product: 'classic', levels: { quality: 1 }, installed: ['MOIST'], materials: ['bamboo'],
+      // Line modules: a host and an MES that work, an ERP that does (sapling needs the MES), and a big tool that browns out the line.
+      modules: ['secs_gem_host', 'homegrown_mes', 'sapling_erp', 'euv_scanner', 'ion_implant'],
+      fitted: ['secs_gem_host', 'homegrown_mes', 'sapling_erp', 'euv_scanner', 'ion_implant'],
+      slots: 5,
+    },
   ] as const;
   plants.forEach((plant, i) => {
     const run = new FactoryRun({ runId: `season-${i + 1}`, seed: 40 + i, plant: plant as never, rng: makeRng(40 + i), source: 'web' });
@@ -68,6 +74,13 @@ function suite(name: string, make: () => Promise<Store>) {
       expect(count('purchases')).toBe(3);
       expect(count('maintenance_actions')).toBe(3);
       expect(count('lot_options')).toBe(weeks.length * 6);
+      // Only the third run had modules: five a week, all working; its weeks drew 10 power against 6, a brownout.
+      const third = weeks.filter((e) => e.runId === 'season-3');
+      expect(count('lot_modules')).toBe(third.length * 5);
+      expect(once.rows.byModule.filter((r) => Number(r.active) === 1).map((r) => r.module).sort()).toEqual(['euv_scanner', 'homegrown_mes', 'ion_implant', 'sapling_erp', 'secs_gem_host']);
+      expect(once.rows.byModuleCat.map((r) => r.cat).sort()).toEqual(['etch', 'litho', 'software']);
+      expect(once.rows.byBrownout).toEqual(expect.arrayContaining([expect.objectContaining({ brownout: 1, n: third.length, runs: 1 }), expect.objectContaining({ brownout: 0, runs: 2 })]));
+      expect(Number(once.rows.totals[0].pay_modules)).toBeGreaterThan(0);
       expect(count('lot_stations')).toBeGreaterThan(weeks.length * 10);
       expect(count('plant_items')).toBeGreaterThan(5);
 
@@ -125,7 +138,7 @@ describe.skipIf(!url)('both stores (set TEST_DATABASE_URL)', () => {
 });
 
 describe('the detail tables', () => {
-  // Every migration: the detail tables began in 007, and later ones add more (009: holidays and the casino).
+  // Every migration: the detail tables began in 007, and later ones add more (009: holidays and the casino; 010: the line modules).
   const dir = join(import.meta.dirname, '..', 'db', 'migrations');
   const migration = readdirSync(dir).filter((f) => f.endsWith('.sql')).sort().map((f) => readFileSync(join(dir, f), 'utf8')).join('\n');
 
@@ -134,6 +147,10 @@ describe('the detail tables', () => {
       const m = new RegExp(`CREATE TABLE ${t} \\(([\\s\\S]*?)\\) ENGINE`).exec(migration);
       expect(m, t).not.toBeNull();
       const cols = [...m![1].matchAll(/^\s{2}([a-z_0-9]+)\s+[A-Z]/gm)].map((x) => x[1]);
+      // Later migrations add columns: ALTER TABLE t ADD COLUMN c ... AFTER b (010: the line modules).
+      for (const alter of migration.matchAll(new RegExp(`ALTER TABLE ${t}\\b([\\s\\S]*?);`, 'g'))) {
+        for (const [, c, after] of alter[1].matchAll(/ADD COLUMN ([a-z_0-9]+)[^,;]*?AFTER ([a-z_0-9]+)/g)) cols.splice(cols.indexOf(after) + 1, 0, c);
+      }
       expect(cols, t).toEqual([...TABLES[t].cols]);
       expect(m![1], t).toContain(`PRIMARY KEY (${TABLES[t].pk.join(', ')})`);
       expect(insertSql(t)).toContain(`INSERT IGNORE INTO ${t} (`);
