@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { sharedFolders, allPorts, chooseSlot, composeArgs, containerOf, describeStack, portsFor, projectOf, stackEnv, stackFor, stackName, upArgs } from './stackCore.ts';
+import { APP_SOURCES, sharedFolders, staleImages, allPorts, chooseSlot, composeArgs, containerOf, describeStack, portsFor, projectOf, stackEnv, stackFor, stackName, upArgs } from './stackCore.ts';
 
 const compose = readFileSync(join(import.meta.dirname, '..', 'docker-compose.yml'), 'utf8');
 
@@ -90,6 +90,22 @@ describe('a stack for each run', () => {
     const ci = readFileSync(join(root, '.github', 'workflows', 'ci.yml'), 'utf8');
     expect(ci.indexOf('mkdir -p shared/default/logs shared/default/backups')).toBeGreaterThan(0);
     expect(ci.indexOf('mkdir -p shared/default/logs shared/default/backups')).toBeLessThan(ci.indexOf('docker compose up -d --build'));
+  });
+
+  it('F-024: an image built before the source last changed is stale, and the stack is rebuilt instead of serving the old game', () => {
+    // 2026-12-18: the web image was built at 18:15:31Z, the workbench was committed at 20:50:32Z, and both stacks
+    // (ports 8080 and 18000) served the game without it until 00:55Z the next day. Only the dev server had it.
+    const built = Date.parse('2026-12-18T18:15:31Z');
+    const changed = Date.parse('2026-12-18T20:50:32Z');
+    expect(staleImages({ 'gammon-gauntlet:local': built, 'gammon-gauntlet-web:local': built }, changed)).toEqual(['gammon-gauntlet:local', 'gammon-gauntlet-web:local']);
+    // One rebuilt, one not; an image that was never built counts too.
+    expect(staleImages({ 'gammon-gauntlet:local': changed + 1000, 'gammon-gauntlet-web:local': built }, changed)).toEqual(['gammon-gauntlet-web:local']);
+    expect(staleImages({ 'gammon-gauntlet:local': undefined, 'gammon-gauntlet-web:local': changed + 1000 }, changed)).toEqual(['gammon-gauntlet:local']);
+    expect(staleImages({ 'gammon-gauntlet:local': changed + 1000, 'gammon-gauntlet-web:local': changed + 1000 }, changed)).toEqual([]);
+    // The front end is among what is watched, and `up` asks before it starts Docker.
+    expect(APP_SOURCES).toContain('src');
+    const tool = readFileSync(join(import.meta.dirname, 'stack.ts'), 'utf8');
+    expect(tool).toMatch(/staleImages\(/);
   });
 
   it('says where everything is', () => {
