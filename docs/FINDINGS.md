@@ -65,6 +65,8 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-028 | Dashboard | The eight headline figures at the top of the MES dashboard were squashed into 86 px boxes with their text overlapping: they wore the line builder's `tile` class | Fixed (on `feature/factory-floor-overhaul`) | `ci/checks.test.ts` |
 | F-029 | Game client | A playtest bot counted 38 posts to `/api/events` as failed (`ERR_ABORTED`) though the MES had answered all of them 200: the game never read the answers, so the requests stayed open until the page went away | Fixed (on `feature/global-leaderboard`) | `src/telemetry/client.test.ts` |
 | F-030 | Game client | A run stopped during a week: the run's end counted that week (weeks, sets shipped, profit), but the week's own report was never sent, so the MES's weeks did not add up to its runs | Fixed (on `feature/global-leaderboard`) | `src/ui/stopEvents.test.ts` |
+| F-031 | Phones | The whole game was drawn at zoom 0.7 on a phone: the small-window fit (for the Claude app's side panel) took every screen under 980 px for one | Fixed (on `feature/mobile`) | `src/ui/stageSize.test.ts` |
+| F-032 | Game UI | The dashboard's tile style (padding, border) was written for every `.stat`, and the game's run figures are `.stat` too: extra padding on a desktop, the figures spread over a whole phone screen | Fixed (on `feature/mobile`) | `ci/checks.test.ts` |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -545,3 +547,22 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
   (checked that it fails on its assertion: 1 week reported, the end says 2).
 - **Fix:** `stopEvents` (`src/ui/stopEvents.ts`) sends the waiting week's reports, stamped at the stop, before the
   run's end. The bank is unchanged: as before, a week stopped part-way does not pay into it.
+
+## The game on a phone, 2026-12-19
+
+### F-031: phones got the small-window zoom
+- **Seen:** the live demo on an emulated iPhone 13 (390 x 664): `.app` had `zoom: 0.7`, so text and buttons were
+  70% of their size, on the one kind of screen that needs them full size.
+- **Defect pinned:** `src/ui/fit.ts` scales the app to fit windows under 980 x 820 (for the Claude app's side panel,
+  F-022), down to 70%. A phone is such a window.
+- **Test:** `F-031: a touch screen is never scaled down, however tall the page is` (failed on its assertion: 0.7).
+- **Fix:** a touch screen (`pointer: coarse`) is never scaled; it scrolls. A small window with a mouse is fitted as before.
+
+### F-032: the dashboard's tile style leaked onto the game's run figures
+- **Seen:** same phone: the run's figures (week, material, sets shipped, bank) filled most of a screen, each with a
+  large gap around it.
+- **Defect pinned:** F-028 renamed the dashboard's tiles to `stat` and gave `.stat` a padding and a border, but the
+  game's run figures were already `.stat`. On a desktop it only added padding.
+- **Test:** `F-032: the dashboard's figure tiles are styled under .dash, so the game's run figures keep their own
+  look` (failed on its assertion before the fix).
+- **Fix:** the tile rules are `.dash .stat`.

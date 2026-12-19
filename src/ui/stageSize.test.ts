@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MATERIALS, PRODUCTS, SHOP_STATIONS, routeFor } from '../factory/content.ts';
 import src from './Set3D.tsx?raw';
-import { gridFor, SET_STAGES, setCanvasSize, shownRoute, slotsAlong, stageHeight, stagesAlong, terminalStartsOpen } from './stageSize.ts';
+import { gridFor, PHONE_COLS, SET_STAGES, setCanvasSize, shownRoute, slotsAlong, stageHeight, stagesAlong, terminalStartsOpen } from './stageSize.ts';
 
 describe('the set taking shape along the line', () => {
   it('a walnut classic set goes through every stage, raw stock to boxed, in order', () => {
@@ -107,5 +107,28 @@ describe('the line builder while a run is going', () => {
     expect(less.map((s) => s.id)).toEqual(now.map((s) => s.id));
     // Nothing changed: the same line.
     expect(shownRoute(week, week).map((s) => s.id)).toEqual(week.map((s) => s.id));
+  });
+});
+
+describe('the game on a phone', () => {
+  it('F-031: a touch screen is never scaled down, however tall the page is', async () => {
+    // 2026-12-19, the demo on an iPhone 13 (390 x 664): the whole game was drawn at zoom 0.7, the floor for a small
+    // window, so text and buttons were 70% of their size on the one kind of screen that needs them full size.
+    const { zoomFor } = await import('./fit.ts');
+    expect(zoomFor(390, 664, 2900, 0.7, true)).toBe(1);
+    expect(zoomFor(820, 1180, 2900, 0.7, true)).toBe(1);
+    // A small window with a mouse (the Claude app's side panel) is still fitted as before.
+    expect(zoomFor(600, 800, 1000, 0.7, false)).toBe(0.8);
+  });
+
+  it('on a narrow screen the 3D line snakes in short rows, and the stage grows with them', () => {
+    expect(gridFor(15, PHONE_COLS)).toEqual({ cols: 6, rows: 3 });
+    expect(gridFor(4, PHONE_COLS)).toEqual({ cols: 4, rows: 1 });
+    expect(gridFor(40, PHONE_COLS)).toEqual({ cols: 6, rows: 7 });
+    // On a wide screen nothing changes.
+    expect(gridFor(15)).toEqual({ cols: 15, rows: 1 });
+    expect(stageHeight(15, true)).toBeGreaterThan(stageHeight(4, true));
+    expect(stageHeight(40, true)).toBeLessThanOrEqual(640);
+    expect(stageHeight(15)).toBe(stageHeight(15, false));
   });
 });

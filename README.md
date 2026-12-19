@@ -6,7 +6,8 @@ upgrade loop and high scores on top. You do not play much: press **Go** and watc
 ## ▶ Play it now
 
 **[raykatzcodes-afk.github.io/gammon-gauntlet](https://raykatzcodes-afk.github.io/gammon-gauntlet/)**: opens in your
-browser, nothing to install. Press **Go**.
+browser, nothing to install. Press **Go**. It works on a phone too (one column, taps instead of drag and drop), and
+**Add to Home Screen** installs it like an app.
 
 | In the first minute | Where |
 |---|---|

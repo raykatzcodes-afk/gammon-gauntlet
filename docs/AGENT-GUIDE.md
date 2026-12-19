@@ -97,6 +97,13 @@ Ask the MES directly instead of reading the screen when you can: `GET /api/healt
 `/api/analytics`, `/api/leaderboard`. `POST /api/events` takes a JSON array of up to 50 events (see
 `src/telemetry/events.ts` and `detail.ts` for every field). With `npm run server` these are on port 8080.
 
+### On a phone
+
+Screens up to 700 px wide get the phone layout (`PHONE_WIDTH` in `src/ui/stageSize.ts`, the `@media (max-width:
+700px)` block at the end of `src/styles.css`): one column, the 3D line in rows of 6, the terminal hidden. On a touch
+screen nothing is draggable: tap a parts-bin card, then **Install** in the inspector (`.floor-inspect button`). Test
+it with Playwright's `devices['iPhone 13']` and `locator.tap()`.
+
 ## 5. Where things are
 
 | Path | What |

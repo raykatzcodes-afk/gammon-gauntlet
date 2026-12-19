@@ -3,14 +3,21 @@
 
 import { STATIONS, type Station } from '../factory/content.ts';
 
-/** Stations per row and rows, for a route this long: one row while it fits, then a snake. */
-export function gridFor(n: number): { cols: number; rows: number } {
-  const cols = n <= 16 ? Math.max(1, n) : Math.max(12, Math.ceil(Math.sqrt(n * 3.4)));
+/** At most this many stations in a row on a phone: a longer row draws each station too small to see or tap. */
+export const PHONE_COLS = 6;
+/** Screens at most this wide get the phone layout (the stylesheet's phone rules use the same width). */
+export const PHONE_WIDTH = 700;
+
+/** Stations per row and rows, for a route this long: one row while it fits, then a snake. `maxCols` caps a row. */
+export function gridFor(n: number, maxCols = Infinity): { cols: number; rows: number } {
+  const wide = n <= 16 ? Math.max(1, n) : Math.max(12, Math.ceil(Math.sqrt(n * 3.4)));
+  const cols = Math.max(1, Math.min(wide, maxCols));
   return { cols, rows: Math.max(1, Math.ceil(n / cols)) };
 }
 
-/** Height of the stage for a route, in px: it only changes when the number of rows does. */
-export const stageHeight = (n: number) => Math.min(620, 230 + gridFor(n).rows * 80);
+/** Height of the stage for a route, in px: it only changes when the number of rows does. A phone's rows are short, so more of them fit. */
+export const stageHeight = (n: number, narrow = false) =>
+  narrow ? Math.min(640, 150 + gridFor(n, PHONE_COLS).rows * 95) : Math.min(620, 230 + gridFor(n).rows * 80);
 
 /** What a set looks like as it goes down the line: from raw stock to a boxed set, in the order it happens. */
 export const SET_STAGES = ['Raw stock', 'Blank', 'Routed', 'Carved', 'Points painted', 'Lacquered', 'Pieces added', 'Hardware fitted', 'Lined', 'Closed case', 'Boxed'] as const;

@@ -113,4 +113,15 @@ describe('git hygiene', () => {
     const worn = [...new Set([...classes('DashboardView.tsx'), ...classes('Analytics.tsx')])].filter((c) => builder.includes(c));
     expect(worn).toEqual([]);
   });
+
+  it('F-032: the dashboard\u2019s figure tiles are styled under .dash, so the game\u2019s run figures keep their own look', async () => {
+    // 2026-12-19, the game on an iPhone 13: the run's figures (week, sets shipped, bank...) were spread over a whole
+    // screen. The dashboard's tiles (class "stat", F-028) had their padding and border in a rule for every ".stat",
+    // and the game's run figures are ".stat" too.
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const css = readFileSync(join(import.meta.dirname, '..', 'src', 'styles.css'), 'utf8').replace(/\r\n/g, '\n');
+    expect(css).not.toMatch(/^\.stat \{[^}]*padding/m);
+    expect(css).toMatch(/^\.dash \.stat \{[^}]*padding/m);
+  });
 });

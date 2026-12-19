@@ -3305,7 +3305,8 @@ button.linkish {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.stat {
+/* Under .dash: the game's run figures are .stat too, and must not get a tile's padding and border (F-032). */
+.dash .stat {
   display: grid;
   gap: 2px;
   background: var(--surface-1);
@@ -3314,7 +3315,7 @@ button.linkish {
   border-radius: 10px;
   padding: 14px 16px;
 }
-.stat .tile-value {
+.dash .stat .tile-value {
   font-size: 26px;
   font-variant-numeric: tabular-nums;
 }
@@ -3704,4 +3705,247 @@ button.linkish {
 }
 .scores .you {
   color: var(--accent);
+}
+/* The intro's short version and its button show on phones only (below). */
+.intro-lead,
+.intro-more {
+  display: none;
+}
+
+/* ---- phones (src/ui/stageSize.ts PHONE_WIDTH): one column, full-size text, taps instead of drags ---- */
+@media (max-width: 700px) {
+  .app {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  /* Header: the title and the theme on one line, the two big tabs across the width, then the counter and the source link. */
+  .top {
+    gap: 6px 8px;
+  }
+  .top h1 {
+    flex: 1 1 auto;
+    order: 1;
+  }
+  .theme-picker {
+    order: 2;
+  }
+  .tabs {
+    order: 3;
+    flex: 1 0 100%;
+  }
+  .tabs button {
+    flex: 1;
+  }
+  .global-count {
+    order: 4;
+  }
+  .repo-link {
+    order: 5;
+  }
+  h1 {
+    font-size: 1.1rem;
+  }
+  h1 .sub {
+    display: none;
+  }
+  .tabs button {
+    padding: 8px 12px;
+    font-size: 0.9rem;
+  }
+  .global-count,
+  .repo-link {
+    margin-left: 0;
+    font-size: 12px;
+  }
+  .global-count {
+    flex: 1 1 auto;
+    white-space: normal;
+  }
+  .theme-picker span {
+    display: none;
+  }
+
+  /* The intro: one line and a button, so Go is on the first screen. */
+  .intro {
+    padding: 12px 14px;
+  }
+  .intro h2 {
+    font-size: 1.1rem;
+    margin: 0;
+  }
+  .intro-lead {
+    display: block;
+  }
+  .intro:not(.open) p:not(.intro-lead) {
+    display: none;
+  }
+  .intro:not(.open) .intro-more {
+    display: inline-block;
+    margin-top: 6px;
+    font-size: 0.95rem;
+  }
+
+  /* Go across the whole width, the rest under it. */
+  .start-row {
+    flex-wrap: wrap;
+    gap: 8px 14px;
+  }
+  .start-row .primary.big {
+    flex: 1 0 100%;
+    min-height: 52px;
+  }
+  .player-name {
+    flex: 1 0 100%;
+    margin-left: 0;
+    justify-content: space-between;
+  }
+  .player-name input {
+    flex: 1;
+    width: auto;
+    min-height: 40px;
+    font-size: 16px; /* 16 px or more, or iOS zooms the page when the field is tapped */
+  }
+
+  /* The run's figures three to a row; the controls wrap with room for a thumb. */
+  .hud {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 10px;
+    padding: 10px;
+  }
+  .hud .stat {
+    min-width: 0;
+  }
+  .hud .stat-label {
+    font-size: 0.68rem;
+  }
+  .hud .stat-value {
+    font-size: 1.05rem;
+    overflow-wrap: anywhere;
+  }
+  .hud .gauge,
+  .hud .controls {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .controls {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .controls button,
+  .speeds button {
+    min-height: 40px;
+  }
+
+  /* The 3D line: no set picture over it (it would cover half the line), labels a little bigger to tap. */
+  .stage3d.narrow .s3-preview {
+    display: none;
+  }
+  .stage3d.narrow .s3-label {
+    padding: 2px 4px;
+    font-size: 15px;
+  }
+  .s3-card {
+    left: 50% !important;
+    width: min(92vw, 360px);
+  }
+
+  /* The floor terminal stays out of the way: it would cover the workbench. */
+  .terminal.dock {
+    display: none;
+  }
+
+  /* The workbench grows with what it holds, and the page scrolls (no box that scrolls inside a page that scrolls). */
+  .dock-body {
+    height: auto;
+    min-height: 0;
+    padding: 8px;
+  }
+  .dock-tabs button {
+    padding: 10px 12px;
+  }
+  .dock-bank {
+    display: none;
+  }
+
+  /* The line builder in one column: the line, what is picked, then the parts bin. */
+  .floor {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    height: auto;
+  }
+  .floor-belt {
+    grid-row: 1;
+  }
+  .floor-inspect {
+    grid-column: 1;
+    grid-row: 2;
+    scroll-margin: 12px;
+  }
+  .floor-bin {
+    grid-row: 3;
+  }
+  .dock-body:has(> .dock-pane:not([hidden]) > .floor) {
+    overflow: visible;
+  }
+  .floor-head {
+    flex-wrap: wrap;
+  }
+  .bin-grid {
+    grid-template-columns: minmax(0, 1fr);
+    max-height: none;
+  }
+  .bin-card,
+  .tile {
+    min-height: 48px;
+  }
+
+  /* Tables scroll sideways inside their box rather than push the page wider. */
+  .between-grid,
+  .board,
+  .review-top {
+    overflow-x: auto;
+  }
+  table.scores {
+    font-size: 0.85rem;
+  }
+
+  /* The dashboard's pages in one row that scrolls sideways. */
+  .dash-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .dash-tabs button {
+    flex: none;
+  }
+  .dash-tabs-note {
+    display: none;
+  }
+  .cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .trend-rows li {
+    grid-template-columns: 96px minmax(0, 1fr) 44px;
+    gap: 6px;
+  }
+  .dash > .card,
+  .dash .card {
+    min-width: 0;
+    overflow-x: auto;
+  }
+
+  /* The stage's top bar: the button and the streak on one line, the counts on the next. */
+  .stage3d.narrow .s3-top {
+    gap: 8px;
+  }
+  .stage3d.narrow .s3-counts {
+    top: 64px;
+    left: 12px;
+    right: auto;
+    font-size: 0.85rem;
+  }
+  .stage3d.narrow .s3-streak {
+    font-size: 1rem;
+  }
 }

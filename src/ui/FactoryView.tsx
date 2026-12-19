@@ -76,6 +76,7 @@ import { addScore, loadSave, plantOf, storeSave, type Save, type Score } from '.
 import { cardEffects, isTradeOff, moveStation } from '../factory/floor.ts';
 import { staffShort, staffSummary } from './staffText.ts';
 import { shownRoute, stageHeight, terminalStartsOpen } from './stageSize.ts';
+import { useNarrow } from './narrow.ts';
 import { fresh } from './lazyChunk.ts';
 
 // three.js is most of the page's code: it is fetched when the first run starts, not with the page.
@@ -171,6 +172,7 @@ interface Summary {
 }
 
 export function FactoryView({ active }: { active: boolean }) {
+  const narrow = useNarrow();
   const [save, setSave] = useState<Save>(loadSave);
   const [phase, setPhase] = useState<Phase>('between');
   const [paused, setPaused] = useState(false);
@@ -580,7 +582,7 @@ export function FactoryView({ active }: { active: boolean }) {
                 </span>
               )}
             </div>
-            <Suspense fallback={<div className="stage3d loading" style={{ height: stageHeight(drawn.length) }}>Loading the line…</div>}>
+            <Suspense fallback={<div className="stage3d loading" style={{ height: stageHeight(drawn.length, narrow) }}>Loading the line…</div>}>
             <Stage3D
               state={{ route: drawn, built: weekRoute, lot: phase === 'running' ? (anim?.lot ?? null) : null, beat: anim?.beat ?? -1, tickMs }}
               colours={AREA_COLOR}
@@ -1606,6 +1608,7 @@ function BuyButton({ save, shop, kind, id, none = 'Maxed' }: { save: Save; shop:
 type YardTab = 'review' | 'line' | 'shop' | 'spec' | 'products' | 'scores';
 
 function Between({ save, summary, onStart, shop }: { save: Save; summary: Summary | null; onStart: () => void; shop: ShopActions }) {
+  const [introOpen, setIntroOpen] = useState(false);
   const plant = plantOf(save);
   const product = PRODUCT[save.product];
   const route = routeFor(save.product, save.installed);
@@ -1634,8 +1637,16 @@ function Between({ save, summary, onStart, shop }: { save: Save; summary: Summar
           {summary.rank && <p className="rank">🏆 #{summary.rank} on your high-score table</p>}
         </div>
       ) : (
-        <div className="intro">
+        <div className={`intro ${introOpen ? 'open' : ''}`}>
           <h2>Run a backgammon-set factory</h2>
+          <p className="intro-lead">
+            Press <b>Go</b> and watch the line build backgammon sets. Keep failures under {BASE.shutdownPct}%; spend what it earns on a better
+            line.
+          </p>
+          {/* On a phone the rest waits behind this button, so Go is on the first screen. */}
+          <button type="button" className="link intro-more" onClick={() => setIntroOpen(true)}>
+            How it works ▾
+          </button>
           <p>
             Start with classic walnut sets, one week at a time. Every station can put a defect into a set, and defects get more
             common every week as demand and wear build up. Test stations catch the kinds of defect they test for; rework saves
@@ -1652,8 +1663,9 @@ function Between({ save, summary, onStart, shop }: { save: Save; summary: Summar
             trackers, mil-spec sealed cases, magnetic AI sets), then go again.
           </p>
           <p>
-            <b>Build the line below:</b> drag a station from the parts bin onto the line to install it, drag a bought one off to
-            store it, and click any machine to see what it does, what goes wrong there and which test catches it.
+            <b>Build the line below:</b> drag a station from the parts bin onto the line to install it (on a phone, tap it and
+            press Install), drag a bought one off to store it, and click any machine to see what it does, what goes wrong there
+            and which test catches it.
           </p>
         </div>
       )}
