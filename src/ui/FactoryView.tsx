@@ -7,7 +7,9 @@
 // capital goes to the bank, to spend between runs on workshop machines,
 // improvements, test and process stations, materials, staff and products.
 
-import { MODULE, type ModuleId } from '../factory/modules.ts';
+import { MODULE, TRAIT, type ModuleId } from '../factory/modules.ts';
+import { placeName, type PartsProps } from './Parts.tsx';
+import type { FloorPlanProps } from './FloorPlan.tsx';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   HOLIDAY_CASH,
@@ -66,7 +68,7 @@ import {
   type StationHealth,
   type ActiveEvent, type Line as LineSettings, type LotResult, type Plant, type SetResult,
 } from '../factory/sim.ts';
-import { carryOver, coverageReport, fitModule, listPrice, MID_RUN, moduleUnlocks, priceOf, swapModule, purchase, rollDeals, staffNeeded, totalLevels, type Deal, type Owned, type Purchase } from '../factory/progress.ts';
+import { carryOver, coverageReport, fitPart, listPrice, MID_RUN, priceOf, swapPart, purchase, rollDeals, staffNeeded, totalLevels, type Deal, type Owned, type Purchase } from '../factory/progress.ts';
 import { measure } from '../factory/measure.ts';
 import { makeRng, randomSeed } from '../factory/rng.ts';
 import { report } from '../telemetry/client.ts';
@@ -86,7 +88,6 @@ import { fresh } from './lazyChunk.ts';
 const Stage3D = lazy(fresh(() => import('./Stage3D.tsx').then((m) => ({ default: m.Stage3D }))));
 // The line builder is fetched with the rest of the heavy parts: the first screen stays light.
 const FloorPlan = lazy(fresh(() => import('./FloorPlan.tsx').then((m) => ({ default: m.FloorPlan }))));
-const Modules = lazy(fresh(() => import('./Modules.tsx').then((m) => ({ default: m.Modules }))));
 const Set3D = lazy(fresh(() => import('./Set3D.tsx').then((m) => ({ default: m.Set3D }))));
 import { useSound } from './sound.ts';
 import { PAYOUT, recommend, reviewRun, shutdownLines, type Cause, type RunReview } from '../factory/review.ts';
@@ -113,11 +114,10 @@ const AREA_COLOR: Record<Area, string> = {
 /** running: the line makes a week's sets; week: it stands still for the weekly report. */
 type Phase = 'between' | 'running' | 'week';
 /** The tabs of the workbench under the line. */
-type DockTab = 'report' | 'line' | 'modules' | 'live' | 'shop' | 'spec' | 'bench';
+type DockTab = 'report' | 'line' | 'live' | 'shop' | 'spec' | 'bench';
 const DOCK_TABS: readonly [DockTab, string][] = [
   ['report', '📋 Weekly report'],
   ['line', '🏭 Build the line'],
-  ['modules', '🧩 Line modules'],
   ['live', '📡 Stations live'],
   ['shop', '🛒 Shop'],
   ['spec', '🎛️ Build spec'],
@@ -129,8 +129,8 @@ const ROMAN = ['', 'I', 'II', 'III'];
 const ownedOf = (s: Save): Owned => ({ plant: plantOf(s), products: s.products, known: s.known, runs: s.runs });
 
 /** A save with one more thing bought (deals applied), and what it cost; null when it cannot be bought. */
-function saveAfter(save: Save, kind: Purchase['kind'], id: string): { next: Save; cost: number } | null {
-  const r = purchase(ownedOf(save), kind, id, save.bank, save.deals);
+function saveAfter(save: Save, kind: Purchase['kind'], id: string, at?: string): { next: Save; cost: number } | null {
+  const r = purchase(ownedOf(save), kind, id, save.bank, save.deals, at);
   if (!r) return null;
   const p = r.owned.plant;
   const next: Save = {
@@ -145,8 +145,7 @@ function saveAfter(save: Save, kind: Purchase['kind'], id: string): { next: Save
     options: [...(p.options ?? save.options)],
     crew: { ...p.crew },
     robots: { ...p.robots },
-    modules: [...(p.modules ?? save.modules)],
-    fitted: [...(p.fitted ?? save.fitted)],
+    parts: (p.parts ?? save.parts).map((x) => ({ ...x })),
     slots: p.slots ?? save.slots,
     products: [...r.owned.products],
     // A newly tooled product is the one the next run builds.
@@ -544,40 +543,36 @@ export function FactoryView({ active }: { active: boolean }) {
       // Bought while the line runs: the run gets it from next week.
       if (running) runRef.current?.refit(plantOf(next));
     },
-    buyModule(id, out) {
+    buyPart(id, at) {
       const running = phase !== 'between';
-      const r = saveAfter(save, 'module', id);
+      const r = saveAfter(save, 'module', id, at);
       if (!r) return;
-      let next = r.next;
-      // Onto a full slot (or in place of the one of its kind): it takes that one's place, which goes back on the shelf.
-      if (out) {
-        const swapped = swapModule(plantOf(next), out, id);
-        if (swapped) next = { ...next, fitted: [...(swapped.fitted ?? [])] };
-      }
+      const next = r.next;
       setSave(next);
       const boughtIn = runRef.current;
       if (boughtIn) report([{ type: 'PURCHASE', runId: boughtIn.runId, lotNo: boughtIn.lotsDone, kind: 'module', id, cost: r.cost, bank: Math.max(0, next.bank), midRun: running, at: Date.now() }]);
-      const placed = next.fitted.includes(id);
+      const got = next.parts.filter((x) => x.id === id).at(-1);
       push(
-        { kind: 'cmd', text: `shop buy module ${id}` },
-        { kind: 'sys', text: `Paid ${money(r.cost)} for ${MODULE[id].name}. Bank ${money(next.bank)}.${placed ? ` In slot ${next.fitted.indexOf(id) + 1}${running ? ' from next week' : ''}.` : ' On the shelf: every slot is full.'}` },
+        { kind: 'cmd', text: `shop buy part ${id}${at ? ` @${at}` : ''}` },
+        { kind: 'sys', text: `Paid ${money(r.cost)} for ${MODULE[id].name}${got && got.trait !== 'standard' ? ` (${TRAIT[got.trait].name})` : ''}. Bank ${money(next.bank)}. ${got?.at ? `Fitted on ${placeName(got.at)}${running ? ' from next week' : ''}.` : 'On the shelf.'}` },
       );
       if (running) runRef.current?.refit(plantOf(next));
     },
-    fit(id, on) {
-      const plant = fitModule(plantOf(save), id, on);
+    fitPart(uid, at) {
+      const plant = fitPart(plantOf(save), uid, at);
       if (!plant) return;
-      const next: Save = { ...save, fitted: [...(plant.fitted ?? [])] };
+      const next: Save = { ...save, parts: [...(plant.parts ?? [])] };
       setSave(next);
-      push({ kind: 'cmd', text: `line module ${on ? 'fit' : 'remove'} ${id}` }, { kind: 'sys', text: `${MODULE[id].name} ${on ? `is in slot ${next.fitted.indexOf(id) + 1}` : 'is out of its slot, on the shelf'}${phase !== 'between' ? ' from next week' : ''}.` });
+      const x = next.parts.find((q) => q.uid === uid)!;
+      push({ kind: 'cmd', text: `part ${at ? 'fit' : 'remove'} ${uid}${at ? ` @${at}` : ''}` }, { kind: 'sys', text: `${MODULE[x.id].name} ${at ? `is on ${placeName(at)}` : 'is back on the shelf'}${phase !== 'between' ? ' from next week' : ''}.` });
       if (phase !== 'between') runRef.current?.refit(plantOf(next));
     },
-    swap(out, inn) {
-      const plant = swapModule(plantOf(save), out, inn);
+    swapPart(out, inn) {
+      const plant = swapPart(plantOf(save), out, inn);
       if (!plant) return;
-      const next: Save = { ...save, fitted: [...(plant.fitted ?? [])] };
+      const next: Save = { ...save, parts: [...(plant.parts ?? [])] };
       setSave(next);
-      push({ kind: 'cmd', text: `line module swap ${out} ${inn}` }, { kind: 'sys', text: `${MODULE[inn].name} takes the place of ${MODULE[out].name}${phase !== 'between' ? ' from next week' : ''}.` });
+      push({ kind: 'cmd', text: `part swap ${out} ${inn}` }, { kind: 'sys', text: `Swapped${phase !== 'between' ? ', from next week' : ''}.` });
       if (phase !== 'between') runRef.current?.refit(plantOf(next));
     },
     seen(id) {
@@ -797,7 +792,6 @@ export function FactoryView({ active }: { active: boolean }) {
                     {label}
                     {id === 'report' && (reportNew || (offer.length > 0 && dock !== 'report')) && <span className="deal-dot" title={offer.length > 0 ? 'Pick an upgrade' : 'A new weekly report'} />}
                     {id === 'line' && Object.keys(issues).length > 0 && <span className="deal-dot warn" title="A station needs attention" />}
-                    {id === 'modules' && newModules(save) > 0 && <span className="deal-dot" title={`${newModules(save)} new line modules unlocked`} />}
                   </button>
                 ))}
                 <span className="dock-bank">
@@ -807,7 +801,9 @@ export function FactoryView({ active }: { active: boolean }) {
               <div className="dock-body">
             <div className="dock-pane" hidden={dock !== 'line'}>
               <Suspense fallback={<div className="floor" />}>
-              <FloorPlan
+              <LineBuilder
+                save={save}
+                shop={shop}
                 product={save.product}
                 material={run.material}
                 installed={save.installed}
@@ -841,11 +837,6 @@ export function FactoryView({ active }: { active: boolean }) {
                   );
                 }}
               />
-              </Suspense>
-            </div>
-            <div className="dock-pane" hidden={dock !== 'modules'}>
-              <Suspense fallback={<div className="floor" />}>
-                <ModulesPane save={save} shop={shop} running />
               </Suspense>
             </div>
             <div className="dock-pane" hidden={dock !== 'live'}>
@@ -1578,10 +1569,10 @@ function WeekReport(p: {
             <dd>+{money(m.sales)}</dd>
             <dt title={line.costs.map((c) => `${c.name} ${money2(c.cost)}`).join('\n')}>Parts &amp; materials</dt>
             <dd>−{money(m.materials)}</dd>
-            <dt title={`Operators ${money(line.payroll.operators)} · crew ${money(line.payroll.crew)} · robots ${money(line.payroll.robots)} · line modules ${money(line.payroll.modules)}`}>Wages &amp; upkeep</dt>
+            <dt title={`Operators ${money(line.payroll.operators)} · crew ${money(line.payroll.crew)} · robots ${money(line.payroll.robots)} · parts ${money(line.payroll.modules)}`}>Wages &amp; upkeep</dt>
             <dd>
               −{money(m.wages)}
-              {line.payroll.modules > 0 && <span className="muted small"> · modules {money(line.payroll.modules)}</span>}
+              {line.payroll.modules > 0 && <span className="muted small"> · parts {money(line.payroll.modules)}</span>}
             </dd>
             <dt>Returns</dt>
             <dd>−{money(m.warranty)}</dd>
@@ -1593,12 +1584,17 @@ function WeekReport(p: {
           <h4>What went wrong, and where</h4>
           {line.modules.power.over > 0 && (
             <p className="warn small">
-              ⚡ Brownout: the line modules draw {line.modules.power.draw} ⚡ and the plant supplies {line.modules.power.supply}. Fewer sets and more defects until a generator goes in or a tool comes out.
+              ⚡ Brownout: the parts draw {line.modules.power.draw} ⚡ and the plant supplies {line.modules.power.supply}. Fewer sets and more defects until a generator goes in or a part comes off.
             </p>
           )}
           {line.modules.fitted.some((f) => !f.active) && (
             <p className="warn small">
-              💤 Idle in a slot, costing upkeep for nothing: {line.modules.fitted.filter((f) => !f.active).map((f) => MODULE[f.id]?.name ?? f.id).join(', ')} (the layer under it is missing).
+              💤 Idle, costing upkeep for nothing: {line.modules.fitted.filter((f) => !f.active).map((f) => `${MODULE[f.id]?.name ?? f.id} (${f.why})`).join(', ')}.
+            </p>
+          )}
+          {line.modules.combos.length > 0 && (
+            <p className="good small">
+              🧩 Combos on the line: {line.modules.combos.map((c) => `${c.icon} ${c.name}`).join(', ')}.
             </p>
           )}
           {list.length === 0 ? (
@@ -1711,11 +1707,11 @@ function WeekReport(p: {
 
 interface ShopActions {
   buy: (kind: Purchase['kind'], id: string) => void;
-  /** Line modules: buy one into a slot (a free one, or in place of `out`), put one in or take it out, swap two. */
-  buyModule: (id: ModuleId, out?: ModuleId) => void;
-  fit: (id: ModuleId, on: boolean) => void;
-  swap: (out: ModuleId, inn: ModuleId) => void;
-  /** A newly unlocked module has been looked at (its NEW tag goes). */
+  /** Parts: buy a copy (fitted at `at` if it can go there), fit or move one (null: to the shelf), swap two. */
+  buyPart: (id: ModuleId, at?: string) => void;
+  fitPart: (uid: string, at: string | null) => void;
+  swapPart: (out: string, inn: string) => void;
+  /** A newly unlocked part has been looked at (its NEW tag goes). */
   seen: (id: ModuleId) => void;
   /** Takes a bought station off the line into storage, or puts a stored one back (free). */
   move: (id: StationId, to: 'line' | 'storage') => void;
@@ -1751,26 +1747,25 @@ const TABS: readonly [ShopTab, string][] = [
   ['robots', '🤖 Robots'],
 ];
 
-/** Line modules unlocked that the player has not looked at yet. */
-const newModules = (save: Save) => moduleUnlocks(ownedOf(save)).open.filter((x) => !save.modules.includes(x.id) && !save.seenModules.includes(x.id)).length;
+/** The line builder with its parts half wired to the shop. */
+function LineBuilder({ save, shop, ...rest }: Omit<FloorPlanProps, 'parts'> & { save: Save; shop: ShopActions }) {
+  return <FloorPlan {...rest} parts={partsProps(save, shop)} />;
+}
 
-/** The line modules tab, wired to the shop. */
-function ModulesPane({ save, shop, running = false }: { save: Save; shop: ShopActions; running?: boolean }) {
+/** The parts' half of the line builder, wired to the shop. */
+function partsProps(save: Save, shop: ShopActions): PartsProps {
   const owned = ownedOf(save);
-  return (
-    <Modules
-      owned={owned}
-      bank={save.bank}
-      price={(kind, id) => priceOf(owned, kind, id, save.deals)}
-      onBuy={(kind, id) => shop.buy(kind, id)}
-      onBuyModule={shop.buyModule}
-      onFit={shop.fit}
-      onSwap={shop.swap}
-      seen={save.seenModules}
-      onSeen={shop.seen}
-      running={running}
-    />
-  );
+  return {
+    owned,
+    bank: save.bank,
+    price: (kind, id) => priceOf(owned, kind, id, save.deals),
+    onBuy: (id, at) => shop.buyPart(id, at),
+    onFit: (uid, at) => shop.fitPart(uid, at),
+    onSwap: (out, inn) => shop.swapPart(out, inn),
+    onBuySlot: () => shop.buy('slot', 'line'),
+    seen: save.seenModules,
+    onSeen: (id) => shop.seen(id),
+  };
 }
 
 /** A deal's item in plain words. */
@@ -1787,7 +1782,7 @@ function dealName(save: Save, d: Deal): string {
     case 'robot': return ROBOT[d.id as RobotId].name;
     case 'hire': return 'Hiring';
     case 'module': return MODULE[d.id]?.name ?? d.id;
-    case 'slot': return 'A tool slot';
+    case 'slot': return 'Capacity for another part';
   }
 }
 
@@ -1815,7 +1810,7 @@ function BuyButton({ save, shop, kind, id, none = 'Maxed' }: { save: Save; shop:
 }
 
 /** The tabs of the workbench between runs. */
-type YardTab = 'review' | 'line' | 'modules' | 'shop' | 'spec' | 'products' | 'scores';
+type YardTab = 'review' | 'line' | 'shop' | 'spec' | 'products' | 'scores';
 
 function Between({ save, summary, onStart, shop: runShop, restarting, onAutoRestart }: {
   save: Save; summary: Summary | null; onStart: () => void; shop: ShopActions;
@@ -1842,7 +1837,6 @@ function Between({ save, summary, onStart, shop: runShop, restarting, onAutoRest
   const tabs: [YardTab, string][] = [
     ...(summary ? ([['review', '📋 Run review']] as [YardTab, string][]) : []),
     ['line', '🏭 Build the line'],
-    ['modules', '🧩 Line modules'],
     ['shop', '🛒 Shop'],
     ['spec', '🎛️ Build spec'],
     ['products', '📦 Products'],
@@ -1922,7 +1916,6 @@ function Between({ save, summary, onStart, shop: runShop, restarting, onAutoRest
             <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
               {label}
               {id === 'shop' && save.deals.length > 0 && <span className="deal-dot" title="Something is on sale" />}
-              {id === 'modules' && newModules(save) > 0 && <span className="deal-dot" title={`${newModules(save)} new line modules unlocked`} />}
             </button>
           ))}
           <span className="dock-bank">
@@ -1937,7 +1930,9 @@ function Between({ save, summary, onStart, shop: runShop, restarting, onAutoRest
       )}
       <div className="dock-pane" hidden={tab !== 'line'}>
       <Suspense fallback={<div className="floor" />}>
-      <FloorPlan
+      <LineBuilder
+        save={save}
+        shop={shop}
         product={save.product}
         material={save.material}
         installed={save.installed}
@@ -1950,11 +1945,6 @@ function Between({ save, summary, onStart, shop: runShop, restarting, onAutoRest
         onMove={shop.move}
         focus={focus}
       />
-      </Suspense>
-      </div>
-      <div className="dock-pane" hidden={tab !== 'modules'}>
-      <Suspense fallback={<div className="floor" />}>
-        <ModulesPane save={save} shop={shop} />
       </Suspense>
       </div>
       <div className="dock-pane" hidden={tab !== 'spec'}>

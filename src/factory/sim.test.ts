@@ -268,7 +268,7 @@ describe('shop', () => {
       const optionsLeft = OPTIONS.filter((op) => op.unlockCost > 0).length - (o.plant.options?.length ?? 0);
       const gigaLeft = GIGAS.length - (o.plant.giga?.length ?? 0);
       // F-038: line modules and tool slots are things to buy too (a line only takes a module that does not hurt its week).
-      const modulesLeft = MODULES.length - (o.plant.modules?.length ?? 0);
+      const modulesLeft = MODULES.length - new Set((o.plant.parts ?? []).map((x) => x.id)).size;
       expect(levelsLeft + stationsLeft + productsLeft + mkLeft + materialsLeft + optionsLeft + gigaLeft + modulesLeft, `line ${line}`).toBeGreaterThan(0);
       expect(PRODUCT[o.plant.product].tier, `line ${line}`).toBeGreaterThanOrEqual(2);
     }

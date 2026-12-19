@@ -1,18 +1,24 @@
-// The line builder: the whole line as a strip of slots, a parts bin to drag
-// stations from, and an inspector that says everything about the machine you
-// point at. All three have a fixed size and a fixed place: nothing here appears,
-// disappears or moves when a week ends or something is bought.
+// The line builder: the whole line as a strip of slots (and the plant row at its end),
+// a parts bin with two drawers (stations, and the parts that modify them), and an
+// inspector that says everything about what you point at. All three have a fixed size
+// and a fixed place: nothing here appears, disappears or moves when a week ends or
+// something is bought.
 //
-//   drag a card from the bin onto the line   buys the station (or puts a stored one back)
-//   drag a bought station off the line       takes it off, into storage (free to put back)
-//   click anything                           the inspector shows it; its buttons do the same as dragging
-//   on a touch screen                        no dragging: tap a station, and the inspector (scrolled to) has the buttons
+//   drag a station from the bin onto the line   buys it (or puts a stored one back)
+//   drag a bought station off the line          takes it off, into storage (free to put back)
+//   drag a part onto a lit station              buys a copy and fits it in one of that station's sockets (Parts.tsx)
+//   drag a part's pip off the line              back on the shelf
+//   click anything                              the inspector shows it; its buttons do the same as dragging
+//   on a touch screen                           no dragging: tap, and the inspector (scrolled to) has the buttons
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode, type RefObject } from 'react';
 import { AREA_LABEL, DEFECT_LABEL, MATERIALS, MAX_MK, OPTIONS, PRODUCT, type Area, type MaterialId, type ProductId, type Station, type StationId } from '../factory/content.ts';
 import { floorSlots, stationFacts, type FloorSlot } from '../factory/floor.ts';
 import { isTouch, useNarrow } from './narrow.ts';
-import type { StationHealth } from '../factory/sim.ts';
+import { placedOf, powerOf, type StationHealth } from '../factory/sim.ts';
+import { MODULE, PLANT_ROW, type ModuleId } from '../factory/modules.ts';
+import { fitBlock, fittedCount, partsOf, placesFor, slotsOf, weekFigures } from '../factory/progress.ts';
+import { PartBin, PartInspector, Pips, PlantTile, SocketsBox, type PartFilter, type PartsProps } from './Parts.tsx';
 
 const ROMAN = ['', 'I', 'II', 'III'];
 const money = (n: number) => `$${Math.round(n).toLocaleString()}`;
@@ -40,6 +46,8 @@ export interface FloorPlanProps {
   maintain?: (id: StationId) => ReactNode;
   /** Show this station in the inspector (a new `n` each time it is asked for). */
   focus?: { id: StationId; n: number; machine?: boolean } | null;
+  /** Parts: the modifiers fitted to stations and the plant row. */
+  parts?: PartsProps;
 }
 
 type Filter = 'all' | 'test' | 'aid' | 'afford';
@@ -58,6 +66,57 @@ export function FloorPlan(p: FloorPlanProps) {
   const [filter, setFilter] = useState<Filter>('all');
   const [placed, setPlaced] = useState<StationId | null>(null);
   const belt = useRef<HTMLDivElement>(null);
+  // Parts: which drawer the bin shows, its filters, the part in the inspector, the part being dragged.
+  const pp = p.parts;
+  const [drawer, setDrawer] = useState<'stations' | 'parts'>('stations');
+  const [partFilter, setPartFilter] = useState<PartFilter>({ cat: 'all', gain: 'any', here: false });
+  const [part, setPart] = useState<{ id: ModuleId; uid?: string } | null>(null);
+  const [partDrag, setPartDrag] = useState<{ id: ModuleId; uid?: string } | null>(null);
+  const plant = pp?.owned.plant;
+  const placedParts = useMemo(() => (plant ? placedOf(plant) : []), [plant]);
+  const power = useMemo(() => (plant ? powerOf(plant) : null), [plant]);
+  // Where the part in hand (dragged, or picked and not fitted) could go: those places light up.
+  const inHand = partDrag ?? (part && !partsOf(plant ?? { product: p.product, levels: {}, installed: [] }).some((x) => x.uid === part.uid && x.at) ? part : null);
+  const lit = useMemo(() => {
+    if (!plant || !inHand) return new Set<string>();
+    const loose = { ...plant, slots: 25 };
+    if (inHand.uid && partsOf(plant).some((x) => x.uid === inHand.uid)) {
+      const at = [PLANT_ROW, ...onLine];
+      return new Set(at.filter((a) => !fitBlock(loose, inHand.uid!, a)));
+    }
+    return new Set(placesFor(loose, inHand.id));
+  }, [plant, inHand, onLine]);
+  const pickPart = (id: ModuleId, uid?: string) => {
+    setPart({ id, uid });
+    if (pp && !pp.seen.includes(id) && !partsOf(pp.owned.plant).some((x) => x.id === id)) pp.onSeen(id);
+    showInspector();
+  };
+  const partDragStart = (id: ModuleId, uid?: string) => (e: DragEvent) => {
+    e.dataTransfer.setData('text/plain', `part:${id}`);
+    e.dataTransfer.effectAllowed = 'move';
+    setPartDrag({ id, uid });
+    pickPart(id, uid);
+  };
+  /** Puts the part in hand at a place: moves or fits an owned copy, else buys one there. */
+  const dropPart = (at: string) => (e: DragEvent) => {
+    if (!partDrag || !pp) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const { id, uid } = partDrag;
+    setPartDrag(null);
+    setOver(null);
+    if (!lit.has(at)) return;
+    if (uid) pp.onFit(uid, at);
+    else pp.onBuy(id, at);
+    if (at !== PLANT_ROW) setPlaced(at);
+  };
+  const allowPart = (at: string) => (e: DragEvent) => {
+    if (partDrag && lit.has(at)) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'move';
+    }
+  };
 
   // The inspector always shows something: what was clicked, else the first empty socket, else the first station.
   const selected = (picked && slots.find((s) => s.station.id === picked)) || bin[0] || slots[0];
@@ -71,6 +130,7 @@ export function FloorPlan(p: FloorPlanProps) {
     if (narrow) requestAnimationFrame(() => inspector.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
   };
   const select = (id: StationId) => {
+    setPart(null);
     setPicked(id);
     showInBelt(id);
     showInspector();
@@ -120,9 +180,16 @@ export function FloorPlan(p: FloorPlanProps) {
   };
   const endDrag = () => {
     setDrag(null);
+    setPartDrag(null);
     setOver(null);
   };
   const allow = (zone: 'line' | 'bin') => (e: DragEvent) => {
+    // A fitted part dragged to the bin goes back on the shelf.
+    if (zone === 'bin' && partDrag?.uid && plant && partsOf(plant).some((x) => x.uid === partDrag.uid && x.at)) {
+      e.preventDefault();
+      if (over !== 'bin') setOver('bin');
+      return;
+    }
     if (!drag || (zone === 'line') !== (drag.from === 'bin')) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
@@ -130,6 +197,11 @@ export function FloorPlan(p: FloorPlanProps) {
   };
   const drop = (zone: 'line' | 'bin') => (e: DragEvent) => {
     e.preventDefault();
+    if (partDrag) {
+      if (zone === 'bin' && partDrag.uid) pp?.onFit(partDrag.uid, null);
+      endDrag();
+      return;
+    }
     const id = drag?.id ?? e.dataTransfer.getData('text/plain');
     if (id) {
       if (zone === 'line') place(id);
@@ -158,7 +230,21 @@ export function FloorPlan(p: FloorPlanProps) {
               </>
             )}
           </span>
-          <span className="floor-hint">{p.running ? 'It stands on the line at once; sets go through it from next week.' : touch ? 'Tap a station to see it; its Install button puts it on the line.' : 'Drag a station from the bin onto the line. Click one to inspect it.'}</span>
+          {plant && power && (
+            <span className="floor-count parts-count">
+              🧩 <b>{fittedCount(plant)}</b>/{slotsOf(plant)} parts
+              <span className={power.over ? 'short' : ''} title="Parts draw power; generators, solar and substations supply it. Over the supply the line browns out: fewer sets, more defects.">
+                {' '}· ⚡ <b>{power.draw}</b>/{power.supply}
+                {power.over > 0 && ' brownout!'}
+              </span>
+              {pp && fittedCount(plant) >= slotsOf(plant) && pp.price('slot', 'line') !== null && (
+                <button type="button" className="mini" disabled={pp.price('slot', 'line')! > pp.bank} onClick={pp.onBuySlot} title="The line can carry one more part">
+                  🔓 +1 · {money(pp.price('slot', 'line')!)}
+                </button>
+              )}
+            </span>
+          )}
+          <span className="floor-hint">{partDrag ? 'Drop it on a lit station (or the plant row).' : p.running ? 'Changes stand on the line at once; sets go through them from next week.' : touch ? 'Tap a station or a part to see it; its buttons put it on the line.' : 'Drag stations onto the line and parts onto stations. Click anything to inspect it.'}</span>
         </header>
         <div className={`belt ${over === 'line' ? 'over' : ''}`} ref={belt} onDragOver={allow('line')} onDragLeave={() => setOver(null)} onDrop={drop('line')} role="list" aria-label="Stations of the line, in order">
           {slots.map((s, i) => {
@@ -171,6 +257,7 @@ export function FloorPlan(p: FloorPlanProps) {
               'tile', s.state, st.kind,
               selected?.station.id === st.id ? 'sel' : '',
               drag?.id === st.id && drag.from === 'bin' ? 'target' : '',
+              lit.has(st.id) ? 'fit' : '',
               placed === st.id ? 'placed' : '',
               h && h.level !== 'ok' ? h.level : '',
               p.busy?.has(st.id) ? 'busy' : '',
@@ -185,7 +272,10 @@ export function FloorPlan(p: FloorPlanProps) {
                   draggable={!touch && s.state === 'installed'}
                   onDragStart={s.state === 'installed' ? startDrag(st.id, 'line') : undefined}
                   onDragEnd={endDrag}
+                  onDragOver={on ? allowPart(st.id) : undefined}
+                  onDrop={on ? dropPart(st.id) : undefined}
                   onClick={() => {
+                    setPart(null);
                     setPicked(st.id);
                     showInspector();
                   }}
@@ -214,16 +304,46 @@ export function FloorPlan(p: FloorPlanProps) {
                       </>
                     )}
                   </span>
+                  {on && plant && <Pips plant={plant} at={st.id} placed={placedParts} dragStart={partDragStart} touch={touch} onPick={pickPart} />}
                 </button>
               </div>
             );
           })}
+          {pp && (
+            <PlantTile
+              pp={pp}
+              sel={part === null && picked === PLANT_ROW}
+              lit={lit.has(PLANT_ROW)}
+              onClick={() => {
+                setPart(null);
+                setPicked(PLANT_ROW);
+                showInspector();
+              }}
+              onDragOver={allowPart(PLANT_ROW)}
+              onDrop={dropPart(PLANT_ROW)}
+              dragStart={partDragStart}
+              touch={touch}
+              onPick={pickPart}
+            />
+          )}
         </div>
       </section>
 
       <section className={`floor-bin ${over === 'bin' ? 'over' : ''}`} onDragOver={allow('bin')} onDragLeave={() => setOver(null)} onDrop={drop('bin')}>
         <header className="floor-head">
           <h3>🧰 Parts bin</h3>
+          {pp && (
+            <div className="bin-filter drawer" role="tablist" aria-label="Drawer">
+              <button type="button" role="tab" className={drawer === 'stations' ? 'on' : ''} aria-selected={drawer === 'stations'} onClick={() => setDrawer('stations')}>
+                🏗️ Stations
+              </button>
+              <button type="button" role="tab" className={drawer === 'parts' ? 'on' : ''} aria-selected={drawer === 'parts'} onClick={() => setDrawer('parts')}>
+                🧩 Parts
+                {newParts(pp) > 0 && <span className="new-dot" aria-label={`${newParts(pp)} new`} />}
+              </button>
+            </div>
+          )}
+          {drawer === 'stations' && (
           <div className="bin-filter" role="group" aria-label="Show">
             {(
               [
@@ -238,8 +358,22 @@ export function FloorPlan(p: FloorPlanProps) {
               </button>
             ))}
           </div>
-          <span className="floor-hint">{drag?.from === 'line' ? 'Drop here to take it off the line (it stays yours).' : `Bank ${money(p.bank)}`}</span>
+          )}
+          <span className="floor-hint">{drag?.from === 'line' ? 'Drop here to take it off the line (it stays yours).' : partDrag?.uid ? 'Drop here to put it back on the shelf.' : `Bank ${money(p.bank)}`}</span>
         </header>
+        {pp && drawer === 'parts' && (
+          <PartBin
+            pp={pp}
+            filter={partFilter}
+            setFilter={setPartFilter}
+            station={picked && picked !== PLANT_ROW && onLine.includes(picked) ? picked : null}
+            picked={part?.id ?? null}
+            onPick={(id) => pickPart(id)}
+            dragStart={partDragStart}
+            touch={touch}
+          />
+        )}
+        {drawer === 'stations' && (
         <div className="bin-grid">
           {shown.length === 0 ? (
             <p className="bin-empty muted">{bin.length === 0 ? `Every station this product can have is on the line. Tool up for the next product to unlock more.` : 'Nothing here under this filter.'}</p>
@@ -276,10 +410,48 @@ export function FloorPlan(p: FloorPlanProps) {
             })
           )}
         </div>
+        )}
       </section>
 
-      {selected && (
+      {pp && part && MODULE[part.id] ? (
+        <PartInspector pp={pp} id={part.id} uid={part.uid} station={picked && onLine.includes(picked) ? picked : null} onPickStation={select} />
+      ) : pp && picked === PLANT_ROW ? (
+        <aside ref={inspector} className="floor-inspect plant-inspect" aria-live="polite">
+          <header className="ins-head">
+            <span className="ins-icon" aria-hidden>
+              🏭
+            </span>
+            <div>
+              <h3>The plant row</h3>
+              <span className="ins-tags">
+                <span className="taga">Whole line</span>
+              </span>
+            </div>
+          </header>
+          <div className="ins-body">
+            <p className="ins-does">Parts here act on every station: the software stack (a SECS/GEM host, then an MES on it, then an ERP and BI on that), power, clean air, schedulers.</p>
+            <SocketsBox pp={pp} at={PLANT_ROW} onPick={pickPart} onShowParts={() => setDrawer('parts')} />
+            <button type="button" onClick={() => { setDrawer('parts'); setPartFilter({ cat: 'software', gain: 'any', here: false }); }}>
+              💾 Show the software parts
+            </button>
+          </div>
+        </aside>
+      ) : selected && (
         <Inspector
+          worth={plant && selected.state !== 'standard' ? stationWorth(plant, selected.station.id) : null}
+          sockets={
+            pp && selected.step !== null ? (
+              <SocketsBox
+                pp={pp}
+                at={selected.station.id}
+                onPick={pickPart}
+                onShowParts={() => {
+                  setDrawer('parts');
+                  setPartFilter({ ...partFilter, here: true, cat: 'all' });
+                }}
+              />
+            ) : null
+          }
           boxRef={inspector}
           machineAsked={p.focus?.machine ? p.focus.n : undefined}
           slot={selected}
@@ -296,8 +468,12 @@ export function FloorPlan(p: FloorPlanProps) {
   );
 }
 
-function Inspector({ boxRef, machineAsked, slot, line, p, canPlace, cost, onPlace, onTakeOff, onSelect }: {
+function Inspector({ boxRef, machineAsked, slot, line, p, canPlace, cost, onPlace, onTakeOff, onSelect, sockets, worth }: {
   boxRef: RefObject<HTMLElement | null>;
+  /** What the station adds to a week of this line (dollars, rough), when it can come off or go on. */
+  worth?: Worth | null;
+  /** The station's parts (on the line only). */
+  sockets?: ReactNode;
   /** Set (to a new number each time) when something sent the player here for this station's machine. */
   machineAsked?: number;
   slot: FloorSlot; line: readonly StationId[]; p: FloorPlanProps; canPlace: boolean; cost: number | null;
@@ -358,6 +534,17 @@ function Inspector({ boxRef, machineAsked, slot, line, p, canPlace, cost, onPlac
           {slot.state === 'standard' && <span className="muted small">Comes with the product: it cannot leave the line.</span>}
           {slot.state === 'socket' && !canPlace && <span className="short small">You need {money((cost ?? 0) - p.bank)} more.</span>}
         </div>
+        {worth && (
+          <section className="ins-worth small" title="This line in week 10 of a run, with and without it: sets, parts, wages, and the returns its catches save. Rough: it leaves out events.">
+            <h4>What it brings to this line</h4>
+            <p>
+              By week {WORTH_WEEK}: <b className={worth.dollars >= 0 ? 'good' : 'bad'}>{worth.dollars >= 0 ? '+' : '−'}{money(Math.abs(worth.dollars))}</b> a week
+              {st.kind === 'test' ? ' (returns it saves, less the good sets it fails)' : st.kind === 'aid' ? ' (the defects it saves, less its parts)' : ''}, and sets failing{' '}
+              <b>{worth.without.toFixed(1)}%</b> → <b className={worth.with <= worth.without ? 'good' : 'bad'}>{worth.with.toFixed(1)}%</b> with it. The quality hold comes at 20%.
+            </p>
+          </section>
+        )}
+        {sockets}
 
         {on && h && (
           <section className={`ins-live ${h.level}`}>
@@ -533,6 +720,32 @@ function Inspector({ boxRef, machineAsked, slot, line, p, canPlace, cost, onPlac
       </div>
     </aside>
   );
+}
+
+/** The week of a run the worth figures are for: defects have climbed by then, as they do in a run that lasts. */
+export const WORTH_WEEK = 10;
+
+interface Worth {
+  /** Dollars a week it adds. */
+  dollars: number;
+  /** Sets failing (scrap + returns), % of sets, with and without it. */
+  with: number;
+  without: number;
+}
+
+/** What a bought station brings to this plant's line by WORTH_WEEK (rough): the week with it against the week without. */
+function stationWorth(plant: NonNullable<FloorPlanProps['parts']>['owned']['plant'], id: StationId): Worth | null {
+  const on = plant.installed.includes(id);
+  const other = { ...plant, installed: on ? plant.installed.filter((x) => x !== id) : [...plant.installed, id] };
+  const [w, wo] = on ? [weekFigures(plant, WORTH_WEEK), weekFigures(other, WORTH_WEEK)] : [weekFigures(other, WORTH_WEEK), weekFigures(plant, WORTH_WEEK)];
+  if (!Number.isFinite(w.value) || !Number.isFinite(wo.value)) return null;
+  return { dollars: Math.round(w.value - wo.value), with: w.failPct, without: wo.failPct };
+}
+
+/** Parts unlocked that the player has not looked at yet. */
+function newParts(pp: PartsProps): number {
+  const have = new Set(partsOf(pp.owned.plant).map((x) => x.id));
+  return Object.values(MODULE).filter((x) => !have.has(x.id) && !pp.seen.includes(x.id) && (pp.owned.runs ?? 0) >= x.unlock.runs && Math.max(...pp.owned.products.map((id) => PRODUCT[id].tier)) >= x.unlock.tier).length;
 }
 
 function FragmentRow({ name, value }: { name: string; value: string }) {

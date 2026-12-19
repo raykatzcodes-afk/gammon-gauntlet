@@ -28,10 +28,13 @@ function season(): RunEvent[] {
     { product: 'smart', levels: { cnc: 2 }, installed: ['SPI', 'AOI'], crew: { servicer: 2 }, robots: { roomba: 1 }, mk: { CNC: 2 } },
     {
       product: 'classic', levels: { quality: 1 }, installed: ['MOIST'], materials: ['bamboo'],
-      // Line modules: a host and an MES that work, an ERP that does (sapling needs the MES), and a big tool that browns out the line.
-      modules: ['secs_gem_host', 'homegrown_mes', 'sapling_erp', 'euv_scanner', 'ion_implant'],
-      fitted: ['secs_gem_host', 'homegrown_mes', 'sapling_erp', 'euv_scanner', 'ion_implant'],
-      slots: 5,
+      // Parts: the software stack in the plant row (a host, an MES on it, an ERP on that: the full stack), a laser marker
+      // on the painting step under a cleanroom (clean patterning), and enough power-hungry parts to brown the line out.
+      parts: [
+        ['secs_gem_host', 'PLANT'], ['homegrown_mes', 'PLANT'], ['sapling_erp', 'PLANT'], ['hepa_room', 'PLANT'], ['chiller_loop', 'PLANT'],
+        ['compressed_air', 'PLANT'], ['laser_marker', 'PAINT'], ['wide_belt', 'SAND'],
+      ].map(([id, at], i) => ({ uid: `${id}#1`, id, trait: i === 6 ? 'calibrated' : 'standard', at })),
+      slots: 8,
     },
   ] as const;
   plants.forEach((plant, i) => {
@@ -74,11 +77,15 @@ function suite(name: string, make: () => Promise<Store>) {
       expect(count('purchases')).toBe(3);
       expect(count('maintenance_actions')).toBe(3);
       expect(count('lot_options')).toBe(weeks.length * 6);
-      // Only the third run had modules: five a week, all working; its weeks drew 10 power against 6, a brownout.
+      // Only the third run had parts: eight a week, all working; its weeks drew 10 power against 6, a brownout.
       const third = weeks.filter((e) => e.runId === 'season-3');
-      expect(count('lot_modules')).toBe(third.length * 5);
-      expect(once.rows.byModule.filter((r) => Number(r.active) === 1).map((r) => r.module).sort()).toEqual(['euv_scanner', 'homegrown_mes', 'ion_implant', 'sapling_erp', 'secs_gem_host']);
-      expect(once.rows.byModuleCat.map((r) => r.cat).sort()).toEqual(['etch', 'litho', 'software']);
+      expect(count('lot_modules')).toBe(third.length * 8);
+      expect(once.rows.byModule.filter((r) => Number(r.active) === 1)).toHaveLength(8);
+      expect(once.rows.byModuleCat.map((r) => r.cat).sort()).toEqual(['fab', 'litho', 'software', 'tool']);
+      expect(once.rows.byPartStation.map((r) => r.station).sort()).toEqual(['PAINT', 'PLANT', 'PLANT', 'SAND']);
+      expect(once.rows.byTrait.map((r) => r.trait).sort()).toEqual(['calibrated', 'standard']);
+      expect(once.rows.byCombo.map((r) => r.combo).sort()).toEqual(['clean_patterning', 'full_stack']);
+      expect(count('lot_combos')).toBe(third.length * 2);
       expect(once.rows.byBrownout).toEqual(expect.arrayContaining([expect.objectContaining({ brownout: 1, n: third.length, runs: 1 }), expect.objectContaining({ brownout: 0, runs: 2 })]));
       expect(Number(once.rows.totals[0].pay_modules)).toBeGreaterThan(0);
       expect(count('lot_stations')).toBeGreaterThan(weeks.length * 10);

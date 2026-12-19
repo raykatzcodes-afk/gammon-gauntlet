@@ -29,6 +29,7 @@ and `findings.csv`.
 | F-006 | a bot action or a window screenshot times out | harness |
 | F-007 | a desktop capture writes no file | harness |
 | F-018 | a write waited 15 s or more for a database primary (in `db-router-*.jsonl`, the MES's database log) | MES |
+| F-040 | a fitted part does nothing for 3 weeks in a row in one run (its station off the line, or a layer of the software stack missing) | MES, browser |
 
 The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.test.ts`, `server/runLog.test.ts`,
 `tools/swarmCore.test.ts`, `tools/trendCore.test.ts`, `server/db/cluster/failover.test.ts`).
@@ -70,6 +71,7 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-033 | Game UI | The line builder's tiles were squeezed: an older `.slot { height: 52px }` (the station grid) also held the builder's slots, so a tile shrank to 93 of its 118 px on a desktop and to 48 px on a phone, with "Mk I" over the station's name | Fixed (on `feature/mobile`) | `ci/checks.test.ts` |
 | F-038 | Sim | With 8 more robots in the shop, the headless lines bought everything there was within 50 runs (F-003's test: "line 1: expected 0 to be greater than 0") | Fixed (on `feature/line-modules`) | `src/factory/sim.test.ts` F-003, `src/factory/modules.test.ts` F-038 |
 | F-039 | Content | Two of the 106 line modules had no cost on their card (`solar_roof`, `vibration_slab`), and the spreadsheet "host" no gain: no trade-off, so nothing to choose | Fixed (on `feature/line-modules`) | `src/factory/modules.test.ts` F-039 |
+| F-040 | Game design | Line modules sat in a strip of slots of their own and acted on the whole line: no part belonged to a station, so they did not fit the game's line of stations, and the parts bin was short of the 150 parts asked for | Fixed (on `feature/line-modules`) | `src/factory/modules.test.ts` F-040, F-039; `src/telemetry/runLog.test.ts` F-040 |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -674,7 +676,31 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
 - **Defect pinned:** the point of the modules is a choice: every one must give something and take something, and both
   must show on its card. The solar roof and the waffle slab only gave. The spreadsheet "host" had a real gain (an MES
   can run on it) that the card did not say, because `moduleEffects` showed only number effects.
-- **Tests:** `F-039: has about a hundred modules in every category, each with a gain and a cost on its card`.
+- **Tests:** `F-039: has 150+ parts, 10+ in every category, each with a gain and a cost on its card` (raised from "about a
+  hundred" by F-040).
 - **Fix:** the solar roof costs $12 a week (someone hoses the pigeons off it), the isolated slab slows the line 2%;
   a host's card says "Lets an MES run on it", an MES's "Lets an ERP and BI run on it". Not in the running log: it is
   content, checked by the test before it ships.
+
+### F-040: line modules did not fit the line of stations
+- **Seen:** 2026-12-19, playtest by the user: "build the line and line modules tabs need to be combined into one. I like
+  the new stuff added but it isn't congruent with the current game system ... I see you still are missing about 50 line
+  modules/parts in the parts bin". The modules lived in a tab of their own, in a strip of 25 slots that had nothing to
+  do with the stations: an EUV scanner cut "every defect", wherever it stood, and no part made one station better than
+  another. The catalogue had 106 modules, not the 150 asked for.
+- **Defect pinned:** the parts had no place on the line. They were a second, parallel upgrade list, so choosing
+  between them was choosing between plant-wide percentages, and the stations, the thing the game is about, did not
+  enter the choice.
+- **Fix:** parts are modifiers on stations (`src/factory/modules.ts`, `placedOf` and `lineFor` in `sim.ts`). A station
+  has sockets (a test two, a machine one per Mk) and a part changes that station only: its defects, its catch (a
+  metrology part can teach a test a class it did not catch), its false fails, how fast it wears, its parts bill. Plant
+  parts (the ERP / MES / SECS-GEM stack, power, the building) sit in a plant row at the end of the belt. Each copy rolls
+  a trait (refurbished, overclocked, calibrated...) and neighbouring parts make combos (closed loop, cross-check, full
+  stack...). One tab: the line builder's bin has a Stations drawer and a Parts drawer, parts are dragged onto lit
+  stations, and the inspector shows what a part does where, and what a station brings to the line by week 10. 183 parts
+  in 10 categories.
+- **Tests:** `F-040: a station part changes the station it sits on and no other`, `... teaches a test a class ...`,
+  `... slows wear ...` (`src/factory/modules.test.ts`); F-039 now asks for 150+. They were written with the fix, not
+  before it: the old code had no station a part could sit on, so there was nothing for them to fail on.
+- **Seen live:** `F-040: flags a part that sits idle on the line for weeks` (`src/telemetry/runLog.test.ts`): a part
+  fitted where it does nothing for 3 weeks in a row is the parts and the line drifting apart again.

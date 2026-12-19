@@ -13,7 +13,7 @@
 
 import { EVENT, STATION, type EventId } from '../../src/factory/content.ts';
 import type { DetailEvent, Flow } from '../../src/telemetry/detail.ts';
-import { MODULE } from '../../src/factory/modules.ts';
+import { MODULE, TRAIT, withTrait, type TraitId } from '../../src/factory/modules.ts';
 
 export type Row = Record<string, number | string>;
 
@@ -61,7 +61,11 @@ export const TABLES = {
   },
   lot_modules: {
     pk: ['run_id', 'lot_no', 'slot'],
-    cols: ['run_id', 'lot_no', 'slot', 'module', 'cat', 'active', 'upkeep', 'power', 'sets', 'capital', 'failures'],
+    cols: ['run_id', 'lot_no', 'slot', 'module', 'cat', 'station', 'trait', 'active', 'upkeep', 'power', 'sets', 'capital', 'failures'],
+  },
+  lot_combos: {
+    pk: ['run_id', 'lot_no', 'seq'],
+    cols: ['run_id', 'lot_no', 'seq', 'combo', 'sets', 'capital', 'failures'],
   },
   plant_items: {
     pk: ['run_id', 'lot_no', 'kind', 'item'],
@@ -169,11 +173,13 @@ export function rowsOf(e: DetailEvent): TableRow[] {
       for (const sp of e.spec) add('lot_options', { run_id: e.runId, lot_no: e.lotNo, slot: sp.slot, option_id: sp.option, sets: e.sets, capital, failures });
       for (const md of e.modules ?? []) {
         const x = MODULE[md.id];
+        const fx = x ? withTrait(x, (md.trait in TRAIT ? md.trait : 'standard') as TraitId) : null;
         add('lot_modules', {
-          run_id: e.runId, lot_no: e.lotNo, slot: md.slot, module: md.id, cat: x?.cat ?? '', active: md.active ? 1 : 0,
-          upkeep: Math.round(x?.upkeep ?? 0), power: x?.power ?? 0, sets: e.sets, capital, failures,
+          run_id: e.runId, lot_no: e.lotNo, slot: md.slot, module: md.id, cat: x?.cat ?? '', station: md.at ?? '', trait: md.trait ?? 'standard',
+          active: md.active ? 1 : 0, upkeep: Math.round(fx?.upkeep ?? 0), power: fx?.power ?? 0, sets: e.sets, capital, failures,
         });
       }
+      (e.combos ?? []).forEach((c, i) => add('lot_combos', { run_id: e.runId, lot_no: e.lotNo, seq: i + 1, combo: c, sets: e.sets, capital, failures }));
       return out;
     }
 
@@ -284,6 +290,9 @@ export const ROWSETS = {
   byOption: { from: 'lot_options', keys: ['slot', 'option_id'], sums: ['sets', 'capital', 'failures'] },
   byModule: { from: 'lot_modules', keys: ['module', 'cat', 'active'], sums: ['sets', 'capital', 'failures', 'upkeep'] },
   byModuleCat: { from: 'lot_modules', keys: ['cat'], sums: ['sets', 'capital', 'failures', 'upkeep'], runs: true },
+  byPartStation: { from: 'lot_modules', keys: ['station', 'cat'], sums: ['sets', 'failures', 'upkeep'] },
+  byTrait: { from: 'lot_modules', keys: ['trait'], sums: ['sets', 'capital', 'failures', 'upkeep'] },
+  byCombo: { from: 'lot_combos', keys: ['combo'], sums: ['sets', 'capital', 'failures'], runs: true },
   // Weeks the modules drew more power than the plant supplied (a brownout) against the others.
   byBrownout: {
     from: 'lot_details',

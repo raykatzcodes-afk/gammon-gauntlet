@@ -49,7 +49,13 @@ interface OpenRun {
   stations: number;
   startedAt: number;
   lastAt: number;
+  /** Weeks in a row each fitted part (by slot and id) has done nothing, and whether F-040 was flagged this run. */
+  idle?: Map<string, number>;
+  idleFlagged?: boolean;
 }
+
+/** Weeks in a row a fitted part may sit idle before F-040 is flagged. */
+export const IDLE_PART_WEEKS = 3;
 
 export interface RunWatchOptions {
   /** Runs in a row with nothing new bought before F-003 is flagged. Default 20. */
@@ -103,6 +109,10 @@ export class RunWatch {
     }
     if (r) {
       r.lastAt = now;
+      if (e.type === 'LOT_DETAIL' && e.modules) {
+        const f = this.checkIdleParts(e.runId, e.lotNo, r, e.modules);
+        if (f) findings.push(f);
+      }
       return { findings };
     }
     if (e.type === 'LOT_COMPLETED' && !this.ended.has(e.runId)) {
@@ -179,6 +189,30 @@ export class RunWatch {
       id: 'F-003',
       msg: `${key} has started ${p.same} runs in a row with nothing new bought (${r.product}, ${r.upgradeLevels} upgrade levels, ${r.stations} stations): the shop may have run out`,
       data: { key, runs: p.same, product: r.product, upgradeLevels: r.upgradeLevels, stations: r.stations, runId },
+    };
+  }
+
+  /**
+   * F-040: a part fitted where it does nothing (its station off the line, or the layer of the software stack it
+   * needs missing) for IDLE_PART_WEEKS weeks in a row: the parts and the line have drifted apart. Once per run.
+   */
+  private checkIdleParts(runId: string, lotNo: number, r: OpenRun, modules: readonly { id: string; at?: string; active: boolean }[]): Finding | null {
+    if (r.idleFlagged) return null;
+    const before = r.idle ?? new Map<string, number>();
+    const now = new Map<string, number>();
+    for (const m of modules) {
+      if (m.active) continue;
+      const key = `${m.id}@${m.at ?? ''}`;
+      now.set(key, (before.get(key) ?? 0) + 1);
+    }
+    r.idle = now;
+    const long = [...now].filter(([, n]) => n >= IDLE_PART_WEEKS).map(([k]) => k);
+    if (!long.length) return null;
+    r.idleFlagged = true;
+    return {
+      id: 'F-040',
+      msg: `run ${runId.slice(0, 8)} has had ${long.length === 1 ? 'a part' : `${long.length} parts`} fitted and doing nothing for ${IDLE_PART_WEEKS} weeks (${long.join(', ')}): its station is off the line, or the layer it needs is missing`,
+      data: { runId, lotNo, parts: long },
     };
   }
 

@@ -4,12 +4,12 @@
 // the local high-score table.
 
 import {
-  GIGA, MATERIAL_IDS, MAX_LEVEL, MAX_MK, OPTION, PRODUCT_IDS, ROBOTS, ROLES, SHOP_STATIONS, SLOTS, STAFF, UPGRADES, WORKSHOPS,
+  GIGA, MATERIAL_IDS, MAX_LEVEL, MAX_MK, OPTION, PRODUCT_IDS, ROBOTS, ROLES, SHOP_STATIONS, SLOTS, STAFF, STATION, UPGRADES, WORKSHOPS,
   type Crew, type Fleet, type GigaId, type Levels, type MaterialId, type Mk, type OptionId, type ProductId, type Spec, type StationId, type UpgradeId,
 } from '../factory/content.ts';
-import type { Plant } from '../factory/sim.ts';
+import type { OwnedPart, Plant } from '../factory/sim.ts';
 import { listPrice, staffNeeded, type Deal } from '../factory/progress.ts';
-import { MAX_SLOTS, MODULE, START_SLOTS, type ModuleId } from '../factory/modules.ts';
+import { MAX_SLOTS, MODULE, PLANT_ROW, START_SLOTS, TRAIT, type ModuleId } from '../factory/modules.ts';
 
 export interface Score {
   shipped: number;
@@ -51,9 +51,8 @@ export interface Save {
   robots: Fleet;
   /** Materials and part options qualified at some point: restocking one after a shutdown costs less. */
   known: string[];
-  /** Line modules bought, the ones in the line's tool slots (in slot order) and how many slots the line has. */
-  modules: ModuleId[];
-  fitted: ModuleId[];
+  /** Parts bought (each copy with its trait and where it is fitted) and how many the line can carry. */
+  parts: OwnedPart[];
   slots: number;
   /** Modules the player has seen in the bin since they unlocked (the rest wear a NEW tag). */
   seenModules: ModuleId[];
@@ -64,7 +63,7 @@ export const MAX_SCORES = 10;
 export const EMPTY: Save = {
   bank: 0, levels: {}, installed: [], products: ['classic'], product: 'classic', runs: 0, scores: [], autoPick: true,
   mk: {}, workers: STAFF.start, materials: ['wood'], material: 'wood', deals: [], autoWeek: false, autoRestart: false, giga: [], options: [], spec: {},
-  crew: {}, robots: {}, known: [], stored: [], modules: [], fitted: [], slots: START_SLOTS, seenModules: [],
+  crew: {}, robots: {}, known: [], stored: [], parts: [], slots: START_SLOTS, seenModules: [],
 };
 
 const isCount = (n: unknown) => Number.isInteger(n) && (n as number) >= 0;
@@ -73,7 +72,7 @@ const BUYABLE = new Set(SHOP_STATIONS.map((s) => s.id));
 
 export const plantOf = (s: Save): Plant => ({
   product: s.product, levels: s.levels, installed: s.installed, mk: s.mk, workers: s.workers, materials: s.materials,
-  giga: s.giga, options: s.options, crew: s.crew, robots: s.robots, modules: s.modules, fitted: s.fitted, slots: s.slots,
+  giga: s.giga, options: s.options, crew: s.crew, robots: s.robots, parts: s.parts, slots: s.slots,
 });
 const isMaterial = (m: unknown): m is MaterialId => typeof m === 'string' && (MATERIAL_IDS as readonly string[]).includes(m);
 
@@ -121,16 +120,21 @@ export function loadSave(): Save {
       const n = raw.robots?.[r.id];
       if (isCount(n) && (n as number) > 0) robots[r.id] = Math.min(r.max, n as number);
     }
-    const modules = strings(raw.modules).filter((x) => x in MODULE);
     const slots = isCount(raw.slots) ? Math.max(START_SLOTS, Math.min(MAX_SLOTS, raw.slots as number)) : START_SLOTS;
-    // Only bought modules go in slots, one of each software layer, no more than there are slots.
-    const fitted: ModuleId[] = [];
-    for (const id of strings(raw.fitted)) {
-      const g = MODULE[id]?.group;
-      if (modules.includes(id) && fitted.length < slots && !(g && fitted.some((f) => MODULE[f].group === g))) fitted.push(id);
+    // Parts: known ids and traits, unique uids, fitted only at a station of the catalogue or the plant row, no more
+    // fitted than the line carries. Where exactly a part may sit is checked again by the sim (an idle part says why).
+    const parts: OwnedPart[] = [];
+    let fitted = 0;
+    for (const x of Array.isArray(raw.parts) ? raw.parts : []) {
+      if (!x || typeof x.uid !== 'string' || typeof x.id !== 'string' || !(x.id in MODULE) || !(x.trait in TRAIT)) continue;
+      if (parts.some((p) => p.uid === x.uid) || parts.length >= 200) continue;
+      const placeOk = typeof x.at === 'string' && (x.at === PLANT_ROW ? MODULE[x.id].scope === 'plant' : x.at in STATION && MODULE[x.id].scope === 'station');
+      const at = placeOk && fitted < slots ? (x.at as string) : undefined;
+      if (at) fitted++;
+      parts.push({ uid: x.uid.slice(0, 40), id: x.id as ModuleId, trait: x.trait, ...(at ? { at } : {}) });
     }
     const base = {
-      modules, fitted, slots, seenModules: strings(raw.seenModules).filter((x) => x in MODULE),
+      parts, slots, seenModules: strings(raw.seenModules).filter((x) => x in MODULE),
       crew, robots, known: strings(raw.known).filter((k) => k in OPTION || (MATERIAL_IDS as readonly string[]).includes(k)),
       bank: 0, levels, installed, products: [...new Set(products)], product, runs: 0, scores: [], autoPick: true, mk, workers, materials,
       material: 'wood' as MaterialId, deals: [], autoWeek: false, autoRestart: false, giga, options, spec,

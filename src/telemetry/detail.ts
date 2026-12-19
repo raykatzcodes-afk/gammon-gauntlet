@@ -12,11 +12,11 @@
 //   ...Cents  dollars times 100
 
 import {
-  EVENTS, GIGAS, KAIZENS, MATERIAL_IDS, OPTIONS, PRODUCT_IDS, ROBOTS, ROLES, SLOTS, STATION_IDS, STATIONS, UPGRADES, STANDARD,
+  EVENTS, GIGAS, KAIZENS, MATERIAL_IDS, OPTIONS, PRODUCT_IDS, ROBOTS, ROLES, SLOTS, STATION, STATION_IDS, STATIONS, UPGRADES, STANDARD,
   type MaterialId, type ProductId, type StationId,
 } from '../factory/content.ts';
 import type { FactoryRun, Line, LotResult } from '../factory/sim.ts';
-import { MAX_SLOTS, MODULES } from '../factory/modules.ts';
+import { COMBOS, MAX_SLOTS, MODULE, MODULES, PLANT_ROW, TRAIT } from '../factory/modules.ts';
 import type { RunReview } from '../factory/review.ts';
 
 /** module: a line module bought; fitted: one in a slot (qty = the slot, from 1); slots: the line's tool slots. */
@@ -86,10 +86,14 @@ export interface LotDetail {
   warning: boolean;
   shutdown: boolean;
   staff: { need: number; workers: number; onSite: number };
-  /** `modules` (the line modules' upkeep) since migration 010; older clients leave it out. */
+  /** `modules` (the fitted parts' upkeep) since migration 010; older clients leave it out. */
   payroll: { operators: number; crew: number; robots: number; modules?: number };
-  /** The line modules in the slots this week (slot from 1), whether each worked, and the power (since migration 010). */
-  modules?: { id: string; slot: number; active: boolean }[];
+  /**
+   * The parts fitted this week (since migration 010): `slot` numbers them from 1, `at` is the station or PLANT, the copy's
+   * trait, and whether it worked. With the combos they made and the power drawn against the plant's supply.
+   */
+  modules?: { id: string; slot: number; at: string; trait: string; active: boolean }[];
+  combos?: string[];
   power?: { supply: number; draw: number };
   /** Where the week's lot size came from: the base lot, then each factor on it. */
   throughput: { base: number; materialPm: number; automationPm: number; staffingPm: number; eventsPm: number; gigaPm: number };
@@ -212,8 +216,16 @@ export function plantItems(run: Pick<FactoryRun, 'plant'>): PlantItem[] {
   for (const id of p.options ?? []) add('option', id, 1);
   for (const id of p.giga ?? []) add('giga', id, 1);
   if (p.workers !== undefined) add('workers', 'operator', p.workers);
-  for (const id of p.modules ?? []) add('module', id, 1);
-  (p.fitted ?? []).forEach((id, i) => add('fitted', id, i + 1));
+  // Parts: copies owned of each, and how many of them are fitted.
+  const copies = new Map<string, [number, number]>();
+  for (const x of p.parts ?? []) {
+    const c = copies.get(x.id) ?? [0, 0];
+    copies.set(x.id, [c[0] + 1, c[1] + (x.at ? 1 : 0)]);
+  }
+  for (const [id, [n, on]] of copies) {
+    add('module', id, n);
+    add('fitted', id, on);
+  }
   if (p.slots !== undefined) add('slots', 'line', p.slots);
   return items.sort((a, b) => a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
 }
@@ -258,7 +270,8 @@ export function lotDetail(w: WeekFacts): LotDetail {
     warning: lot.warning, shutdown: lot.shutdown,
     staff: { ...lot.staff },
     payroll: { operators: Math.round(line.payroll.operators), crew: Math.round(line.payroll.crew), robots: Math.round(line.payroll.robots), modules: Math.round(line.payroll.modules) },
-    modules: line.modules.fitted.map((f) => ({ id: f.id, slot: f.slot + 1, active: f.active })),
+    modules: line.modules.fitted.slice(0, MAX_SLOTS).map((f, i) => ({ id: f.id, slot: i + 1, at: f.at, trait: f.trait, active: f.active })),
+    combos: line.modules.combos.map((c) => c.id),
     power: { supply: line.modules.power.supply, draw: line.modules.power.draw },
     throughput: { base: Math.round(t.base), materialPm: pm(t.material), automationPm: pm(t.automation), staffingPm: pm(t.staffing), eventsPm: pm(t.events), gigaPm: pm(t.giga) },
     reworkPm: pm(line.reworkSuccess), detectBoostPm: pm(line.detectBoost),
@@ -300,6 +313,7 @@ const EVENT_SET = new Set<string>(EVENTS.map((e) => e.id));
 const OPTION_SET = new Set<string>(OPTIONS.map((o) => o.id));
 const SLOT_SET = new Set<string>(SLOTS.map((s) => s.id));
 const MODULE_SET = new Set<string>(MODULES.map((x) => x.id));
+const COMBO_SET = new Set<string>(COMBOS.map((c) => c.id));
 const CODES = new Set<string>(STATIONS.flatMap((s) => s.defects.map((d) => d.code)));
 const CLASSES = new Set<string>(['', ...STATIONS.flatMap((s) => s.defects.map((d) => d.cls ?? ''))]);
 /** Every id something owned can have, by kind. */
@@ -354,7 +368,12 @@ export function parseDetail(raw: unknown): DetailEvent | null {
         ints(e.throughput, ['base', 'materialPm', 'automationPm', 'staffingPm', 'eventsPm', 'gigaPm'], 0, 1_000_000) &&
         intIn(e.reworkPm, 0, 1000) && intIn(e.detectBoostPm, -1000, 1000) &&
         ((e.payroll as Rec).modules === undefined || intIn((e.payroll as Rec).modules, 0, MONEY)) &&
-        (e.modules === undefined || list(e.modules, MAX_SLOTS, (x) => typeof x.id === 'string' && MODULE_SET.has(x.id) && intIn(x.slot, 1, MAX_SLOTS) && typeof x.active === 'boolean')) &&
+        (e.modules === undefined ||
+          list(e.modules, MAX_SLOTS, (x) =>
+            typeof x.id === 'string' && MODULE_SET.has(x.id) && intIn(x.slot, 1, MAX_SLOTS) && typeof x.active === 'boolean' &&
+            typeof x.trait === 'string' && x.trait in TRAIT &&
+            typeof x.at === 'string' && (x.at === PLANT_ROW ? MODULE[x.id].scope === 'plant' : x.at in STATION && MODULE[x.id].scope === 'station'))) &&
+        (e.combos === undefined || (Array.isArray(e.combos) && e.combos.length <= COMBOS.length * 4 && e.combos.every((c) => typeof c === 'string' && COMBO_SET.has(c)))) &&
         (e.power === undefined || ints(e.power, ['supply', 'draw'], 0, 10000)) &&
         list(e.events, 40, (x) => typeof x.id === 'string' && EVENT_SET.has(x.id) && intIn(x.weeksLeft, 0, 1000) && typeof x.target === 'string' && (x.target === '' || STATION_SET.has(x.target) || MATERIAL_SET.has(x.target))) &&
         typeof e.news === 'string' && (e.news === '' || EVENT_SET.has(e.news)) &&
