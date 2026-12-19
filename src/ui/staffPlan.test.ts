@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { ROLES, routeFor, STAFF } from '../factory/content.ts';
 import { FactoryRun, staffNeed } from '../factory/sim.ts';
 import { makeRng } from '../factory/rng.ts';
-import { dayOf, managersAt, servicersOn, STAFF_ICON, staffPlan } from './staffPlan.ts';
+import { dayOf, managersAt, operatorsAt, servicersOn, STAFF_ICON, staffPlan } from './staffPlan.ts';
 
 const route = routeFor('smart', ['SPI', 'AOI', 'ICT']);
 
@@ -39,6 +39,25 @@ describe('staff on the line', () => {
     expect(at('technician').map((s) => s.id)).toEqual([tests.at(-1)!.id]);
   });
 
+  it('F-036: operators go to the sets: each works a busy station of their own stretch, moving on as the sets come down', () => {
+    const ops = staffPlan(route, { onSite: 3, need: 3, crew: {} }).filter((m) => m.role === 'operator');
+    expect(ops.every((m) => m.from! <= m.at && m.at <= m.to!)).toBe(true);
+    // No sets on the line: everyone at their place.
+    expect(operatorsAt(ops, new Set(), 0).map((m) => [m.at, m.working])).toEqual(ops.map((m) => [m.at, false]));
+    // Sets at the first stations only: the first operator works there, the others wait at their places.
+    const busy = new Set([0, 1, 2]);
+    const now = operatorsAt(ops, busy, 0);
+    expect(now[0].working).toBe(true);
+    expect(busy.has(now[0].at)).toBe(true);
+    expect(now.slice(1).map((m) => m.working)).toEqual([false, false]);
+    // They move from busy station to busy station as time goes on, never out of their own stretch.
+    const spots = new Set([0, 900, 1800, 2700].map((t) => operatorsAt(ops, busy, t)[0].at));
+    expect(spots.size).toBeGreaterThan(1);
+    for (let t = 0; t < 20; t++) {
+      for (const m of operatorsAt(ops, new Set(route.map((_, i) => i)), t * 900)) expect(m.at >= m.from! && m.at <= m.to!).toBe(true);
+    }
+  });
+
   it('managers walk the line end to end and back', () => {
     const lap = 24000;
     const spots = [0, 0.25, 0.49, 0.75, 0.99].map((f) => managersAt(route, 1, f * lap, lap)[0].at);
@@ -66,11 +85,15 @@ describe('servicers on the line', () => {
     expect(servicersOn(route, 2, jobs, 1)[1].tag).toBe('Tue · servicing Reflow oven');
   });
 
-  it('on a day with nothing to do a servicer waits where they last worked, and says why', () => {
-    const wed = servicersOn(route, 2, jobs, 2)[1];
-    expect(route[wed.at].id).toBe('REFLOW');
-    expect(wed.kind).toBe('idle');
-    expect(wed.tag).toBe('Wed · nothing worn enough to service');
+  it('F-036: on a day with nothing to service a servicer goes round checking a machine, a different one each day, never one taken', () => {
+    const wed = servicersOn(route, 2, jobs, 2);
+    expect(wed[1].kind).toBe('idle');
+    expect(wed[1].tag).toBe(`Wed · checking ${route[wed[1].at].name} (nothing worn enough to service)`);
+    expect(wed[1].at).not.toBe(wed[0].at);
+    // A quiet week: they still move every day, each to their own machine.
+    const quiet = [0, 1, 2, 3, 4].map((d) => servicersOn(route, 2, [], d).map((v) => v.at));
+    for (const day of quiet) expect(new Set(day).size).toBe(2);
+    expect(new Set(quiet.map((d) => d[0])).size).toBe(5);
     expect(servicersOn(route, 0, jobs, 1)).toEqual([]);
   });
 

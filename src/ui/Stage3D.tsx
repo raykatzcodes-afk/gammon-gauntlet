@@ -16,8 +16,11 @@ import { soundOn, useSound } from './sound.ts';
 import { hasWebGL } from './webgl.ts';
 import { gridFor, phoneCols, SET_STAGES, slotsAlong, stageHeight, stagesAlong } from './stageSize.ts';
 import { usePhone } from './narrow.ts';
-import { dayOf, managersAt, servicersOn, STAFF_ICON, staffPlan, type StaffMarker, type Staffing } from './staffPlan.ts';
+import { dayOf, managersAt, operatorsAt, servicersOn, STAFF_ICON, staffPlan, type StaffMarker, type Staffing } from './staffPlan.ts';
 import { DAY_NAMES } from '../factory/content.ts';
+
+/** The band a phone's stage gets above the line for the servicers' day (styles.css: .stage3d.narrow.crew). */
+const PHONE_CREW_PX = 46;
 
 export interface StageState {
   /** The line as drawn. */
@@ -629,7 +632,8 @@ class LineScene {
     if (!this.staffShown || !this.staffing || !this.route.length || this.path.length < 2) return;
     const fixed = document.createElement('div');
     fixed.className = 's3-staff-fixed';
-    const plan = staffPlan(this.route, this.staffing);
+    // Operators go with the sets (drawMoving); the others stay at their stations all week.
+    const plan = staffPlan(this.route, this.staffing).filter((m) => m.role !== 'operator');
     const at = new Map<number, StaffMarker[]>();
     for (const m of plan) at.set(m.at, [...(at.get(m.at) ?? []), m]);
     for (const list of at.values()) list.forEach((m, i) => fixed.append(this.staffEl(m, i, list.length)));
@@ -643,7 +647,21 @@ class LineScene {
     this.drawMoving(performance.now());
   }
 
-  /** Servicers (one machine a day, the week's jobs as it plays) and managers (walking the line). */
+  /** The stations (route indexes) with a set on them right now. */
+  private busyStations(): Set<number> {
+    const busy = new Set<number>();
+    const lot = this.lot;
+    if (!lot) return busy;
+    const n = this.built.length;
+    for (let j = 0; j < lot.sets.length; j++) {
+      const p = this.shown - j;
+      if (p < 0 || p >= Math.min(n, this.exits[j] + 1)) continue;
+      busy.add(this.slot[Math.floor(p)] ?? Math.floor(p));
+    }
+    return busy;
+  }
+
+  /** Operators (with the sets on their stretch), servicers (one machine a day) and managers (walking the line). */
   private drawMoving(now: number) {
     const layer = this.staffLayer?.querySelector<HTMLElement>('.s3-staff-moving');
     const s = this.staffing;
@@ -655,13 +673,18 @@ class LineScene {
     const day = lot ? dayOf(Math.max(0, this.shown) / total) : 4;
     const servicers = servicersOn(this.route, s.crew.servicer ?? 0, this.lastJobs, day);
     const managers = managersAt(this.route, s.crew.manager ?? 0, this.calm ? 0 : now);
-    const key = JSON.stringify([servicers.map((v) => [v.at, v.tag]), managers.map((m) => m.at), !!lot]);
+    const operators = operatorsAt(
+      staffPlan(this.route, s).filter((m) => m.role === 'operator'),
+      lot ? this.busyStations() : new Set(),
+      this.calm ? 0 : now,
+    );
+    const key = JSON.stringify([servicers.map((v) => [v.at, v.tag]), managers.map((m) => m.at), operators.map((o) => [o.at, o.working]), !!lot]);
     if (key === this.movingKey) return;
     this.movingKey = key;
     this.drawDayPanel(servicers, day, !!lot);
     // Each person keeps their element, so moving is a jump across the line, not a new marker.
     const els = [...layer.children] as HTMLElement[];
-    const want = servicers.length + managers.length;
+    const want = servicers.length + managers.length + operators.length;
     while (els.length < want) {
       const el = document.createElement('span');
       layer.append(el);
@@ -702,6 +725,27 @@ class LineScene {
       el.setAttribute('aria-label', m.label);
       el.textContent = STAFF_ICON.manager;
     });
+    // Operators side by side where two share a station.
+    const sharing = new Map<number, number>();
+    operators.forEach((o, j) => {
+      const el = els[servicers.length + managers.length + j];
+      const p = this.staffPoint(o.at);
+      const nth = sharing.get(o.at) ?? 0;
+      sharing.set(o.at, nth + 1);
+      const moved = el.dataset.at !== String(o.at);
+      el.className = `s3-person operator walking${o.working ? ' working' : ' waiting'}`;
+      el.style.left = `${p.x - 4 + nth * 16}px`;
+      el.style.top = `${p.y + 2}px`;
+      el.title = o.working ? `${o.label} (working at ${this.route[o.at].name})` : `${o.label} (waiting for sets)`;
+      el.setAttribute('aria-label', el.title);
+      el.dataset.at = String(o.at);
+      el.textContent = STAFF_ICON.operator;
+      if (moved && !this.calm && o.working) {
+        el.classList.remove('hop');
+        void el.offsetWidth;
+        el.classList.add('hop');
+      }
+    });
   }
 
   /** The panel at the top of the stage: Mon to Fri with today lit, then each servicer's job today. */
@@ -723,7 +767,15 @@ class LineScene {
       const row = document.createElement('div');
       row.className = `s3-job ${v.kind}`;
       const what = v.tag.slice(v.tag.indexOf('·') + 2);
-      row.textContent = `🧰${v.servicer + 1} ${weekOn ? what : 'between weeks'}`;
+      // The reason in brackets is dropped on a phone, where the panel is small (styles.css).
+      const cut = what.indexOf(' (');
+      row.textContent = `🧰${v.servicer + 1} ${weekOn ? (cut < 0 ? what : what.slice(0, cut)) : 'between weeks'}`;
+      if (weekOn && cut >= 0) {
+        const why = document.createElement('span');
+        why.className = 'why';
+        why.textContent = what.slice(cut);
+        row.append(why);
+      }
       panel.append(row);
     }
   }
@@ -1145,6 +1197,7 @@ export function Stage3D(p: {
   const phone = usePhone();
   const phoneWidth = phone?.width;
   const narrow = phone !== undefined;
+  const crewPanel = staffShown && (p.staffing?.crew.servicer ?? 0) > 0;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setCard(null);
     window.addEventListener('keydown', onKey);
@@ -1227,7 +1280,11 @@ export function Stage3D(p: {
           {p.station(card.id)}
         </div>
       )}
-    <div className={`stage3d ${narrow ? 'narrow' : ''}`} style={{ height: stageHeight(p.state.route.length, phone) }}>
+    <div
+      className={`stage3d ${narrow ? 'narrow' : ''} ${crewPanel ? 'crew' : ''}`}
+      // On a phone the servicers' day gets a band of its own above the line (PHONE_CREW_PX), not a panel over it.
+      style={{ height: stageHeight(p.state.route.length, phone) + (narrow && crewPanel ? PHONE_CREW_PX : 0) }}
+    >
       <canvas ref={canvas} aria-label="The production line, in 3D" />
       <div className="s3-labels" ref={labels} />
       <div className="s3-staff" ref={staffLayer} />

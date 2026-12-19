@@ -23,6 +23,9 @@ export interface StaffMarker {
   at: number;
   /** One line for the tooltip: who, and what they are doing there. */
   label: string;
+  /** An operator's stretch of line (station indexes, both ends included): where they work. */
+  from?: number;
+  to?: number;
 }
 
 export interface Staffing {
@@ -66,7 +69,7 @@ export function staffPlan(route: readonly Station[], s: Staffing): StaffMarker[]
       acc = hi;
     }
     const stretch = first < 0 ? STATION[route[at].id]?.name : first === last ? route[first].name : `${route[first].name} to ${route[last].name}`;
-    out.push({ role: 'operator', at, label: `Operator ${k + 1} of ${ops}${short ? ` (the line needs ${s.need}: short-handed)` : ''}: runs ${stretch}` });
+    out.push({ role: 'operator', at, from: first < 0 ? at : first, to: last < 0 ? at : last, label: `Operator ${k + 1} of ${ops}${short ? ` (the line needs ${s.need}: short-handed)` : ''}: runs ${stretch}` });
   }
 
   const process = route.map((st, i) => [st, i] as const).filter(([st]) => st.kind === 'process').map(([, i]) => i);
@@ -81,6 +84,22 @@ export function staffPlan(route: readonly Station[], s: Staffing): StaffMarker[]
     if (i < count('technician')) out.push({ role: 'technician', at, label: `Rework technician at ${route[at].name}: saves more of the sets a test catches` });
   });
   return out;
+}
+
+/**
+ * Where the operators are right now: each works at a station of their own stretch that has a set on it, moving on to
+ * the next busy one every `stepMs` (so they go with the sets as they come down the line); with no set in their
+ * stretch they stand at their place in its middle. `busy` holds the stations (route indexes) with a set on them.
+ */
+export function operatorsAt(operators: readonly StaffMarker[], busy: ReadonlySet<number>, now: number, stepMs = 900): (StaffMarker & { working: boolean })[] {
+  const step = Math.floor(now / stepMs);
+  return operators.map((m, k) => {
+    const from = m.from ?? m.at, to = m.to ?? m.at;
+    const mine: number[] = [];
+    for (let i = from; i <= to; i++) if (busy.has(i)) mine.push(i);
+    if (mine.length === 0) return { ...m, working: false };
+    return { ...m, at: mine[(step + k) % mine.length], working: true };
+  });
 }
 
 /** Where the managers are at this moment: they walk the line, end to end and back, each from a different place. */
@@ -120,19 +139,27 @@ export function servicersOn(
   const index = new Map(route.map((s, i) => [s.id, i]));
   const out: ServicerSpot[] = [];
   const count = Math.max(0, Math.floor(servicers));
+  const n = route.length;
+  if (n === 0) return out;
+  // The k-th job of each day is the k-th servicer's (the simulation hands them out in that order).
+  const todays = jobs.filter((j) => j.day === day);
+  // Machines someone works on today: a servicer with no job checks a different one, never one already taken.
+  const taken = new Set(todays.slice(0, count).map((j) => index.get(j.station) ?? -1));
+  const stride = Math.max(1, Math.floor(n / WORK_DAYS));
   for (let k = 0; k < count; k++) {
-    // The k-th job of each day is the k-th servicer's (the simulation hands them out in that order).
-    const mine = (d: number) => jobs.filter((j) => j.day === d)[k];
-    const today = mine(day);
-    let last: (typeof jobs)[number] | undefined;
-    for (let d = day - 1; d >= 0 && !last; d--) last = mine(d);
-    const where = today ?? last;
-    const at = where ? (index.get(where.station) ?? 0) : Math.min(route.length - 1, Math.floor(((k + 0.5) * route.length) / count));
-    const name = where ? STATION[where.station]?.name ?? where.station : null;
+    const today = todays[k];
     const dayName = DAY_NAMES[day];
-    const kind = today ? today.kind : 'idle';
-    const tag = today ? `${dayName} · ${today.kind === 'repair' ? 'repairing' : 'servicing'} ${name}` : `${dayName} · nothing worn enough to service`;
-    out.push({ role: 'servicer', servicer: k, day, kind, at, tag, label: `Servicer ${k + 1}: ${tag}` });
+    if (today) {
+      const tag = `${dayName} · ${today.kind === 'repair' ? 'repairing' : 'servicing'} ${STATION[today.station]?.name ?? today.station}`;
+      out.push({ role: 'servicer', servicer: k, day, kind: today.kind, at: index.get(today.station) ?? 0, tag, label: `Servicer ${k + 1}: ${tag}` });
+      continue;
+    }
+    // Nothing worn enough to service: they go round the line checking machines, one a day, a new one each day.
+    let at = (Math.floor(((k + 0.5) * n) / count) + day * stride) % n;
+    for (let tries = 0; taken.has(at) && tries < n; tries++) at = (at + 1) % n;
+    taken.add(at);
+    const tag = `${dayName} · checking ${route[at].name} (nothing worn enough to service)`;
+    out.push({ role: 'servicer', servicer: k, day, kind: 'idle', at, tag, label: `Servicer ${k + 1}: ${tag}` });
   }
   return out;
 }

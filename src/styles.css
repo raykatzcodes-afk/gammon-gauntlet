@@ -2666,6 +2666,11 @@ button.chip.go:hover {
 .dock-body:has(> .dock-pane:not([hidden]) > .floor) {
   overflow: hidden;
 }
+/* The pane holding the line builder is as tall as the workbench, so the builder's 100% is the workbench's height and a
+   long inspector scrolls inside it (it was cut off below the workbench: F-034). */
+.dock-pane:has(> .floor) {
+  height: 100%;
+}
 
 /* ---- the line builder --------------------------------------------------------- */
 .floor {
@@ -3767,13 +3772,13 @@ button.linkish {
   transform: translate(-50%, -100%);
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--panel);
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.18);
-  font-size: 13px;
+  font-size: 15px;
   line-height: 1;
   pointer-events: auto;
   cursor: help;
@@ -3781,16 +3786,18 @@ button.linkish {
 /* Servicers stand out: an amber ring, a tag saying the day and the job, and a hop to each day's machine. */
 .s3-person.servicer {
   z-index: 3;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   border: 2px solid var(--warn);
-  font-size: 15px;
+  font-size: 17px;
   transition: left 420ms cubic-bezier(0.3, 0, 0.3, 1), top 420ms cubic-bezier(0.3, 0, 0.3, 1);
 }
 .s3-person.servicer.repair {
   border-color: var(--bad);
 }
-.s3-person.servicer.idle,
+.s3-person.servicer.idle {
+  border-style: dashed;
+}
 .s3-person.servicer.resting {
   opacity: 0.6;
 }
@@ -3881,12 +3888,27 @@ button.linkish {
 .s3-person.manager.walking {
   transition: left 900ms linear, top 900ms linear;
 }
+/* Operators walk to the next set on their stretch; a hop when they get there, a bob while they work. */
+.s3-person.operator.walking {
+  transition: left 500ms ease-in-out, top 500ms ease-in-out;
+}
+.s3-person.operator.working {
+  border-color: var(--good);
+}
+.s3-person.operator.waiting {
+  opacity: 0.7;
+}
+.s3-person.operator.hop {
+  animation: s3-hop 420ms ease-out;
+}
 @media (prefers-reduced-motion: reduce) {
   .s3-person.servicer,
-  .s3-person.manager.walking {
+  .s3-person.manager.walking,
+  .s3-person.operator.walking {
     transition: none;
   }
-  .s3-person.servicer.hop {
+  .s3-person.servicer.hop,
+  .s3-person.operator.hop {
     animation: none;
   }
 }
@@ -4148,6 +4170,30 @@ button.linkish {
     left: 12px;
     right: auto;
     font-size: 0.85rem;
+  }
+  /* The servicers' day in a band of its own between the counts and the line (Stage3D PHONE_CREW_PX), not over it. */
+  .stage3d.narrow.crew > canvas,
+  .stage3d.narrow.crew > .s3-labels,
+  .stage3d.narrow.crew > .s3-staff,
+  .stage3d.narrow.crew > .s3-overlay {
+    top: calc(96px + 46px);
+    height: calc(100% - 96px - 46px - 42px);
+  }
+  .stage3d.narrow .s3-crew-day {
+    /* Inside the staff layer, which starts under the band: lifted into it. */
+    top: -44px;
+    left: 8px;
+    right: 8px;
+    max-width: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 10px;
+    padding: 3px 6px;
+    font-size: 11px;
+  }
+  .stage3d.narrow .s3-job .why {
+    display: none;
   }
   /* Effects sized for a small line: the week's result, a streak party, the gold of a shipped set. */
   .stage3d.narrow .s3-pop {
