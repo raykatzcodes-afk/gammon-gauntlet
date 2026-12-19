@@ -1,7 +1,18 @@
 #!/bin/sh
 # Blocks a commit that would track a private file (interview and study notes,
-# .env files, keys, anything .gitignore names): the same check CI runs, before
-# the file ever reaches a commit. It looks at file paths only, never contents.
+# .env files, keys, credential files, anything .gitignore names): the same check
+# CI runs, before the file ever reaches a commit. It looks at file paths only.
+#
+# If gitleaks is installed (brew install gitleaks / winget install gitleaks), it
+# also scans the staged changes' contents for keys, tokens and passwords, with
+# any match redacted in its output.
 #
 # Turn it on once per clone:  git config core.hooksPath .githooks
-exec node ci/check-tracked-files.ts
+node ci/check-tracked-files.ts || exit 1
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks git --pre-commit --staged --redact --no-banner || {
+    echo "gitleaks found what looks like a secret in the staged changes (shown redacted above)." >&2
+    echo "Move the value to .env (ignored) and commit a placeholder instead." >&2
+    exit 1
+  }
+fi
