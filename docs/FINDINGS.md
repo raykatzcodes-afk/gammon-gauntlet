@@ -624,3 +624,29 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
   next every 0.9 s (a hop when they arrive, a green ring while working, faded while waiting for sets). A servicer
   with no job checks a different machine each day, never one another servicer has that day. Markers are a little
   bigger. Checked in a browser: all 10 markers change place within 3.5 s of a run.
+
+## The people on the line as figures, 2026-12-19
+
+### F-037: the staff on the 3D line were icons that jumped, not people working the machines
+- **Seen:** 2026-12-19, reported by the player: the engine that says where everyone works (`staffPlan.ts`, F-036)
+  was in place, but nothing on the line showed it as people: each person was an emoji in a circle over the
+  canvas that jumped from station to station, with no walking and no work at a machine.
+- **Defect pinned:** the stage only ever drew DOM markers at `staffPoint` (a fixed corner of a station). There was no
+  figure, no walk between stations (a CSS transition slid the icon in a straight line, over machines and rows) and
+  nothing that looked like work. A second bug turned up on the way: the new tags over the figures were never moved,
+  because their first place was `NaN` and `Math.abs(x - NaN) > 0.5` is never true (all sat at the top left).
+- **Tests:** `F-037: everyone the staff plan puts on the floor gets a figure, ...`, `F-037: operators work the machines
+  that have a set on them, ...`, `F-037: people sharing a machine stand side by side behind it, ...`, `F-037: a figure
+  walks to its machine at a walking pace, never jumping, ...`, `F-037: going to another row, a figure walks round the
+  end of the line, never through a machine` and `F-037: a walker sent again ... keeps its way`
+  (`src/ui/crewMotion.test.ts`). They were written with the new module rather than first as `it.fails`: the defect was a
+  missing piece, not a wrong result in one.
+- **Fix:** `crewMotion.ts` (who is on the floor, with a key that stays the same as they move, where they stand behind a
+  machine, the way along the aisles and round the row ends, one step of a walk) and `figures3d.ts` (a figure for each
+  job: shirt and hard hat in the job's colours, hi-vis on the floor crew, a wrench, iron, clipboard or tablet; poses for
+  walking, working a machine with both hands, hammering at a repair with sparks, turning a wrench at a service,
+  checking, inspecting, writing, waiting). The emoji markers are gone; an invisible tag on each figure keeps its tooltip,
+  and a servicer's tag shows their number as in the day panel. Checked in a browser at 1400 x 900 and on a phone
+  (390 x 844): operators go from set to set on their stretch, servicers run to the day's machine and reach it within
+  the day, people change rows round the end of the line. Not flagged in the running log: it is a matter of what is
+  drawn, which the log cannot see.

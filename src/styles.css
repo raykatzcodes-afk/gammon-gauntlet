@@ -3761,79 +3761,43 @@ button.linkish {
 }
 /* ---- the people on the line (src/ui/staffPlan.ts, drawn by Stage3D) ---- */
 .s3-staff,
-.s3-staff-fixed,
 .s3-staff-moving {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
+/* The people are figures in the 3D scene (figures3d.ts); over each is a tag to point at for who they are and what
+   they are doing. Only a servicer's tag shows: their number, as in the day panel, amber (red at a repair). */
 .s3-person {
   position: absolute;
-  transform: translate(-50%, -100%);
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--panel);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.18);
-  font-size: 15px;
-  line-height: 1;
+  transform: translate(-50%, 0);
+  width: 18px;
+  height: 30px;
   pointer-events: auto;
   cursor: help;
 }
-/* Servicers stand out: an amber ring, a tag saying the day and the job, and a hop to each day's machine. */
 .s3-person.servicer {
   z-index: 3;
-  width: 28px;
-  height: 28px;
-  border: 2px solid var(--warn);
-  font-size: 17px;
-  transition: left 420ms cubic-bezier(0.3, 0, 0.3, 1), top 420ms cubic-bezier(0.3, 0, 0.3, 1);
-}
-.s3-person.servicer.repair {
-  border-color: var(--bad);
-}
-.s3-person.servicer.idle {
-  border-style: dashed;
-}
-.s3-person.servicer.resting {
-  opacity: 0.6;
-}
-.s3-person.servicer.hop {
-  animation: s3-hop 420ms ease-out;
-}
-@keyframes s3-hop {
-  0% {
-    transform: translate(-50%, -100%);
-  }
-  45% {
-    transform: translate(-50%, calc(-100% - 18px));
-  }
-  100% {
-    transform: translate(-50%, -100%);
-  }
-}
-/* The servicer's number, so each can be followed from machine to machine. */
-.s3-badge {
-  position: absolute;
-  right: -6px;
-  bottom: -5px;
-  min-width: 13px;
-  height: 13px;
-  padding: 0 2px;
+  width: auto;
+  min-width: 15px;
+  height: 15px;
+  transform: translate(-50%, calc(-100% - 2px));
+  padding: 0 3px;
   border-radius: 999px;
   background: var(--warn);
   color: #1c1a10;
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 800;
-  line-height: 13px;
+  line-height: 15px;
   text-align: center;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
 }
-.s3-person.servicer.repair .s3-badge {
+.s3-person.servicer.repair {
   background: var(--bad);
   color: #fff;
+}
+.s3-person.servicer.resting {
+  opacity: 0.6;
 }
 /* The servicers' week: Mon to Fri with today lit, and each one's job today. */
 .s3-crew-day {
@@ -3885,34 +3849,6 @@ button.linkish {
 .s3-job.idle {
   color: var(--muted);
 }
-.s3-person.manager.walking {
-  transition: left 900ms linear, top 900ms linear;
-}
-/* Operators walk to the next set on their stretch; a hop when they get there, a bob while they work. */
-.s3-person.operator.walking {
-  transition: left 500ms ease-in-out, top 500ms ease-in-out;
-}
-.s3-person.operator.working {
-  border-color: var(--good);
-}
-.s3-person.operator.waiting {
-  opacity: 0.7;
-}
-.s3-person.operator.hop {
-  animation: s3-hop 420ms ease-out;
-}
-@media (prefers-reduced-motion: reduce) {
-  .s3-person.servicer,
-  .s3-person.manager.walking,
-  .s3-person.operator.walking {
-    transition: none;
-  }
-  .s3-person.servicer.hop,
-  .s3-person.operator.hop {
-    animation: none;
-  }
-}
-
 /* The intro's short version and its button show on phones only (below). */
 .intro-lead,
 .intro-more {
