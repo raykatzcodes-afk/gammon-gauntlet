@@ -62,9 +62,11 @@ MARIADB_DATABASE=scratch -p 127.0.0.1:3399:3306 mariadb:11.4`, wait about 20 s, 
 
 ## 4. Driving the game in a browser (Playwright is installed)
 
-`tools/playtest.ts` (in the working folder; not committed to git yet) is a ready bot: `URL=http://localhost:5173 RUNS=3 MAX_MIN=8 node tools/playtest.ts`. It
-writes `captures/playtest-<time>/` (screenshots, `errors.jsonl`, `summary.json`). Read section 2 before trusting
-its error count.
+`tools/playtest.ts` is a ready bot: `URL=http://localhost:5173 RUNS=3 MAX_MIN=8 node tools/playtest.ts`. It
+writes `captures/playtest-<time>/` (screenshots, `errors.jsonl`, `summary.json` with each run's grade, `runlog.txt`).
+`STRATEGY=review` buys the end-of-run advice list instead of the cheapest shop item; `PLAYER=<name>` plays under a
+leaderboard name; `SEED_BANK=<n>` starts with money (not with `PLAYER`). It ignores `ERR_ABORTED` only while it
+navigates away at the end (trap 2). Read section 2 before trusting its error count.
 
 Stable selectors (checked 2026-12-19):
 
