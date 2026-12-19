@@ -5,6 +5,11 @@
 //   - a *.test.ts file's group (top-level describe) is in no unit AREA,
 //   - an AREA names a file that does not exist, or a filter that matches no group.
 //
+//
+// An area that owns a whole file uses FILTER='.', so a describe added to that
+// file later runs without touching .gitlab-ci.yml. Name groups in FILTER only
+// where one file is split across several areas (sim.test.ts, secs.test.ts).
+//
 //   node ci/check-unit-areas.ts
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';

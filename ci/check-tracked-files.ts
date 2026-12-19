@@ -24,7 +24,12 @@ const PRIVATE_PATHS: [RegExp, string][] = [
   [/(^|\/)\.env(?!\.(example|sample|template)$)(\.[^/]*)?$/i, '.env file'],
   [/\.(pem|key|p12|pfx|ppk|jks|keystore|asc|gpg)$/i, 'key or keystore'],
   [/(^|\/)id_(rsa|dsa|ecdsa|ed25519)$/, 'SSH private key'],
-  [/(^|\/)\.(npmrc|netrc|pgpass)$/, 'credentials file'],
+  [/(^|\/)\.(npmrc|netrc|pgpass|my\.cnf)$/, 'credentials file'],
+  [/(^|\/)([^/]*credentials[^/]*|service-account[^/]*|client_secret[^/]*|[^/]*-adminsdk-[^/]*|token)\.json$/i, 'cloud credentials file'],
+  [/(^|\/)\.(aws|gcloud|azure)\//, 'cloud SDK credentials folder'],
+  [/(^|\/)\.docker\/config\.json$/, 'Docker registry credentials'],
+  [/\.(tfvars|tfstate|kdbx|secrets?)$/i, 'secrets file'],
+  [/(^|\/)\.?secrets?\//i, 'secrets folder'],
 ];
 
 const problems = new Set<string>();

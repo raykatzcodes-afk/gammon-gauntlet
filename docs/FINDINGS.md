@@ -388,6 +388,13 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
 - **Test:** `F-019: test files that fill the throwaway database take turns`.
 - **Fix:** `server/mes/testDatabase.ts` `openTestStore` holds a named lock on the database server from the moment
   it empties the tables until the store is closed; both files use it. Three runs in a row: 136 passed.
+- **Seen again on the database matrix** (the to-do sweep, same day, found independently): `npm test` with
+  `TEST_DATABASE_URL` against MariaDB 10.11, 11.4, 11.8 and MySQL 8.0, 8.4 failed 1-3 tests a run, different each
+  time (`expected 44 to be 24` in `routes that change mid-run`, `runsStarted: 3` instead of 2 in `MariaDbStore`);
+  with `--no-file-parallelism` everything passed. Taking turns on the database fixed it there too: the full suite
+  then passed twice in a row on each of the five servers (234 tests each), and migrations 004 (`DROP PRIMARY KEY,
+  ADD PRIMARY KEY` in one statement) and 005 migrate cleanly on all five. GitLab's `db-store` job had run only
+  `store.test.ts`; it runs `routes.test.ts` as well now.
 
 ### F-020: the restart smoke test counted migrations against a fixed number
 - **Seen:** reading `ci/compose-smoke.sh` while moving it to the new services: after the restart it failed unless
