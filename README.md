@@ -167,7 +167,7 @@ What a machine needs before anything here runs:
 | **Git** | any recent | Getting the code; the commit hook |
 | A browser with **WebGL** | Chrome, Edge, Firefox or Safari, current | The 3D line and the rendered set. Without WebGL the game still plays: it falls back to the flat station grid and a flat picture of the set. |
 | **Docker** with Compose | optional | `docker compose up`: front end, backend, a MariaDB cluster (1 primary + 3 backups with failover and backups), an analytics node and two lines, each in its own container ([docs/DATABASE.md](docs/DATABASE.md)) |
-| **MariaDB** 10.6+ or **MySQL** 8.0/8.4 | optional | Keeping MES data between restarts (`DATABASE_URL`). Without it the MES keeps data in memory. Migrations 004 and 005 have so far been run only on MariaDB 11 (see `docs/TODO.md`). |
+| **MariaDB** 10.11+ or **MySQL** 8.4 | optional | Keeping MES data between restarts (`DATABASE_URL`). Without it the MES keeps data in memory. Migration 006 has so far been run only on MariaDB 11 and 11.4 (see `docs/TODO.md`). |
 
 First-time setup, on Windows, macOS or Linux:
 
@@ -285,7 +285,7 @@ CI (`.github/workflows/ci.yml`) runs the type check and every test, including th
 MariaDB 11 service container, then builds the Docker image, smoke-tests the Compose stack (lines must reach
 the MES over HSMS and their lots must show up in the dashboard) and runs the failover drill (the primary database
 is killed while runs keep coming; a backup must take over and no run may be lost). `.gitlab-ci.yml` is a larger GitLab pipeline
-that runs on every merge to `main` (MariaDB 10.6-11.8 and MySQL 8.0/8.4, Node 22/24/26, seed soak, Docker smoke tests, security scans); see
+that runs on every merge to `main` (MariaDB 10.11-11.8 and MySQL 8.4, Node 22/24/26, seed soak, Docker smoke tests, security scans); see
 [docs/CI.md](docs/CI.md).
 
 Before your first commit in a clone, turn on the private-file check: `git config core.hooksPath .githooks`.
@@ -299,11 +299,16 @@ books, MyRocks for the event log, ColumnStore and Spider for the reporting copy)
 in `run_results`. All of it is in [docs/DATABASE.md](docs/DATABASE.md). `DATABASE_NODES=db-1,db-2,db-3,db-4` tells
 the MES the cluster's nodes; without it the MES uses the one server in `DATABASE_URL`:
 
-`DATABASE_URL=mysql://user:pass@host:3306/db` selects MariaDB (10.6 or newer) or MySQL 8.0/8.4; the schema is
-migrated at start-up. MySQL 8 logs users in with `caching_sha2_password`, which over a plain connection needs
+`DATABASE_URL=mysql://user:pass@host:3306/db` selects MariaDB (10.11 or newer) or MySQL 8.4; the schema is
+migrated at start-up. MySQL 8.4 logs users in with `caching_sha2_password`, which over a plain connection needs
 the server's RSA key, so connect over TLS (the official MySQL image has a certificate):
 `mysql://user:pass@host:3306/db?ssl={"rejectUnauthorized":false}` (URL-encode the braces and quotes if your
-tool needs it), or give the user `mysql_native_password` on MySQL 8.0.
+tool needs it).
+
+That URL encrypts the connection but accepts any server certificate. To also verify the server, set
+`DATABASE_CA` to the CA certificate (PEM) that signed it, for example `DATABASE_CA=/etc/mes/db-ca.pem`. The MES
+then refuses a server it can't verify, and a `rejectUnauthorized:false` left in the URL no longer switches
+verification off.
 
 ## Where things are
 

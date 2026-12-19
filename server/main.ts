@@ -2,6 +2,7 @@
 // the HSMS host for tools and the HTTP API (+ the built game in production).
 //
 //   DATABASE_URL  mysql://user:pass@host:3306/db   (optional)
+//   DATABASE_CA   CA certificate (PEM) to verify the database server's TLS certificate (optional)
 //   DATABASE_NODES  the nodes of a database cluster, e.g. db-1,db-2,db-3,db-4 (optional): the account, database and
 //                   options come from DATABASE_URL; writes go to whichever node is primary, also after a failover
 //   DB_READS      replica (default with DATABASE_NODES: the dashboard reads from a replica that keeps up) or primary

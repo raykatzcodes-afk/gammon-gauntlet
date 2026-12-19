@@ -42,6 +42,11 @@ describe('unit areas check', () => {
     ]);
   });
 
+  it("an area with FILTER '.' owns its whole file, so a describe added to it later still runs", () => {
+    const y = yml('a', line('a', 'x.test.ts', '.'));
+    expect(check(y, { 'x.test.ts': file('one', 'added later', 'and another') })).toEqual([]);
+  });
+
   it('passes when every group has a job; the soak, the migration test and database groups run elsewhere', () => {
     const y = yml('a', line('a', 'x.test.ts', 'one|two'));
     expect(check(y, { 'x.test.ts': file('one', 'two', 'MariaDbStore'), 'server/soak.test.ts': file('seed soak'), 'server/db/migrate.test.ts': file('migrations') })).toEqual([]);

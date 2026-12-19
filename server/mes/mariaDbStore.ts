@@ -8,6 +8,7 @@
 // after a failover (idempotent writes make that safe); the dashboard reads from
 // a replica that is keeping up.
 
+import { readFileSync } from 'node:fs';
 import mysql, { type Pool, type PoolOptions, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
 import { withRoute, type RunEvent } from '../../src/telemetry/events.ts';
 import { migrate } from '../db/migrate.ts';
@@ -48,9 +49,14 @@ function runRow(r: RowDataPacket): RunRow {
  * Pool settings for DATABASE_URL. Options in the URL's query string (e.g.
  * `?ssl={"rejectUnauthorized":false}`, which MySQL 8's caching_sha2_password
  * needs on a fresh server) must reach mysql2 untouched.
+ *
+ * DATABASE_CA, the path to the CA certificate (PEM) that signed the server's
+ * certificate, turns on verified TLS: the connection is encrypted and the server
+ * must prove it is the host in the URL. It overrides any `ssl` in the URL, so a
+ * leftover `rejectUnauthorized:false` can't quietly switch verification off.
  */
-export function poolOptions(url: string): PoolOptions {
-  return {
+export function poolOptions(url: string, env: { DATABASE_CA?: string } = process.env): PoolOptions {
+  const options: PoolOptions = {
     uri: url,
     connectionLimit: 8,
     connectTimeout: 5000, // a node that is gone must fail fast, so the router can look for the new primary
@@ -58,6 +64,17 @@ export function poolOptions(url: string): PoolOptions {
     timezone: 'Z',
     dateStrings: false,
   };
+  if (env.DATABASE_CA) {
+    let ca: string;
+    try {
+      ca = readFileSync(env.DATABASE_CA, 'utf8');
+    } catch (e) {
+      throw new Error(`DATABASE_CA: can't read the CA certificate at ${env.DATABASE_CA} (${(e as Error).message})`);
+    }
+    if (!ca.includes('-----BEGIN CERTIFICATE-----')) throw new Error(`DATABASE_CA: ${env.DATABASE_CA} is not a PEM certificate`);
+    options.ssl = { ca, rejectUnauthorized: true };
+  }
+  return options;
 }
 
 /**
