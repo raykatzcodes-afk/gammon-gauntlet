@@ -2,6 +2,7 @@
 
 Roguelike factory game (React + Vite) whose runs report to a SECS/GEM-fed MES (Node, HSMS, MariaDB).
 `npm test` (vitest), `npm run typecheck`, `npm run swarm` (soak test: bot windows + headless lines), `npm run trend` (report from the running log in `logs/`).
+In Docker (`docker compose up`, or `npm run stack -- up <run>` for a stack of its own) the MES runs on a database cluster with failover: `docs/DATABASE.md`. The Docker failover drill is `TEST_DOCKER_FAILOVER=1 npx vitest run server/db/cluster/failover.docker.test.ts`.
 
 ## Rule: every failure gets a finding and a unit test (most important rule here)
 
@@ -20,7 +21,7 @@ Whenever a test, soak run, CI job or manual check turns up a failure:
 
 6. **Teach the running log to see it.** If the failure can be spotted while the game runs, add a detector that
    writes a `finding` entry with the id (`src/telemetry/runLog.ts` for run-level signs, `gameLog.ts` for the
-   browser, `server/runLog.ts` for the MES, `classifyHarnessLine` in `tools/swarmCore.ts` for the soak), with a
+   browser, `server/runLog.ts` for the MES, `server/db/cluster/` for the database, `classifyHarnessLine` in `tools/swarmCore.ts` for the soak), with a
    test, and add it to the "Seen live" table in `docs/FINDINGS.md`. `npm run trend` reads the log back.
 
 ## Notes

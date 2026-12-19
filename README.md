@@ -3,7 +3,87 @@
 A manufacturing shop-floor simulation for a small factory that makes **backgammon sets**, with a roguelike
 upgrade loop and high scores on top. You do not play much: press **Go** and watch the line run.
 
-## The game
+**Contents:** [Quick start](#quick-start) · [Player's guide](#players-guide) · [The rules in full](#the-rules-in-full) ·
+[The plant systems](#the-plant-systems-around-it) · [Install](#install) · [Run it](#run-it) · [Tests](#tests) ·
+[Database](#database) · [Where things are](#where-things-are)
+
+## Quick start
+
+Three ways to run it, from least to most. All need the code and, for the first two, Node 24 (see [Install](#install)).
+
+| You want | Commands | Then open |
+|---|---|---|
+| **Just to play** | `npm install` then `npm run dev` | http://localhost:5173 |
+| **To play with the MES dashboard** (data kept in memory) | `npm run server` in one terminal, `npm run dev` in another | http://localhost:5173, dashboard tab |
+| **The whole factory in Docker**: front end, backend, a MariaDB cluster with failover, analytics, two automatic lines | `docker compose up --build` (needs only Docker; the first build takes a few minutes) | http://localhost:8080 |
+
+In Docker, everything you play is stored in MariaDB and survives restarts. To get a stack of your own with an
+empty database and no automatic lines: `npm run stack -- up play --lines 0`, then open the address it prints
+(http://localhost:18000 for the first one). More in [Run it](#run-it) and [docs/DATABASE.md](docs/DATABASE.md).
+
+## Player's guide
+
+**In one sentence:** you manage a factory that makes backgammon sets; each week the line builds a batch, some
+sets come out wrong, and you spend what you earn on a better line before bad quality shuts the plant down.
+**Your score is the sets shipped in one run.**
+
+### Your first run
+
+1. Press **▶ Go**. Week 1 runs by itself: about 10 sets travel down the line, station by station.
+2. Read the **weekly report** when the line stops: sets made, money in and out, what went wrong and at which
+   station, and what is coming next week.
+3. Press **▶ Start week 2** (on the stage and under the report). Tick **Auto-continue weeks** if you would rather
+   watch; the **1× 2× 4× 8×** buttons set the speed, and **M** turns the sound on and off.
+4. Every 2 weeks you must **pick 1 of 3 upgrade cards** before the next week starts. A card lasts until the run ends.
+5. Open the **shop** whenever you like, also in the middle of a run. What you buy is on the line from next week.
+6. The run ends in a **quality hold** (below). You get a **run review** saying why, keep your bank, and press
+   **▶ Start next run** with a stronger plant.
+
+### What happens to a set
+
+| A set is | Meaning | Money |
+|---|---|---|
+| **Good** | Right first time | You are paid its margin |
+| **Reworked** | A test caught a fault and it was fixed | Paid, after the rework |
+| **Scrapped** | A test caught a fault that could not be fixed | You lose the parts |
+| **Escape** | No test caught the fault: a customer gets it and sends it back | You pay the return, the costliest outcome |
+
+**Quality hold:** when scrapped sets plus escapes reach **20% of the last 3 weeks' sets**, the plant is shut
+down and the run is over. The gauge above the line shows where you stand. Defect rates climb a little every
+week, so a line that is fine in week 3 is not fine in week 15 unless you improve it.
+
+### What to spend on
+
+| Shop tab | What it does for you |
+|---|---|
+| **Test stations** | Catch a class of defect (solder, seal, RF...) before it ships. The cure for escapes |
+| **Process aids** | Cut the defects other stations make (nitrogen reflow, ESD floor...) |
+| **Tools & machines** | Each step's machine has three tiers: more sets, fewer defects, fewer people, new options |
+| **Plant improvements** | 13 improvements, 5 levels each, that last from run to run |
+| **Board materials**, **Parts & finishes** | The build spec: what a set costs to make, what it sells for, how hard it is to build |
+| **Staff**, **Robots** | A short-handed line makes fewer sets and more defects |
+| **Giga projects** (between runs only) | Big permanent projects: own sawmill, second shift, clean room, lights-out factory |
+
+Between runs you can also tool up for the next **product**: classic hardwood, then smart LED, tracked travel,
+mil-spec sealed and autonomous magnetic. Each is harder to make and worth more.
+
+### Things worth knowing
+
+- **Escapes hurt most.** The **coverage panel** between runs shows how much of each defect class your tests
+  catch and which test would close a gap. Buy that test first.
+- **Put a test right after the step that makes the fault.** Rework is easy there, and rarely works on an
+  electronics fault once the set has been potted.
+- **Tests can fail a good set.** Such a set usually passes its retest; it is the price of testing.
+- **Stations wear.** Click **Station details** to see a station's readings and health; **Service** takes off
+  half its wear, **Repair** ends a breakdown at once.
+- **Events** start in about 4 weeks out of 10 and last 1-4 weeks: part shortage, tariff, supplier down,
+  breakdown, flu; also bulk deals, rush orders and a visiting master. During a **company holiday** the
+  🎰 roulette table opens in the shop: up to 10 spins with your own bank.
+- **A few shop items are on sale** after each run (a dot marks the tab).
+- **Your progress is saved in the browser** (bank, upgrades, high scores). The **MES dashboard** tab shows the
+  plant's record: yield by station, the defect Pareto, a control chart and the high scores, when a server is running.
+
+## The rules in full
 
 The factory builds one of five products a run, each harder to make and worth more:
 
@@ -86,8 +166,8 @@ What a machine needs before anything here runs:
 | **npm** | the one that ships with Node 24 | Installing the packages below |
 | **Git** | any recent | Getting the code; the commit hook |
 | A browser with **WebGL** | Chrome, Edge, Firefox or Safari, current | The 3D line and the rendered set. Without WebGL the game still plays: it falls back to the flat station grid and a flat picture of the set. |
-| **Docker** with Compose | optional | `docker compose up`: MariaDB 11, the MES and two lines in containers |
-| **MariaDB** 10.11+ or **MySQL** 8.4 | optional | Keeping MES data between restarts (`DATABASE_URL`). Without it the MES keeps data in memory. |
+| **Docker** with Compose | optional | `docker compose up`: front end, backend, a MariaDB cluster (1 primary + 3 backups with failover and backups), an analytics node and two lines, each in its own container ([docs/DATABASE.md](docs/DATABASE.md)) |
+| **MariaDB** 10.11+ or **MySQL** 8.4 | optional | Keeping MES data between restarts (`DATABASE_URL`). Without it the MES keeps data in memory. Migration 006 has so far been run only on MariaDB 11 and 11.4 (see `docs/TODO.md`). |
 
 First-time setup, on Windows, macOS or Linux:
 
@@ -142,14 +222,50 @@ curl -X POST "localhost:8080/api/tools/LINE-02/START?runs=3"  # host command (S2
 
 The dashboard is the **MES dashboard** tab, or `/#mes`.
 
-With Docker, the whole factory (MariaDB + MES + two lines):
+With Docker, the whole factory, each service in its own container: the front end (nginx), the backend (the MES),
+the database cluster (`db-1` .. `db-4`: 1 primary + 3 backups, a failover controller, periodic backups), an
+analytics node and two lines:
 
 ```bash
-docker compose up --build
+docker compose up --build             # the first build takes a few minutes
 docker compose up --scale line=5      # more lines
+npm run stack -- up soak-1            # a stack of its own for a run: own ports, volumes and shared folder
+npm run stack -- down soak-1
 ```
 
 Then open http://localhost:8080 (game) or http://localhost:8080/#mes.
+
+| In Docker | Default stack | A stack from `npm run stack -- up <name>` |
+|---|---|---|
+| Game and dashboard (front end) | http://localhost:8080 | the address it prints, from 18000 |
+| MES API (backend) | http://localhost:8081/api/health | next port up (18001) |
+| HSMS, where lines connect | localhost:5000 | 18002 |
+| Database nodes `db-1` .. `db-4` | localhost:3311-3314 | 18011-18014 |
+| Analytics node (ColumnStore) | localhost:3315 | 18015 |
+| Logs and database backups | `shared/default/` | `shared/<name>/` |
+
+Everyday commands:
+
+```bash
+docker compose ps                         # every container, its state and ports
+docker compose logs -f backend            # follow one service (db-failover shows the cluster's decisions)
+docker compose down                       # stop; the data stays in Docker's volumes
+docker compose down -v                    # stop and delete the data: a fresh database next time
+npm run stack -- list                     # every stack started with npm run stack, and its ports
+npm run stack -- up play --lines 0        # a stack with an empty database and no automatic lines, to play in
+```
+
+See what the database collected (account `mes`, password `mes-dev-password`, database `mes`; the same settings
+work in a GUI such as DBeaver or HeidiSQL on host `127.0.0.1` and the port above):
+
+```bash
+docker compose exec db-1 mariadb -umes -pmes-dev-password mes -e "SELECT run_id, stack, product, outcome, lots, shipped, line_yield_pct FROM run_results ORDER BY result_id DESC LIMIT 10"
+```
+
+Try the failover: `docker kill gammon-gauntlet-db-1-1` while a run is going. The game pauses for a few seconds
+and carries on with a backup as the new primary; `docker start gammon-gauntlet-db-1-1` brings the old one back as
+a backup. What each container does, how failover and backups work, and the limits:
+[docs/DATABASE.md](docs/DATABASE.md). The database passwords in `docker-compose.yml` are for development.
 
 ## Tests
 
@@ -159,11 +275,16 @@ npm run typecheck
 npm run lint
 TEST_DATABASE_URL=mysql://user:pass@localhost:3306/scratch npm test   # also runs the MariaDB store tests (wipes its tables)
 TEST_MIGRATE_DATABASE_URL=mysql://user:pass@localhost:3306/scratch2 npx vitest run server/db   # migrations (drops everything)
+TEST_DOCKER_FAILOVER=1 npx vitest run server/db/cluster/failover.docker.test.ts   # needs Docker: kills the primary database of a stack of its own
 ```
 
+`npm test` also runs the failover rules, the controller and the MES's database router against a cluster of nodes
+in memory that the tests kill and restart (`server/db/cluster/failover.test.ts`).
+
 CI (`.github/workflows/ci.yml`) runs the type check and every test, including the MariaDB store against a real
-MariaDB 11 service container, then builds the Docker image and smoke-tests the Compose stack: lines must reach
-the MES over HSMS and their lots must show up in the dashboard. `.gitlab-ci.yml` is a larger GitLab pipeline
+MariaDB 11 service container, then builds the Docker image, smoke-tests the Compose stack (lines must reach
+the MES over HSMS and their lots must show up in the dashboard) and runs the failover drill (the primary database
+is killed while runs keep coming; a backup must take over and no run may be lost). `.gitlab-ci.yml` is a larger GitLab pipeline
 that runs on every merge to `main` (MariaDB 10.11-11.8 and MySQL 8.4, Node 22/24/26, seed soak, Docker smoke tests, security scans); see
 [docs/CI.md](docs/CI.md).
 
@@ -171,6 +292,12 @@ Before your first commit in a clone, turn on the private-file check: `git config
 It refuses a commit that would track a `.env` file, a key, or anything `.gitignore` names (paths only, never contents).
 
 ## Database
+
+In Docker the MES runs on a cluster: one primary and three backups that copy from it, a controller that promotes a
+backup when the primary is lost, periodic backups to the shared folder, and four storage engines (InnoDB for the
+books, MyRocks for the event log, ColumnStore and Spider for the reporting copy). Every finished run gets one row
+in `run_results`. All of it is in [docs/DATABASE.md](docs/DATABASE.md). `DATABASE_NODES=db-1,db-2,db-3,db-4` tells
+the MES the cluster's nodes; without it the MES uses the one server in `DATABASE_URL`:
 
 `DATABASE_URL=mysql://user:pass@host:3306/db` selects MariaDB (10.11 or newer) or MySQL 8.4; the schema is
 migrated at start-up. MySQL 8.4 logs users in with `caching_sha2_password`, which over a plain connection needs
@@ -197,6 +324,10 @@ verification off.
 | `server/host.ts` | The HSMS host: establish comms, event reports, alarms, remote commands |
 | `server/mes/` | The MES store interface, in-memory and MariaDB implementations, Pareto, RTY and I-chart maths |
 | `server/db/migrations/` | Schema and reporting views, applied at start-up |
+| `server/db/cluster/` | The database cluster: failover rules (`topology.ts`), the controller, the MES's router, their log |
+| `server/db/engines.ts`, `server/db/analytics/` | Which table lives in which storage engine; the loader that fills the ColumnStore copy over a Spider link |
+| `docker/db/`, `docker/frontend/` | The database images (cluster node, analytics node), the backup script, the front end's nginx settings |
+| `docker-compose.yml`, `tools/stack.ts` | Every service in its own container; a stack for each run (`npm run stack`) |
 | `tools/line.ts` | A headless production line (equipment) |
 
 ## SECS/GEM details

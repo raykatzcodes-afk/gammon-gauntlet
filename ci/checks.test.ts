@@ -52,3 +52,19 @@ describe('unit areas check', () => {
     expect(check(y, { 'x.test.ts': file('one', 'two', 'MariaDbStore'), 'server/soak.test.ts': file('seed soak'), 'server/db/migrate.test.ts': file('migrations') })).toEqual([]);
   });
 });
+
+describe('compose smoke script', () => {
+  /** True when the restart check compares the migrations logged before and after the restart, not against a fixed number. */
+  const countsMigrationsBeforeAndAfter = (script: string) =>
+    !/grep -c 'migrated 0[^|]*\|\s*grep -q?v? '\^\d+\$'/.test(script) && /MIGRATED="\$\(/.test(script) && /!= "\$MIGRATED"/.test(script);
+
+  it('F-020: the restart check does not assume how many migrations there are', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    // The check was written when there were two migration files ("the log must say `migrated` exactly twice").
+    // With the fifth file it could only fail, and nobody saw: that GitLab job had never run.
+    const old = `if dc logs mes | grep -c 'migrated 00' | grep -qv '^2$'; then`;
+    expect(countsMigrationsBeforeAndAfter(old)).toBe(false);
+    expect(countsMigrationsBeforeAndAfter(readFileSync(join(import.meta.dirname, 'compose-smoke.sh'), 'utf8'))).toBe(true);
+  });
+});

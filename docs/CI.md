@@ -131,6 +131,22 @@ image does: types, immutable caching of hashed assets, SPA fallback, API alongsi
 GitLab's Dependency Scanning template is Ultimate-only, so it is not included; `npm-audit-prod` covers
 dependencies.
 
+## The database cluster in CI (added 2026-12-18)
+
+`docker-compose.yml` is now the front end, the backend, a four-node MariaDB cluster with failover, the backup
+jobs and an analytics node (`docs/DATABASE.md`). What changed here:
+
+- **GitHub Actions**, `docker` job: the smoke test is the same commands against the new stack (the front end on
+  8080 passes `/api` on), then the stack is taken down and the **failover drill** runs
+  (`server/db/cluster/failover.docker.test.ts`): it kills the primary database while runs keep coming.
+- **GitLab**: 4 more unit areas (`db-failover`, `db-router`, `db-engines`, `docker-stacks`); `hadolint` and
+  `shellcheck` also read `docker/db`; `compose-config` expects the new service names; `ci/compose-smoke.sh` also
+  checks the front end, the cluster's primary and three backups, `run_events` in MyRocks and runs arriving in
+  ColumnStore; the backend image no longer holds the built game (`docker-healthcheck`, `docker-image-policy`).
+  The drill itself is not run on GitLab: it needs the stack's published ports and shared folder on the machine
+  the test runs on, which Docker-in-Docker does not give.
+- The store tests that use `TEST_DATABASE_URL` now take turns on it (`server/mes/testDatabase.ts`, F-019).
+
 ## Findings and their regression tests
 
 Everything that failed or was flagged while building the pipeline has a test that fails if it comes back

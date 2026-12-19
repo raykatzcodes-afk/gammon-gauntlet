@@ -1,0 +1,8 @@
+# The analytics node (docker/db/Dockerfile, target analytics): a stand-alone
+# server, not part of the replicated cluster. ColumnStore holds the finished runs
+# column by column for reporting; it reads them from the cluster over a Spider link.
+
+[mariadb]
+skip_name_resolve       = ON
+innodb_buffer_pool_size = 128M
+max_connections         = 100

@@ -28,9 +28,10 @@ and `findings.csv`.
 | F-005 | two or more windows relaunch at once; a relaunch fails | harness |
 | F-006 | a bot action or a window screenshot times out | harness |
 | F-007 | a desktop capture writes no file | harness |
+| F-018 | a write waited 15 s or more for a database primary (in `db-router-*.jsonl`, the MES's database log) | MES |
 
 The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.test.ts`, `server/runLog.test.ts`,
-`tools/swarmCore.test.ts`, `tools/trendCore.test.ts`).
+`tools/swarmCore.test.ts`, `tools/trendCore.test.ts`, `server/db/cluster/failover.test.ts`).
 
 | ID | Area | Finding | Status | Test |
 |---|---|---|---|---|
@@ -51,6 +52,10 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-015 | CI | 35 test groups never ran in the GitLab unit jobs, and one job would have run nothing | Fixed (on `feature/ci-plan`) | `ci/checks.test.ts` |
 | F-016 | CI | The F-003 test timed out on GitHub's runner (7.6 s against a 5 s limit); it takes 2.5-3.4 s on this PC | Fixed (on `feature/ci-plan`) | `src/factory/sim.test.ts` (the test's own limit) |
 | F-017 | Game UI | The floor terminal and the run review told the shutdown differently: no reasons in the terminal, a wrong time span, times running backwards, rounded losses | Fixed (on `feature/ci-plan`) | `src/factory/review.test.ts` |
+| F-018 | Database failover | After the primary database was killed, writes waited 20-36 s instead of about 8 s: looking up the dead node's name again on every retry starved the lookups of the healthy nodes | Fixed (on `feature/db-cluster`) | `server/db/cluster/failover.test.ts`, `failover.docker.test.ts` |
+| F-019 | Tests | `store.test.ts` and `routes.test.ts` emptied and filled the same test database at the same time: 3 MariaDB tests failed whenever both ran together on a fast machine | Fixed (on `feature/db-cluster`) | `server/mes/connection.test.ts` |
+| F-020 | CI | The restart smoke test expected the log to say `migrated` exactly twice; with 5 migration files it could only fail (the GitLab job had never run) | Fixed (on `feature/db-cluster`) | `ci/checks.test.ts` |
+| F-021 | CI / Docker | On Linux the shared folder was made by Docker as root, so the failover drill could not make its own folder in it (EACCES on GitHub, PR #7) | Fixed (on `feature/db-cluster`) | `tools/stackCore.test.ts` |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -343,18 +348,64 @@ review, and on the MES's per-station counts. First run: 3 profiles x 300 seeds.
   line, so times only go forward; losses show cents and causes say which test caught them. Checked in a browser:
   the 8 sets in the review's table were the 8 stamped SCRAP or RETURNED in the terminal's last three weeks.
 
-## Database matrix on migrations 004 and 005 (2026-12-18)
+## Database cluster and failover drill, 2026-12-18
 
-### F-018: two database test files wipe the same tables at the same time
-- **Seen:** running `npm test` with `TEST_DATABASE_URL` against MariaDB 10.11, 11.4, 11.8 and MySQL 8.0, 8.4:
-  1-3 failures per run, different each time, for example `expected 44 to be 24` in
-  `routes that change mid-run` and `runsStarted: 3` instead of 2 in `MariaDbStore`. With
-  `--no-file-parallelism` everything passed. GitHub's single MariaDB 11 run had been passing by timing luck.
-- **Defect pinned:** `server/mes/store.test.ts` and `server/mes/routes.test.ts` both empty and fill the same
-  tables of the one throwaway test database, and vitest runs test files in parallel, so each read the other's rows.
-  Also, GitLab's `db-store` job ran only `store.test.ts`, so the route counting on a real server never ran there.
-- **Test:** both files take the `GET_LOCK` in `server/mes/testDbLock.ts` before touching the tables and hold it for
-  their whole run, so they take turns. The full suite then passed twice in a row on each of the five servers
-  (234 tests each). `db-store` now runs both files.
-- **Fix:** test-only; no product code changed. Migrations 004 (`DROP PRIMARY KEY, ADD PRIMARY KEY` in one
-  statement) and 005 migrate cleanly on all five.
+The MES database became a cluster (1 primary + 3 backups, `docs/DATABASE.md`). The drill
+(`server/db/cluster/failover.docker.test.ts`) sends 4 runs a second through the front end, kills the primary
+with `docker kill` and checks that a backup takes over and no run is lost. Logs of the last drill:
+[`docs/soak/2026-12-18-failover-drill/`](soak/2026-12-18-failover-drill/).
+
+### F-018: writes waited 20-36 s for a failover that should take 8
+- **Seen** (first drill, 18:20 UTC, 135 runs sent, none lost): `db-1` first failed a check at 18:20:52; the controller finished
+  promoting `db-2` at 18:21:15 (23.5 s: detection 8 s, promotion 3.9 s, then 5.8 s for each of the two backups, one
+  after the other). The MES found `db-2` at 18:21:08 but then lost it again three times with `ETIMEDOUT`, 5 s
+  apart, though `db-2` was healthy; 67 writes waited, the slowest 35,993 ms.
+- **Defect pinned:** in Docker the name of a killed container takes 4 s to fail to resolve
+  (`dns.lookup('db-9')`: ENOTFOUND after 3,979 ms; a live name: 1 ms), and each lookup holds one of Node's
+  four lookup threads. The router asked every node again on each retry (every 500 ms), so lookups of the dead
+  name filled all four threads and connections to the new primary timed out behind them.
+- **Test:** `F-018: a dead node is asked once, not again on every retry ...` (a probe that hangs; before the
+  fix 3 were pending at once) and `F-018: a write that waited 15 s or more ... is flagged in the log`.
+- **Fix:** the router asks a node once at a time and leaves one that did not answer alone for 2 s; the Node
+  services get 16 lookup threads; containers give up on a name after 1 s (`dns_opt` in `docker-compose.yml`:
+  2,004 ms instead of 3,979); the controller points the backups at the new primary all at once and counts its
+  2 s rounds from their start. Second drill (18:38 UTC): primary lost at 18:38:15, failover done 18:38:22
+  (6,884 ms), 31 writes waited, the slowest 8,614 ms, none lost, no finding logged.
+
+### F-019: two test files shared one test database
+- **Seen:** `TEST_DATABASE_URL=... npx vitest run server` against a plain `mariadb:11` container: 3 tests failed
+  on every run after the first (`expected 34 to be 24` in `routes.test.ts`, `tracks runs, lots, ...` in
+  `store.test.ts`), also on `main` without any of the cluster changes; each file alone passed.
+- **Defect pinned:** both files empty the tables and fill them, and vitest runs files side by side. GitHub's
+  2-core runner happened not to overlap them; a 24-core PC always did.
+- **Test:** `F-019: test files that fill the throwaway database take turns`.
+- **Fix:** `server/mes/testDatabase.ts` `openTestStore` holds a named lock on the database server from the moment
+  it empties the tables until the store is closed; both files use it. Three runs in a row: 136 passed.
+- **Seen again on the database matrix** (the to-do sweep, same day, found independently): `npm test` with
+  `TEST_DATABASE_URL` against MariaDB 10.11, 11.4, 11.8 and MySQL 8.0, 8.4 failed 1-3 tests a run, different each
+  time (`expected 44 to be 24` in `routes that change mid-run`, `runsStarted: 3` instead of 2 in `MariaDbStore`);
+  with `--no-file-parallelism` everything passed. Taking turns on the database fixed it there too: the full suite
+  then passed twice in a row on each of the five servers (234 tests each), and migrations 004 (`DROP PRIMARY KEY,
+  ADD PRIMARY KEY` in one statement) and 005 migrate cleanly on all five. GitLab's `db-store` job had run only
+  `store.test.ts`; it runs `routes.test.ts` as well now.
+
+### F-020: the restart smoke test counted migrations against a fixed number
+- **Seen:** reading `ci/compose-smoke.sh` while moving it to the new services: after the restart it failed unless
+  the MES log said `migrated 00...` exactly twice. There were 5 migration files, so it said so 5 times.
+- **Defect pinned:** a number written down when there were 2 files; the GitLab job that runs it had never run.
+- **Test:** `F-020: the restart check does not assume how many migrations there are`.
+- **Fix:** the script counts the lines before the restart and requires the same count after.
+  `LINES=2 sh ci/compose-smoke.sh restart` passes here (48 lots kept, S2F41 accepted after the restart).
+
+### F-021: Docker made the shared folder as root
+- **Seen:** PR #7, GitHub run 50373875685, job `docker`, 2026-12-18 19:44 UTC. The smoke test passed (1 min 28 s);
+  the failover drill then failed in 285 ms, before starting anything:
+  `EACCES: permission denied, mkdir '.../shared/failover-drill'` at `tools/stack.ts` `resolveStack`.
+- **Defect pinned:** a bind-mount folder that does not exist is made by the Docker daemon, on Linux as root. The
+  smoke step's `docker compose up` made `shared/` and `shared/default` that way, and the runner's user could
+  not make a folder beside them. On Windows Docker Desktop's folders belong to the user, so it never showed here.
+- **Test:** `F-021: the shared folder and its parts are made by us, never left for Docker to make as root`.
+- **Fix:** `shared/` is in the repository (`shared/.gitkeep`); `npm run stack` makes a stack's `logs/` and
+  `backups/` before it starts Docker; CI and `ci/compose-smoke.sh` make the default stack's before
+  `docker compose up`; `shared-init` opens the folders to every service instead of handing them to another
+  user; deleting a stack's folder falls back to a container when the files in it are root's.

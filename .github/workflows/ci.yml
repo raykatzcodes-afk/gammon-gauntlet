@@ -90,6 +90,8 @@ jobs:
         run: docker build -t gammon-gauntlet:ci .
       - name: Smoke test the whole stack
         run: |
+          # The shared folder is ours before Docker can make it root's (finding F-021).
+          mkdir -p shared/default/logs shared/default/backups
           docker compose up -d --build
           for i in $(seq 1 30); do curl -fs localhost:8080/api/health && break; sleep 2; done
           sleep 20
@@ -97,3 +99,19 @@ jobs:
           node -e "const d=require('./dashboard.json'); if (d.equipment.length < 1 || d.kpis.lotsCompleted < 1) { console.error('no line data reached the MES'); process.exit(1) }"
       - if: always()
         run: docker compose logs --no-color | tail -100
+      - name: Take the smoke stack down
+        run: docker compose down -v
+      # Kills the primary database of a stack of its own while runs keep coming: a backup must take over,
+      # no run may be lost, and the old primary must come back as a backup (docs/DATABASE.md).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Failover drill (kill the primary database)
+        run: npx vitest run server/db/cluster/failover.docker.test.ts
+        env:
+          TEST_DOCKER_FAILOVER: 1
+      - if: always()
+        name: The drill's database logs
+        run: tail -n 60 shared/failover-drill/logs/db-*.jsonl || true

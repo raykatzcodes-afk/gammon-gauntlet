@@ -24,6 +24,8 @@ const ci = lf(readFileSync(join(ROOT, '.gitlab-ci.yml'), 'utf8'));
 const ELSEWHERE: Record<string, string> = {
   'server/soak.test.ts': 'seed-soak',
   'server/db/migrate.test.ts': 'db-migrations',
+  // Needs a Docker daemon, published ports and a shared folder on the same machine: the GitHub Actions docker job runs it.
+  'server/db/cluster/failover.docker.test.ts': 'failover-drill (GitHub Actions)',
 };
 /** Groups that need a database and run in the database jobs. */
 const NEEDS_DB = /MariaDbStore|\(set TEST_/;

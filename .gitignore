@@ -32,15 +32,64 @@ captures
 
 # Soak data kept in the repo (docs/soak/<run>/), logs included
 !docs/soak/**/*.log
-# Secrets (ci/check-tracked-files.ts fails if any is tracked)
+# Secrets and credentials: never commit these. ci/check-tracked-files.ts and the
+# pre-commit hook fail if any is tracked. Put real values in .env (ignored) and
+# keep only placeholders in .env.example.
 .env
 .env.*
+*.env
 !.env.example
+!.env.sample
+!.env.template
+# Keys, certificates and keystores
 *.pem
 *.key
+*.p12
+*.pfx
+*.ppk
+*.jks
+*.keystore
+*.asc
+*.gpg
+id_rsa*
+id_dsa*
+id_ecdsa*
+id_ed25519*
+!*.pub
+# Credential files from tools and cloud SDKs
+.npmrc
+.netrc
+.pgpass
+.my.cnf
+my.cnf
+credentials.json
+credentials.*.json
+*credentials*.json
+service-account*.json
+*-adminsdk-*.json
+client_secret*.json
+token.json
+.aws/
+.gcloud/
+.azure/
+.docker/config.json
+*.tfvars
+*.tfstate
+*.tfstate.*
+# Password managers and anything named as a secret
+*.kdbx
+*.secret
+*.secrets
+secrets/
+secret/
+.secrets/
 
 # CI output (and gitlab-ci-local's working copies)
 .gitlab-ci-local
 coverage
 reports
 .npm
+
+# The Docker stacks' shared folder: logs and database backups (docker-compose.yml)
+shared/*
+!shared/.gitkeep

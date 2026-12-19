@@ -2,6 +2,34 @@
 
 What is still open, newest first. Findings (bugs with their tests) are in `docs/FINDINGS.md`; this is the work list.
 
+## Database cluster and Docker (built 2026-12-18 on `feature/db-cluster`)
+
+Done: front end / backend / database in their own containers; 1 primary + 3 backups with failover, rejoin and
+periodic backups; InnoDB, MyRocks, Spider and ColumnStore each in use; one `run_results` row for each finished run;
+a stack for each run (`npm run stack`); the failover unit tests and the Docker drill. See `docs/DATABASE.md`.
+
+- [ ] **Next: move the soak test onto it.** `npm run swarm` should start its own stack (`tools/stack.ts` `up`),
+      point the bot windows and lines at that stack's ports, read its figures from `run_results` (by `stack`) and
+      the analytics views instead of the CSV exports, keep `shared/<stack>/logs` with the run, and take the stack
+      down at the end. A failover in the middle of a soak (kill the primary at half time) is the obvious first use.
+- [ ] `npm run trend` reads `logs/game-*.jsonl`; with Docker the log is now `shared/<stack>/logs/`
+      (pass the file: `npm run trend -- shared/default/logs/game-2026-12-18.jsonl`). Teach it the stack name,
+      and to read the `db-*.jsonl` logs (failovers, backups, F-018) into the report.
+- [ ] The GitLab pipeline does not run the Docker failover drill (it needs published ports and a shared folder on
+      the same machine as the test; Docker-in-Docker has neither). GitHub Actions runs it. The new GitLab pieces
+      (4 unit areas, hadolint and shellcheck on `docker/db`, the longer compose smoke test) are unverified there
+      like the rest of that pipeline.
+- [x] The first GitHub runs with the new compose stack (pull request #7, 2026-12-18): the `docker` job takes
+      2 min 20 s (smoke test 70 s, failover drill 37 s: failover done 4.1 s after the first failed check).
+      The first run failed on the drill (`EACCES` making `shared/failover-drill`: finding F-021), fixed in `131e78f`.
+- [ ] One failover controller, no quorum (see `docs/DATABASE.md`, Limits). A second controller with a lease in
+      the database, or MaxScale, if this ever leaves one PC.
+- [ ] Backups stay on the same PC as the data; nothing copies `shared/<stack>/backups` anywhere else. No
+      point-in-time restore between copies (the binary logs are there for it, the script is not).
+- [ ] The store still has no way to read `run_results` through the API (the dashboard reads the older views).
+      An `/api/results?stack=` endpoint is what the soak test will want.
+- [ ] The database matrix (below) now also needs migration `006_run_results.sql` run on the other servers.
+
 ## Pipelines (to look at on 2026-12-18)
 
 Failed or never run:
@@ -9,9 +37,10 @@ Failed or never run:
 - [ ] **GitLab pipeline has never run.** `.gitlab-ci.yml` defines 96 jobs; no GitLab project is connected yet
       (steps in `docs/CI.md`). Until one manual run, these are unverified: the Docker build and smoke tests on
       GitLab, semgrep, secret detection, the database matrix, and the 30 unit areas as GitLab runs them.
-- [x] **Database matrix run on the new migrations** (2026-12-18). 004 and 005 migrate cleanly and the full suite
-      passes twice in a row on MariaDB 10.11, 11.4, 11.8 and MySQL 8.0, 8.4. It found F-018: two database test
-      files wiped the same tables at once (fixed with a test-database lock; `db-store` now runs both files).
+- [x] **Database matrix run on migrations 004 and 005** (2026-12-18). Both migrate cleanly and the full suite
+      passes twice in a row on MariaDB 10.11, 11.4, 11.8 and MySQL 8.0, 8.4. It ran into F-019 (two database test
+      files wiped the same tables at once; they take turns now, and `db-store` runs both files).
+      `006_run_results.sql` has only run on MariaDB 11 and 11.4: still to run on the matrix.
 - [ ] **Open findings whose tests are expected fails** (they keep `npm test` green but are not fixed):
       F-001 browser runs lost before they reach the MES (2 tests), F-002 abandoned runs stay RUNNING,
       F-004 soak overruns its limit, F-005 windows relaunched all at once, F-006 actions time out under load,
