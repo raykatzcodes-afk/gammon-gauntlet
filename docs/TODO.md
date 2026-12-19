@@ -78,6 +78,8 @@ To improve:
 - [ ] 17 new unit areas were added in one go (30 now). Check the job count and minutes in the first GitLab run
       (docs/CI.md now estimates 94 jobs, ~114 minutes a merge).
 - [ ] The bundle budgets were raised on purpose (first load 100 to 125 to 130 kB, 220 kB for on-demand code, CSS 6 to 9 to 12 kB; the last raise on 2026-12-19 for the leaderboard):
+      2026-12-19 (later): 140 kB / 13 kB. To bring it back down: load the shop's tabs (Gigas, Workshops, Staff, Robots, the
+      roulette table) on demand like the 3D line and the dashboard; they are a good share of `FactoryView.tsx`.
       confirm them or trim.
 - [x] PR #3 (`ci/gitlab`) is closed and PR #4 merged: `main` contains both (2026-12-18).
 
