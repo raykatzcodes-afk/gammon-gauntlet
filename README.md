@@ -1,23 +1,30 @@
 # Gammon Gauntlet
 
 A manufacturing shop-floor simulation for a small factory that makes **backgammon sets**, with a roguelike
-upgrade loop and high scores on top. You do not play much: press **Go** and watch the line run.
+upgrade loop and a leaderboard on top. Press **Go**, watch the line run, and spend what it earns on a better one
+before bad quality shuts the plant down.
 
 ## ▶ Play it now
 
 **[raykatzcodes-afk.github.io/gammon-gauntlet](https://raykatzcodes-afk.github.io/gammon-gauntlet/)**: opens in your
-browser, nothing to install. Press **Go**.
+browser, nothing to install. Press **Go**. It works on a phone too (one column, taps instead of drag and drop), and
+**Add to Home Screen** installs it like an app.
 
 | In the first minute | Where |
 |---|---|
 | Watch a line build backgammon sets in 3D, week by week, until quality shuts it down | **Go**, on the first screen |
-| Build the line yourself: drag test stations from the parts bin onto it | **Build the line** tab under the line |
-| Put your name on the leaderboard and see how many weeks everyone has played | name field by **Go**; **Leaderboard & coverage** tab |
+| Build the line yourself: drag test stations from the parts bin onto it (on a phone: tap, then **Install**) | **Build the line** tab under the line |
+| Get your run graded S to D, with a bonus to spend on the next one | the **run review**, when a run ends |
+| Put your name on the leaderboard and see how many weeks have been played | name field by **Go**; **Leaderboard & coverage** tab |
 | Read the plant like a manufacturing engineer: yield, Pareto, SPC, and 100+ figures on money, quality, stations and staff | **[MES dashboard](https://raykatzcodes-afk.github.io/gammon-gauntlet/#mes)** tab |
 
 ![A week on the line: every set moves down the 3D line, and the week's report opens under it](docs/screens/factory-floor.png)
 
 ![The MES dashboard's Quality page: how sets ended by week, the failure rate against the shutdown limit, faults by kind](docs/screens/dashboard-quality.png)
+
+**On a phone** it is the same game in one column: the line snakes in short rows, you tap where a desktop drags,
+and **Add to Home Screen** puts it on the home screen, where it opens full screen like an app
+([more](#playing-on-a-phone)).
 
 That page is the demo build: static files, with the MES running in your browser and three simulated production
 lines already at work, so the dashboard has a plant to show at once. The real thing behind it is a Node server on
@@ -27,7 +34,8 @@ speaks. One command runs all of it: `docker compose up --build`, then http://loc
 **What is in here, for someone reading the code:** a React + three.js front end; a deterministic factory
 simulation shared by the browser and the headless lines; a SECS-II / HSMS / GEM implementation written from the
 standards; an MES on MariaDB (migrations, a 4-node cluster with a failover controller, backups, four storage
-engines); 320+ tests, a findings log where every failure gets a test (`docs/FINDINGS.md`), and CI on GitHub Actions.
+engines; every week's detail in twelve tables); 340+ tests, a findings log where every failure gets a test
+(`docs/FINDINGS.md`, 33 so far), and CI on GitHub Actions.
 
 **Contents:** [Quick start](#quick-start) · [Player's guide](#players-guide) · [The rules in full](#the-rules-in-full) ·
 [The plant systems](#the-plant-systems-around-it) · [Install](#install) · [Run it](#run-it) · [Tests](#tests) ·
@@ -56,15 +64,20 @@ sets come out wrong, and you spend what you earn on a better line before bad qua
 
 ### Your first run
 
-1. Press **▶ Go**. Week 1 runs by itself: about 10 sets travel down the line, station by station.
+1. Type a name in **Your name on the leaderboard** if you want one (letters, digits, spaces, up to 20), then press
+   **▶ Go**. Week 1 runs by itself: about 10 sets travel down the line, station by station.
 2. Read the **weekly report** when the line stops: sets made, money in and out, what went wrong and at which
    station, and what is coming next week.
 3. Press **▶ Start week 2** (on the stage and under the report). Tick **Auto-continue weeks** if you would rather
    watch; the **1× 2× 4× 8×** buttons set the speed, and **M** turns the sound on and off.
 4. Every 2 weeks you must **pick 1 of 3 upgrade cards** before the next week starts. A card lasts until the run ends.
 5. Open the **shop** whenever you like, also in the middle of a run. What you buy is on the line from next week.
-6. The run ends in a **quality hold** (below). You get a **run review** saying why, keep your bank, and press
-   **▶ Start next run** with a stronger plant.
+6. The run ends in a **quality hold** (below), or when you press **Stop run**. The **run review** grades it, says
+   why it ended and what to buy next, and pays a bonus into your bank. Press **▶ Start next run** with a stronger
+   plant.
+
+The dark bar at the bottom of the screen is the **floor terminal**: press **show log** to watch every station step,
+every set stamped PASS, SCRAP or RETURNED, and each week's books scroll by.
 
 ### Build the line
 
@@ -76,13 +89,14 @@ the line**, the stations live, the shop, the build spec and the test bench.
 - **The line** is a strip of every place a station can stand, in process order. Stations you have are solid;
   the ones you could add are dashed **sockets** showing their price.
 - **Drag a card from the parts bin onto the line** to buy and install it (it snaps to its socket; double-click or
-  the Install button do the same). **Drag a bought station off the line** to put it in storage: it stays yours and
+  the Install button do the same). **On a touch screen** nothing drags: tap the card, and the inspector shows up
+  with its **Install** button. **Drag a bought station off the line** to put it in storage: it stays yours and
   goes back for nothing. A test that fails too many good sets, or a station you cannot staff, is worth benching.
 - **Click any machine** and the inspector on the right says everything about it: what it does, what can go wrong
   there, which tests further down the line can catch those faults (and which kinds reach customers because none
   does), what a test measures and its limits, the machine's three tiers with an upgrade button, its wear and
   defects this run with repair and service, and what else makes it better.
-- During a run, what you change is on the line from next week.
+- During a run a station you place stands on the 3D line at once; the sets go through it from next week.
 
 ### What happens to a set
 
@@ -96,6 +110,68 @@ the line**, the stations live, the shop, the build spec and the test bench.
 **Quality hold:** when scrapped sets plus escapes reach **20% of the last 3 weeks' sets**, the plant is shut
 down and the run is over. The gauge above the line shows where you stand. Defect rates climb a little every
 week, so a line that is fine in week 3 is not fine in week 15 unless you improve it.
+
+### How a run is graded
+
+When a run ends, the **run review** scores it out of 100 and grades it. The grade sets a bonus, a share of the
+run's profit, paid into the bank on top of what the weeks already earned:
+
+| Part of the score | Points | Full marks for |
+|---|---|---|
+| Weeks the plant ran | 30 | 30 weeks |
+| Sets shipped of those started | 30 | 97% |
+| Kept defects from customers | 20 | no returns (0 points at 8% returned) |
+| Profit margin | 20 | 50% of sales kept |
+
+| Grade | Score | Bonus |
+|---|---|---|
+| **S** | 85+ | 60% of the run's profit |
+| **A** | 70+ | 40% |
+| **B** | 50+ | 25% |
+| **C** | 30+ | 12% |
+| **D** | below 30 | 5% |
+
+The review also shows what shut the plant down (the failed sets of the last weeks, set by set, and the stations
+behind them), the costliest causes over the whole run, and what to buy next.
+
+### The leaderboard
+
+- The **header** counts every week played: everyone's, when the game reports to a shared MES, or this browser's
+  on the demo.
+- **Leaderboard & coverage** (between runs) ranks finished runs by **sets shipped**; an earlier run wins a tie.
+  Your runs show your name and **(you)**; runs without a name show as Anonymous.
+- On the demo the record is your browser's own: you are up against its three automatic production lines and
+  whoever else played in that browser. Run the MES (`npm run server`, or Docker) and every browser that plays
+  against it shares one leaderboard.
+- **Your high scores** (the table beside it) are this browser's best runs, kept with your save.
+
+### The MES dashboard
+
+The **MES dashboard** tab is the plant as its manufacturing system sees it. **Overview** has line yield,
+first-pass and rolled throughput yield, escapes, yield by station, the defect Pareto, an I-MR control chart of
+the weekly failure rate, the history of every run and the production lines' equipment and alarms. Nine more
+pages read every week's detail: **Money** (where a dollar of sales goes, cost by week), **Quality** (how sets
+ended, where faults are made and what catches them), **Stations** (defect rate by wear and by machine tier),
+**Materials & spec**, **People & robots**, **Events & upkeep**, **Shop & plant**, **Run reviews** and **Data**.
+Every chart has a **Table** switch. Open it straight away with
+[`#mes`](https://raykatzcodes-afk.github.io/gammon-gauntlet/#mes).
+
+### Playing on a phone
+
+<img src="docs/screens/phone.png" alt="The game on a phone: the run's figures, then the 3D line snaking in three rows of five, with the week's result over it" width="220" align="right" />
+
+Phones (and any window up to 700 px wide, or a phone held sideways) get a one-column layout:
+
+- The intro shrinks to one line; **How it works ▾** opens the rest. **Go** spans the screen.
+- The 3D line snakes in even rows sized to the screen, with an icon under each station. **Tap a station** for its
+  card (wear, defects, repair and service); tap anywhere else to close it.
+- In **Build the line**, tap a parts-bin card, then **Install**. Tap a station on the line, then **Take off the
+  line** to store it.
+- The floor terminal is hidden; the weekly report has the same figures.
+- **Add to Home Screen** (Safari's Share menu) or **Install app** (Chrome's menu) puts the game on the home screen
+  with its own icon; it opens full screen. It still needs a connection to load.
+
+<br clear="right" />
 
 ### What to spend on
 
@@ -119,8 +195,8 @@ mil-spec sealed and autonomous magnetic. Each is harder to make and worth more.
 - **Put a test right after the step that makes the fault.** Rework is easy there, and rarely works on an
   electronics fault once the set has been potted.
 - **Tests can fail a good set.** Such a set usually passes its retest; it is the price of testing.
-- **Stations wear.** Click **Station details** to see a station's readings and health; **Service** takes off
-  half its wear, **Repair** ends a breakdown at once.
+- **Stations wear.** Hover or tap a station on the 3D line, or open **Stations live**, for its health; **Service**
+  takes off half its wear, **Repair** ends a breakdown at once. A worn or broken station glows amber or red.
 - **Events** start in about half the weeks and last 1-4 weeks. The outside world: a trade route shut by a ship
   wedged in a canal, tariffs, a supplier down, an AI startup buying up your parts, a cloud outage. Your own
   plant: an ESD outbreak (someone wore a fleece on the electronics floor), an AI-powered hack, a chatbot that
@@ -130,8 +206,9 @@ mil-spec sealed and autonomous magnetic. Each is harder to make and worth more.
 - **Upgrade cards show their effects as chips**, green for what you gain and red for what it costs. Cards
   marked ⚖️ Trade-off give with one hand and take with the other (an AI copilot: +3 sets a week, all defects +15%).
 - **A few shop items are on sale** after each run (a dot marks the tab).
-- **Your progress is saved in the browser** (bank, upgrades, high scores). The **MES dashboard** tab shows the
-  plant's record: yield by station, the defect Pareto, a control chart and the high scores, when a server is running.
+- **Your progress is saved in the browser**: bank, upgrades, high scores and your leaderboard name. When a run
+  ends the staff leave and the stock in house (materials and part options) is used up; machines, improvements,
+  stations, robots and giga projects stay, and restocking something you had before costs less than the first time.
 
 ## The rules in full
 
@@ -191,7 +268,8 @@ The factory builds one of five products a run, each harder to make and worth mor
 
 ```
  browser (React)  ──HTTP──►  ┌──────────── MES server (Node/TS) ────────────┐
-                             │  /api/events  /api/dashboard  /api/tools/... │
+                             │  /api/events /api/dashboard /api/analytics   │
+                             │  /api/leaderboard  /api/tools/...            │
  line ×N (headless) ─HSMS──► │  HSMS host: S1F13, S6F11, S5F1, S2F41        │──► MariaDB (or memory)
      ◄──── S2F41 START/STOP ─┤  stores runs, lots, defects, kaizens,        │     v_* views for BI
                              │  equipment, alarms                           │

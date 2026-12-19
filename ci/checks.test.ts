@@ -113,4 +113,26 @@ describe('git hygiene', () => {
     const worn = [...new Set([...classes('DashboardView.tsx'), ...classes('Analytics.tsx')])].filter((c) => builder.includes(c));
     expect(worn).toEqual([]);
   });
+
+  it('F-032: the dashboard\u2019s figure tiles are styled under .dash, so the game\u2019s run figures keep their own look', async () => {
+    // 2026-12-19, the game on an iPhone 13: the run's figures (week, sets shipped, bank...) were spread over a whole
+    // screen. The dashboard's tiles (class "stat", F-028) had their padding and border in a rule for every ".stat",
+    // and the game's run figures are ".stat" too.
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const css = readFileSync(join(import.meta.dirname, '..', 'src', 'styles.css'), 'utf8').replace(/\r\n/g, '\n');
+    expect(css).not.toMatch(/^\.stat \{[^}]*padding/m);
+    expect(css).toMatch(/^\.dash \.stat \{[^}]*padding/m);
+  });
+
+  it('F-033: the line builder\u2019s slots are not held to the station grid\u2019s 52 px, so its tiles keep their height', async () => {
+    // 2026-12-19, the game on an iPhone 13: the tiles on the line were 48 px tall, with "Mk I" over the station's name.
+    // An older rule, .slot { height: 52px } (the station grid's set slots), also held the line builder's .slot; a tile
+    // shrank to fit it (to 93 of its 118 px on a desktop, cramping long names; to 48 px on a phone).
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const css = readFileSync(join(import.meta.dirname, '..', 'src', 'styles.css'), 'utf8').replace(/\r\n/g, '\n');
+    expect(css).toMatch(/^\.belt \.slot \{[^}]*height: auto/m);
+    expect(css).toMatch(/^\.tile \{[^}]*flex: none/m);
+  });
 });
