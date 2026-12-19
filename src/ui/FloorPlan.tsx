@@ -6,10 +6,12 @@
 //   drag a card from the bin onto the line   buys the station (or puts a stored one back)
 //   drag a bought station off the line       takes it off, into storage (free to put back)
 //   click anything                           the inspector shows it; its buttons do the same as dragging
+//   on a touch screen                        no dragging: tap a station, and the inspector (scrolled to) has the buttons
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode, type RefObject } from 'react';
 import { AREA_LABEL, DEFECT_LABEL, MAX_MK, PRODUCT, type Area, type MaterialId, type ProductId, type Station, type StationId } from '../factory/content.ts';
 import { floorSlots, stationFacts, type FloorSlot } from '../factory/floor.ts';
+import { isTouch, useNarrow } from './narrow.ts';
 import type { StationHealth } from '../factory/sim.ts';
 
 const ROMAN = ['', 'I', 'II', 'III'];
@@ -47,6 +49,9 @@ export function FloorPlan(p: FloorPlanProps) {
   const slots = useMemo(() => floorSlots(p.product, p.installed, p.stored, p.material), [p.product, p.installed, p.stored, p.material]);
   const onLine = useMemo(() => slots.filter((s) => s.step !== null).map((s) => s.station.id), [slots]);
   const bin = slots.filter((s) => s.state === 'socket' || s.state === 'stored');
+  const narrow = useNarrow();
+  // No dragging with a finger: HTML drag and drop does not work on touch screens.
+  const [touch] = useState(isTouch);
   const [picked, setPicked] = useState<StationId | null>(null);
   const [drag, setDrag] = useState<{ id: StationId; from: 'bin' | 'line' } | null>(null);
   const [over, setOver] = useState<'line' | 'bin' | null>(null);
@@ -60,9 +65,15 @@ export function FloorPlan(p: FloorPlanProps) {
   const canPlace = (s: FloorSlot) => s.state === 'stored' || (s.state === 'socket' && (cost(s) ?? Infinity) <= p.bank);
 
   const showInBelt = (id: StationId) => belt.current?.querySelector(`[data-slot="${id}"]`)?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+  const inspector = useRef<HTMLElement>(null);
+  /** On a phone the inspector is under the line: a tap brings it into view, with its Install / Take off button. */
+  const showInspector = () => {
+    if (narrow) requestAnimationFrame(() => inspector.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  };
   const select = (id: StationId) => {
     setPicked(id);
     showInBelt(id);
+    showInspector();
   };
 
   function place(id: StationId) {
@@ -147,7 +158,7 @@ export function FloorPlan(p: FloorPlanProps) {
               </>
             )}
           </span>
-          <span className="floor-hint">{p.running ? 'It stands on the line at once; sets go through it from next week.' : 'Drag a station from the bin onto the line. Click one to inspect it.'}</span>
+          <span className="floor-hint">{p.running ? 'It stands on the line at once; sets go through it from next week.' : touch ? 'Tap a station to see it; its Install button puts it on the line.' : 'Drag a station from the bin onto the line. Click one to inspect it.'}</span>
         </header>
         <div className={`belt ${over === 'line' ? 'over' : ''}`} ref={belt} onDragOver={allow('line')} onDragLeave={() => setOver(null)} onDrop={drop('line')} role="list" aria-label="Stations of the line, in order">
           {slots.map((s, i) => {
@@ -171,10 +182,13 @@ export function FloorPlan(p: FloorPlanProps) {
                   type="button"
                   className={cls}
                   data-slot={st.id}
-                  draggable={s.state === 'installed'}
+                  draggable={!touch && s.state === 'installed'}
                   onDragStart={s.state === 'installed' ? startDrag(st.id, 'line') : undefined}
                   onDragEnd={endDrag}
-                  onClick={() => setPicked(st.id)}
+                  onClick={() => {
+                    setPicked(st.id);
+                    showInspector();
+                  }}
                   onDoubleClick={() => (on ? undefined : place(st.id))}
                   aria-pressed={selected?.station.id === st.id}
                   title={on ? `${st.name}: ${st.does}` : s.state === 'stored' ? `${st.name} is in storage: drop it here to put it back` : `Empty socket for ${st.name}`}
@@ -240,7 +254,7 @@ export function FloorPlan(p: FloorPlanProps) {
                   type="button"
                   className={`bin-card ${st.kind} ${ok ? '' : 'short'} ${selected?.station.id === st.id ? 'sel' : ''}`}
                   style={{ '--area': p.colours[st.area] } as CSSProperties}
-                  draggable={ok}
+                  draggable={!touch && ok}
                   onDragStart={ok ? startDrag(st.id, 'bin') : undefined}
                   onDragEnd={endDrag}
                   onClick={() => select(st.id)}
@@ -266,6 +280,7 @@ export function FloorPlan(p: FloorPlanProps) {
 
       {selected && (
         <Inspector
+          boxRef={inspector}
           slot={selected}
           line={onLine}
           p={p}
@@ -280,7 +295,8 @@ export function FloorPlan(p: FloorPlanProps) {
   );
 }
 
-function Inspector({ slot, line, p, canPlace, cost, onPlace, onTakeOff, onSelect }: {
+function Inspector({ boxRef, slot, line, p, canPlace, cost, onPlace, onTakeOff, onSelect }: {
+  boxRef: RefObject<HTMLElement | null>;
   slot: FloorSlot; line: readonly StationId[]; p: FloorPlanProps; canPlace: boolean; cost: number | null;
   onPlace: () => void; onTakeOff: () => void; onSelect: (id: StationId) => void;
 }) {
@@ -291,7 +307,7 @@ function Inspector({ slot, line, p, canPlace, cost, onPlace, onTakeOff, onSelect
   const mkPrice = f.machine && mk < MAX_MK ? p.price('mk', st.id) : null;
   const on = slot.step !== null;
   return (
-    <aside className="floor-inspect" style={{ '--area': p.colours[st.area] } as CSSProperties} aria-live="polite">
+    <aside ref={boxRef} className="floor-inspect" style={{ '--area': p.colours[st.area] } as CSSProperties} aria-live="polite">
       <header className="ins-head">
         <span className="ins-icon" aria-hidden>
           {st.icon}

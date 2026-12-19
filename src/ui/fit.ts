@@ -9,8 +9,12 @@
 /** Windows at most this wide or this tall count as small (the same sizes as the stylesheet's small-window rules). */
 export const SMALL = { width: 980, height: 820 };
 
-/** The zoom for an app `natural` px tall in a window of this size: 1 = as it is. */
-export function zoomFor(windowWidth: number, windowHeight: number, natural: number, min = 0.7): number {
+/**
+ * The zoom for an app `natural` px tall in a window of this size: 1 = as it is. A touch screen (a phone, a tablet)
+ * is never scaled: it scrolls with a finger, and needs its text and buttons full size (finding F-031).
+ */
+export function zoomFor(windowWidth: number, windowHeight: number, natural: number, min = 0.7, touch = false): number {
+  if (touch) return 1;
   if (windowWidth > SMALL.width && windowHeight > SMALL.height) return 1;
   if (natural <= 0) return 1;
   return Math.max(min, Math.min(1, windowHeight / natural));
@@ -21,7 +25,8 @@ export function fitToWindow(el: HTMLElement, min = 0.7): () => void {
   const apply = () => {
     frame = 0;
     el.style.zoom = '1';
-    const z = zoomFor(window.innerWidth, window.innerHeight, el.getBoundingClientRect().height, min);
+    const touch = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    const z = zoomFor(window.innerWidth, window.innerHeight, el.getBoundingClientRect().height, min, touch);
     el.style.zoom = z === 1 ? '' : z.toFixed(3);
   };
   const schedule = () => {

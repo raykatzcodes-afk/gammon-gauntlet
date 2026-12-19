@@ -62,9 +62,11 @@ MARIADB_DATABASE=scratch -p 127.0.0.1:3399:3306 mariadb:11.4`, wait about 20 s, 
 
 ## 4. Driving the game in a browser (Playwright is installed)
 
-`tools/playtest.ts` (in the working folder; not committed to git yet) is a ready bot: `URL=http://localhost:5173 RUNS=3 MAX_MIN=8 node tools/playtest.ts`. It
-writes `captures/playtest-<time>/` (screenshots, `errors.jsonl`, `summary.json`). Read section 2 before trusting
-its error count.
+`tools/playtest.ts` is a ready bot: `URL=http://localhost:5173 RUNS=3 MAX_MIN=8 node tools/playtest.ts`. It
+writes `captures/playtest-<time>/` (screenshots, `errors.jsonl`, `summary.json` with each run's grade, `runlog.txt`).
+`STRATEGY=review` buys the end-of-run advice list instead of the cheapest shop item; `PLAYER=<name>` plays under a
+leaderboard name; `SEED_BANK=<n>` starts with money (not with `PLAYER`). It ignores `ERR_ABORTED` only while it
+navigates away at the end (trap 2). Read section 2 before trusting its error count.
 
 Stable selectors (checked 2026-12-19):
 
@@ -96,6 +98,15 @@ localStorage keys: `gammon-gauntlet-save` (bank, plant, high scores), `-player` 
 Ask the MES directly instead of reading the screen when you can: `GET /api/health`, `/api/dashboard`,
 `/api/analytics`, `/api/leaderboard`. `POST /api/events` takes a JSON array of up to 50 events (see
 `src/telemetry/events.ts` and `detail.ts` for every field). With `npm run server` these are on port 8080.
+
+### On a phone
+
+Screens up to 700 px wide, and phones held sideways, get the phone layout (`PHONE_QUERY` in `src/ui/stageSize.ts`;
+the same query opens the phone block at the end of `src/styles.css`): one column, the 3D line in even rows of about
+65 px a station, the stage as tall as the line, the terminal hidden. Watch for class names shared between parts of
+the game (`tile`, `slot`, `stat`): three findings (F-028, F-032, F-033) came from one part's rule styling another. On a touch
+screen nothing is draggable: tap a parts-bin card, then **Install** in the inspector (`.floor-inspect button`). Test
+it with Playwright's `devices['iPhone 13']` and `locator.tap()`.
 
 ## 5. Where things are
 

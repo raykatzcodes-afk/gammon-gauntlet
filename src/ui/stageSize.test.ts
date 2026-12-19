@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MATERIALS, PRODUCTS, SHOP_STATIONS, routeFor } from '../factory/content.ts';
 import src from './Set3D.tsx?raw';
-import { gridFor, SET_STAGES, setCanvasSize, shownRoute, slotsAlong, stageHeight, stagesAlong, terminalStartsOpen } from './stageSize.ts';
+import { gridFor, phoneCols, SET_STAGES, setCanvasSize, shownRoute, slotsAlong, stageHeight, stagesAlong, terminalStartsOpen } from './stageSize.ts';
 
 describe('the set taking shape along the line', () => {
   it('a walnut classic set goes through every stage, raw stock to boxed, in order', () => {
@@ -107,5 +107,39 @@ describe('the line builder while a run is going', () => {
     expect(less.map((s) => s.id)).toEqual(now.map((s) => s.id));
     // Nothing changed: the same line.
     expect(shownRoute(week, week).map((s) => s.id)).toEqual(week.map((s) => s.id));
+  });
+});
+
+describe('the game on a phone', () => {
+  it('F-031: a touch screen is never scaled down, however tall the page is', async () => {
+    // 2026-12-19, the demo on an iPhone 13 (390 x 664): the whole game was drawn at zoom 0.7, the floor for a small
+    // window, so text and buttons were 70% of their size on the one kind of screen that needs them full size.
+    const { zoomFor } = await import('./fit.ts');
+    expect(zoomFor(390, 664, 2900, 0.7, true)).toBe(1);
+    expect(zoomFor(820, 1180, 2900, 0.7, true)).toBe(1);
+    // A small window with a mouse (the Claude app's side panel) is still fitted as before.
+    expect(zoomFor(600, 800, 1000, 0.7, false)).toBe(0.8);
+  });
+
+  it('on a phone the 3D line snakes in rows sized to the screen, and the stage is as tall as the line it holds', () => {
+    // 4 stations a row on the smallest phones, 6 on an iPhone, 12 held sideways.
+    expect([320, 390, 430, 844].map(phoneCols)).toEqual([4, 6, 6, 12]);
+    // Even rows: 15 stations are 5-5-5 on an iPhone, 8 and 7 held sideways, never a long row and a stub.
+    expect(gridFor(15, phoneCols(390))).toEqual({ cols: 5, rows: 3 });
+    expect(gridFor(15, phoneCols(844))).toEqual({ cols: 8, rows: 2 });
+    expect(gridFor(15, phoneCols(320))).toEqual({ cols: 4, rows: 4 });
+    expect(gridFor(4, phoneCols(390))).toEqual({ cols: 4, rows: 1 });
+    expect(gridFor(40, phoneCols(390))).toEqual({ cols: 6, rows: 7 });
+    // On a desktop nothing changes.
+    expect(gridFor(15)).toEqual({ cols: 15, rows: 1 });
+    expect(stageHeight(15)).toBe(230 + 80);
+    // A 390 px iPhone (664 tall), 15 stations in 3 rows: was 435 px with the line in a band in the middle; now about 380.
+    const iphone = { width: 366, height: 664 };
+    expect(stageHeight(15, iphone)).toBeGreaterThan(330);
+    expect(stageHeight(15, iphone)).toBeLessThan(400);
+    // More rows, a taller stage; never taller than the screen, also held sideways (844 x 390).
+    expect(stageHeight(40, iphone)).toBeGreaterThan(stageHeight(15, iphone));
+    expect(stageHeight(15, { width: 820, height: 390 })).toBeLessThanOrEqual(390 - 16);
+    expect(stageHeight(60, { width: 296, height: 568 })).toBeLessThanOrEqual(568 - 16);
   });
 });

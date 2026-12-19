@@ -14,7 +14,8 @@ import type { Area, MaterialId, Station } from '../factory/content.ts';
 import type { LotResult, SetResult } from '../factory/sim.ts';
 import { soundOn, useSound } from './sound.ts';
 import { hasWebGL } from './webgl.ts';
-import { gridFor, SET_STAGES, slotsAlong, stageHeight, stagesAlong } from './stageSize.ts';
+import { gridFor, phoneCols, SET_STAGES, slotsAlong, stageHeight, stagesAlong } from './stageSize.ts';
+import { usePhone } from './narrow.ts';
 import { dayOf, managersAt, servicersOn, STAFF_ICON, staffPlan, type StaffMarker, type Staffing } from './staffPlan.ts';
 import { DAY_NAMES } from '../factory/content.ts';
 
@@ -444,15 +445,27 @@ class LineScene {
   }
 
   /** Builds the stations, the belt and the crate for a route. */
+  /** Stations in a row at most: short rows on a phone (setPhoneWidth). */
+  private maxCols = Infinity;
+  setPhoneWidth(width: number | undefined) {
+    const cols = width === undefined ? Infinity : phoneCols(width);
+    if (cols === this.maxCols) return;
+    this.maxCols = cols;
+    // Lay the line out again in the new rows.
+    const route = this.route;
+    this.routeKey = '';
+    if (route.length) this.setRoute(route);
+  }
+
   setRoute(route: readonly Station[]) {
-    const key = route.map((s) => s.id).join();
+    const key = `${route.map((s) => s.id).join()}|${this.maxCols}`;
     if (key === this.routeKey) return;
     this.routeKey = key;
     this.route = route;
     this.stationsGroup.clear();
     this.stations = [];
     const n = route.length;
-    const { cols, rows } = gridFor(n);
+    const { cols, rows } = gridFor(n, this.maxCols);
     const pos = route.map((_, i) => this.stationPos(i, cols));
     const lastRowReversed = (rows - 1) % 2 === 1;
     const entrance = pos[0].clone().add(new THREE.Vector3(-DX, 0, 0));
@@ -722,7 +735,8 @@ class LineScene {
 
   private layoutLabels() {
     this.labels.replaceChildren();
-    const names = this.route.length <= 30;
+    // Names while they fit under their stations; icons only past that (a long line, or short rows on a phone).
+    const names = this.route.length <= 30 && this.maxCols === Infinity;
     this.route.forEach((st, i) => {
       const at = this.toScreen(this.path[i + 1].clone().add(new THREE.Vector3(0.1, 0, 0.95)));
       const el = document.createElement('span');
@@ -735,6 +749,8 @@ class LineScene {
       const open = () => this.onHover?.(st.id, at.x, at.y);
       el.addEventListener('mouseenter', open);
       el.addEventListener('focus', open);
+      // A tap: a finger has no hover.
+      el.addEventListener('click', open);
       el.addEventListener('mouseleave', () => this.onHover?.(null, 0, 0));
       el.addEventListener('blur', () => this.onHover?.(null, 0, 0));
       this.labels.append(el);
@@ -1126,6 +1142,9 @@ export function Stage3D(p: {
   // The station card: opens when a label is pointed at, and stays until another station is pointed at,
   // the pointer leaves the stage, or Escape is pressed. (Nothing closes it under the pointer after a repair.)
   const [card, setCard] = useState<{ id: string; x: number; y: number } | null>(null);
+  const phone = usePhone();
+  const phoneWidth = phone?.width;
+  const narrow = phone !== undefined;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setCard(null);
     window.addEventListener('keydown', onKey);
@@ -1143,9 +1162,12 @@ export function Stage3D(p: {
     }
     scene.current = s;
     s.setStaffLayer(staffLayer.current);
+    s.setPhoneWidth(phoneWidth);
     s.sfx.muted = !soundOn();
     s.onHover = (id, x, y) => {
-      if (id !== null) setCard({ id, x, y });
+      // Label positions are inside the labels' box, which on a phone starts below the stage's top bar.
+      const box = labels.current;
+      if (id !== null) setCard({ id, x: x + (box?.offsetLeft ?? 0), y: y + (box?.offsetTop ?? 0) });
     };
     let raf = 0;
     const loop = (now: number) => {
@@ -1176,6 +1198,9 @@ export function Stage3D(p: {
     scene.current?.setStaffLayer(staffLayer.current);
     scene.current?.setStaffing(JSON.parse(staffingKey) as Staffing | null, staffShown);
   }, [staffingKey, staffShown]);
+  useEffect(() => {
+    scene.current?.setPhoneWidth(phoneWidth);
+  }, [phoneWidth]);
 
   const issueKey = JSON.stringify(p.issues ?? {});
   useEffect(() => {
@@ -1184,7 +1209,14 @@ export function Stage3D(p: {
 
   return (
     // The card hangs off this outer box, not the stage, so the stage's rounded frame never clips it.
-    <div className="stage-wrap" onMouseLeave={() => setCard(null)}>
+    <div
+      className="stage-wrap"
+      onMouseLeave={() => setCard(null)}
+      // A finger has no hover to leave: a tap anywhere but on a station or its card closes the card.
+      onClick={(e) => {
+        if (!(e.target as HTMLElement).closest('.s3-label, .s3-card')) setCard(null);
+      }}
+    >
       {card && p.station && (
         <div
           className={`s3-card ${card.y > 200 ? 'card-over' : 'card-under'}`}
@@ -1195,7 +1227,7 @@ export function Stage3D(p: {
           {p.station(card.id)}
         </div>
       )}
-    <div className="stage3d" style={{ height: stageHeight(p.state.route.length) }}>
+    <div className={`stage3d ${narrow ? 'narrow' : ''}`} style={{ height: stageHeight(p.state.route.length, phone) }}>
       <canvas ref={canvas} aria-label="The production line, in 3D" />
       <div className="s3-labels" ref={labels} />
       <div className="s3-staff" ref={staffLayer} />
