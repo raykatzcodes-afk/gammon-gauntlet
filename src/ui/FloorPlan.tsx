@@ -147,7 +147,7 @@ export function FloorPlan(p: FloorPlanProps) {
               </>
             )}
           </span>
-          <span className="floor-hint">{p.running ? 'Changes are on the line from next week.' : 'Drag a station from the bin onto the line. Click one to inspect it.'}</span>
+          <span className="floor-hint">{p.running ? 'It stands on the line at once; sets go through it from next week.' : 'Drag a station from the bin onto the line. Click one to inspect it.'}</span>
         </header>
         <div className={`belt ${over === 'line' ? 'over' : ''}`} ref={belt} onDragOver={allow('line')} onDragLeave={() => setOver(null)} onDrop={drop('line')} role="list" aria-label="Stations of the line, in order">
           {slots.map((s, i) => {

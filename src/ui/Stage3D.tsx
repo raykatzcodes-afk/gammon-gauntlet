@@ -14,10 +14,13 @@ import type { Area, MaterialId, Station } from '../factory/content.ts';
 import type { LotResult, SetResult } from '../factory/sim.ts';
 import { soundOn, useSound } from './sound.ts';
 import { hasWebGL } from './webgl.ts';
-import { gridFor, SET_STAGES, stageHeight, stagesAlong } from './stageSize.ts';
+import { gridFor, SET_STAGES, slotsAlong, stageHeight, stagesAlong } from './stageSize.ts';
 
 export interface StageState {
+  /** The line as drawn. */
   route: readonly Station[];
+  /** The stations the week on the line goes through, when the drawn line has more (put on mid-week); else the same. */
+  built?: readonly Station[];
   /** The week being built, or null between weeks. */
   lot: LotResult | null;
   /** The sim clock: set j is at station (beat - j). */
@@ -348,6 +351,10 @@ class LineScene {
   private pNext = 0;
   private routeKey = '';
   private route: readonly Station[] = [];
+  /** The week's own route, and where each of its stations stands on the drawn one (F-027). */
+  private built: readonly Station[] = [];
+  private slot: number[] = [];
+  private builtKey = '';
   private lot: LotResult | null = null;
   private exits: number[] = [];
   private lastIdx: number[] = [];
@@ -657,13 +664,20 @@ class LineScene {
     this.streakEl.classList.add('punch');
   }
 
+  /** The point of the path for a place on the week's route: the door before it, the crate after it. */
+  private at(i: number): number {
+    if (i < 0) return 0;
+    if (i >= this.built.length) return this.path.length - 1;
+    return (this.slot[i] ?? i) + 1;
+  }
+
   /** A set reached a station: the station answers. */
   private land(set: SetResult, k: number, now: number) {
-    const st = this.route[k];
-    const view = this.stations[k];
+    const st = this.built[k];
+    const view = this.stations[this.slot[k]];
     if (!st || !view) return;
     view.pulse = 1;
-    const here = this.path[k + 1];
+    const here = this.path[this.at(k)];
     if (st.kind === 'test') {
       const caught = set.caughtAt === st.id;
       view.flash = 1;
@@ -704,11 +718,11 @@ class LineScene {
 
   private startLot(lot: LotResult) {
     this.lot = lot;
-    const index = new Map(this.route.map((s, i) => [s.id, i]));
-    const n = this.route.length;
+    const index = new Map(this.built.map((s, i) => [s.id, i]));
+    const n = this.built.length;
     // Where each set leaves the belt: the end, or the test that scrapped it.
     this.exits = lot.sets.map((s) => (s.outcome === 'SCRAPPED' && s.caughtAt ? (index.get(s.caughtAt) ?? n - 1) : n - 1));
-    this.stageAt = stagesAlong(this.route.map((st) => st.id));
+    this.stageAt = stagesAlong(this.built.map((st) => st.id));
     // One view per set, with a form for each stage of this week's material.
     if (this.formsFor !== lot.material) {
       for (const v of this.sets) this.scene.remove(v.group);
@@ -745,6 +759,13 @@ class LineScene {
     const dt = Math.min(0.05, (now - this.lastFrame) / 1000 || 0.016);
     this.lastFrame = now;
     this.setRoute(state.route);
+    const built = state.built ?? state.route;
+    const builtKey = `${this.routeKey}|${built.map((s) => s.id).join()}`;
+    if (builtKey !== this.builtKey) {
+      this.builtKey = builtKey;
+      this.built = built;
+      this.slot = slotsAlong(built, this.route);
+    }
 
     if (state.lot !== this.lot) {
       if (this.lot) this.endLot(this.lot);
@@ -759,7 +780,7 @@ class LineScene {
         this.beatAt = now;
       }
       this.shown = this.fromBeat + (this.beat - this.fromBeat) * clamp01((now - this.beatAt) / Math.max(16, state.tickMs));
-      const n = this.route.length;
+      const n = this.built.length;
       const chips = new THREE.Color(BOARD[lot.material]).lerp(new THREE.Color(0xffffff), 0.3).getHex();
       lot.sets.forEach((set, j) => {
         const view = this.sets[j];
@@ -777,7 +798,7 @@ class LineScene {
         }
         if (p >= end && this.lastIdx[j] < 9999) {
           this.lastIdx[j] = 9999;
-          this.leave(set, lot, this.path[last + 1], now);
+          this.leave(set, lot, this.path[this.at(last)], now);
         }
         if (p <= -1 || p >= end) {
           mesh.visible = false;
@@ -801,15 +822,15 @@ class LineScene {
         if (scrapped && p > last) {
           // Flung off the belt, tumbling.
           const q = p - last;
-          const from = this.path[last + 1];
+          const from = this.path[this.at(last)];
           mesh.position.set(from.x + q * 0.6, 0.45 + Math.sin(Math.min(1, q) * Math.PI) * 1.4 * hop - q * q * 0.5, from.z - q * 2.4);
           mesh.rotation.set(q * 7, q * 4, q * 5);
           mesh.scale.setScalar(Math.max(0.2, 1 - q * 0.6));
         } else {
           const i = Math.floor(p);
           const f = p - i;
-          const a = this.path[i + 1];
-          const b = this.path[Math.min(i + 2, this.path.length - 1)];
+          const a = this.path[this.at(i)];
+          const b = this.path[this.at(i + 1)];
           const shipping = i >= n - 1;
           const t = smooth(f);
           const arc = Math.sin(f * Math.PI) * (shipping ? 1.1 : 0.42) * hop;
@@ -823,8 +844,8 @@ class LineScene {
           mesh.rotation.set(0, (shipping ? f * 3 : 0) + punch * Math.PI * 2, Math.sin(f * Math.PI * 2) * 0.08 * hop);
         }
         // A set carrying a defect has a red ring under it; a reworked one an amber ring.
-        const defectAt = set.defectAt ? this.route.findIndex((st) => st.id === set.defectAt) : -1;
-        const caughtAt = set.caughtAt ? this.route.findIndex((st) => st.id === set.caughtAt) : -1;
+        const defectAt = set.defectAt ? this.built.findIndex((st) => st.id === set.defectAt) : -1;
+        const caughtAt = set.caughtAt ? this.built.findIndex((st) => st.id === set.caughtAt) : -1;
         const reworked = caughtAt >= 0 && p >= caughtAt && set.outcome === 'REWORKED';
         const faulty = defectAt >= 0 && p >= defectAt;
         view.halo.visible = reworked || faulty;
