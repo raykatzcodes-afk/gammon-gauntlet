@@ -79,6 +79,7 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-045 | Sim | `F-003` timed out on CI (86 s against 60 s; 47 s on this PC): with 145 stations and parts, rivals and paths on them, every week rebuilt the line a dozen times. A service threw the line away (wear is no input of it), and the parts on the route were worked out four times per line | Fixed (on `feature/line-modules`) | `src/factory/overhaul.test.ts` F-045 |
 | F-046 | Game UI | On a phone the servicers' day panel (Mon-Fri) showed on a line with no servicers, over the shipped / scrapped / returned counts: `.stage3d.narrow .s3-crew-day { display: flex }` outranked `.s3-crew-day[hidden]` | Fixed (on `fix/site-updates`) | `tools/styles.test.ts` F-046 |
 | F-047 | Demo site | After PR #17 was merged and deployed (02:39 UTC), the user's desktop browser still showed the old game: GitHub Pages lets a browser keep the page 10 minutes, and nothing on the page said which build it was or that a newer one was out | Fixed (on `fix/site-updates`) | `src/ui/siteUpdate.test.ts` F-047 |
+| F-048 | Game UI | A part marked "Needs an MES" (or a SECS/GEM host, an ERP, a BI tool) said so in plain text: nothing on it led to the part it needed, so a player had to find which category held it and which one was open. Reported by the user with the new-player feedback | Fixed (on `feature/tutorial`) | `src/ui/tutorial.test.ts` F-048 |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -833,3 +834,21 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
   before it: the old code had no station a part could sit on, so there was nothing for them to fail on.
 - **Seen live:** `F-040: flags a part that sits idle on the line for weeks` (`src/telemetry/runLog.test.ts`): a part
   fitted where it does nothing for 3 weeks in a row is the parts and the line drifting apart again.
+
+### F-048: a part's missing layer led nowhere
+- **Seen:** 2026-12-20, by the user: "if user clicks the missing upgrade on a part it should take them to where they can
+  purchase it". In the line builder, a part such as S1F1 heartbeat says "Needs a SECS/GEM host in the plant row" in
+  its inspector, and fitted without one it shows "Idle: needs ...". Neither was clickable, the bin card said nothing,
+  and the station shop's parts list did not mention it at all.
+- **Defect pinned:** nothing worked out which part supplies a layer (`needs` → `group`), so the page could not link
+  to it.
+- **Fix:** `supplierFor` (`src/factory/progress.ts`) picks the copy in the plant row (it may lack a layer itself),
+  else one on the shelf, else the cheapest open one to buy, else the first to unlock and when. The note in a part's
+  inspector and a row in the station shop's parts list end in a "Get <part> · $price →" link (`NeedLink`,
+  `src/ui/Parts.tsx`). It opens the Parts drawer at that part's category, with the part in the inspector to buy or
+  fit. Bin cards whose layer is missing wear a "needs ..." tag. The "N more parts unlock when you tool up for ..." line
+  links to the Products tab between runs. Checked in a browser: S1F1 heartbeat → "Get Spreadsheet "host" · $80 →" →
+  the host's inspector, fitted to the plant row, and the link and tag were gone.
+- **Tests:** `src/ui/tutorial.test.ts` (3, F-048). They were written with the fix; with `supplierFor` made to return
+  nothing, all three fail on their assertions.
+- **Seen live:** no detector (a missing link is not visible in the running log).

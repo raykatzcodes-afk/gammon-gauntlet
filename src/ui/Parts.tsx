@@ -9,10 +9,10 @@
 //   touch screens                                 tap a part, then a "Fit on ..." button in the inspector
 
 import { useMemo, type CSSProperties, type DragEvent } from 'react';
-import { CATEGORIES, CATEGORY, COMBOS, GROUP_LABEL, MAX_SLOTS, MODULE, PLANT_ROW, TRAIT, withTrait, type LineModule, type ModuleCategory, type ModuleId, type TraitId } from '../factory/modules.ts';
+import { CATEGORIES, CATEGORY, COMBOS, GROUP_LABEL, MAX_SLOTS, MODULE, PLANT_ROW, TRAIT, withTrait, type LineModule, type ModuleCategory, type ModuleGroup, type ModuleId, type TraitId } from '../factory/modules.ts';
 import { AREA_LABEL, STATION, type StationId } from '../factory/content.ts';
 import { GAINS, moduleEffects, type GainId } from '../factory/floor.ts';
-import { MAX_COPIES, fitBlock, fittedCount, moduleUnlocks, nextTrait, partsOf, placesFor, slotsOf, weekValue, type Owned } from '../factory/progress.ts';
+import { MAX_COPIES, fitBlock, fittedCount, moduleUnlocks, needMet, nextTrait, partsOf, placesFor, slotsOf, supplierFor, weekValue, type Owned, type Supplier } from '../factory/progress.ts';
 import { lineFor, placedOf, socketsAt, type OwnedPart, type Plant } from '../factory/sim.ts';
 import { PRODUCTS } from '../factory/content.ts';
 import type { RivalId } from '../factory/rivals.ts';
@@ -38,6 +38,8 @@ export interface PartsProps {
   /** Buys a rival station or an upgrade path. */
   onBuy2: (kind: 'rival' | 'tune', id: string) => void;
   onChooseRival: (station: StationId, rival: RivalId | null) => void;
+  /** Opens the Products tab (between runs), where tooling for the next product unlocks more parts. */
+  onShowProducts?: () => void;
   /** Parts looked at since they unlocked (the rest wear a NEW tag). */
   seen: readonly ModuleId[];
   onSeen: (id: ModuleId) => void;
@@ -150,6 +152,11 @@ export function PartBin({ pp, filter, setFilter, station, picked, onPick, dragSt
                 <span className="bc-fx">
                   {good && <span className="fx good">{good.text}</span>}
                   {bad && <span className="fx bad">{bad.text}</span>}
+                  {needMet(o.plant, x) === false && (
+                    <span className="fx need" title={`Does nothing without ${GROUP_LABEL[x.needs!]} in the plant row: click it to see where to get one`}>
+                      needs {GROUP_LABEL[x.needs!].replace(/^an? /, '')}
+                    </span>
+                  )}
                 </span>
               </span>
               <span className={`bc-price ${ok ? '' : 'short'}`}>
@@ -160,8 +167,57 @@ export function PartBin({ pp, filter, setFilter, station, picked, onPick, dragSt
           );
         })}
       </div>
-      <p className="mod-next muted small">🔒 {nextText}</p>
+      <p className="mod-next muted small">
+        🔒 {nextText}
+        {next && next.tier > topTier && pp.onShowProducts && (
+          <>
+            {' '}
+            <button type="button" className="linkish" onClick={pp.onShowProducts}>
+              See the products →
+            </button>
+          </>
+        )}
+      </p>
     </>
+  );
+}
+
+// ---- a missing layer, and where to get it --------------------------------------------------
+
+/** When a tier and run count is reached, in words ("when you tool up for Smart LED and after 3 runs"). */
+export function unlockText(o: Owned, tier: number, runs: number): string {
+  const top = Math.max(...o.products.map((id) => PRODUCTS.find((x) => x.id === id)!.tier));
+  const parts = [
+    tier > top ? `when you tool up for ${PRODUCTS.find((x) => x.tier === tier)?.name ?? `tier ${tier}`}` : '',
+    runs > (o.runs ?? 0) ? `after ${runs} runs (${o.runs ?? 0} so far)` : '',
+  ].filter(Boolean);
+  return parts.length ? parts.join(' and ') : 'now';
+}
+
+/** What the link to a supplier says, or (locked) why there is none to go to yet. */
+export function needText(o: Owned, group: ModuleGroup, s: Supplier | null, price: number | null): { go: string | null; note: string } {
+  const what = GROUP_LABEL[group].replace(/^an? /, '');
+  if (!s) return { go: null, note: `No ${what} exists in the parts list.` };
+  const name = MODULE[s.id].name;
+  switch (s.kind) {
+    case 'fitted': return { go: `Open ${name} →`, note: `Your ${what} (${name}) is in the plant row but missing a layer of its own.` };
+    case 'shelf': return { go: `Fit ${name} from the shelf →`, note: '' };
+    case 'buy': return { go: `Get ${name}${price === null ? '' : ` · ${money(price)}`} →`, note: '' };
+    case 'locked': return { go: null, note: `🔒 The first ${what} (${name}) unlocks ${unlockText(o, s.tier, s.runs)}.` };
+  }
+}
+
+/** "Needs an MES" made clickable: opens the part that supplies the missing layer, where it can be bought or fitted. */
+export function NeedLink({ o, group, onGo, price }: { o: Owned; group: ModuleGroup; onGo?: (s: Supplier) => void; price?: (id: ModuleId) => number | null }) {
+  const s = supplierFor(o, group);
+  // A fitted copy that works needs no link: the part is idle for some other reason.
+  if (s?.kind === 'fitted' && placedOf(o.plant).find((p) => p.part.uid === s.uid)?.active) return null;
+  const t = needText(o, group, s, s?.kind === 'buy' && price ? price(s.id) : null);
+  if (!t.go || !onGo || !s) return t.note ? <span className="need-note">{t.note}</span> : null;
+  return (
+    <button type="button" className="linkish need-link" data-tour="need-link" onClick={() => onGo(s)} title={t.note || undefined}>
+      {t.go}
+    </button>
   );
 }
 
@@ -255,7 +311,11 @@ function figures(plant: Plant) {
   return { sets: l.lotSize, parts: l.materialCost, week: l.wages, defects: defects * 100, staff: l.staff.need, power: `${l.modules.power.draw}/${l.modules.power.supply}`, value: weekValue(plant, 10) };
 }
 
-export function PartInspector({ pp, id, uid, station, onPickStation }: { pp: PartsProps; id: ModuleId; uid?: string; station: StationId | null; onPickStation: (id: StationId) => void }) {
+export function PartInspector({ pp, id, uid, station, onPickStation, onNeed }: {
+  pp: PartsProps; id: ModuleId; uid?: string; station: StationId | null; onPickStation: (id: StationId) => void;
+  /** Goes to the part that supplies a missing layer (see NeedLink). */
+  onNeed: (s: Supplier) => void;
+}) {
   const x = MODULE[id];
   const o = pp.owned;
   const plant = o.plant;
@@ -326,7 +386,12 @@ export function PartInspector({ pp, id, uid, station, onPickStation }: { pp: Par
           <p>{fx.filter((e) => !e.good).map((e) => <span key={e.text} className="fx bad">{e.text}</span>)}</p>
         </div>
         {x.group && <p className="ins-note">One {GROUP_LABEL[x.group].replace(/^an? /, '')} at a time in the plant row.</p>}
-        {x.needs && <p className={`ins-note ${me && !me.active ? 'warn' : ''}`}>{me && !me.active ? `⚠️ Idle: ${me.why}, so only its costs apply.` : `Needs ${GROUP_LABEL[x.needs]} in the plant row. Without one it does nothing but cost.`}</p>}
+        {x.needs && (
+          <p className={`ins-note ${me && !me.active ? 'warn' : ''}`}>
+            {me && !me.active ? `⚠️ Idle: ${me.why}, so only its costs apply.` : `Needs ${GROUP_LABEL[x.needs]} in the plant row. Without one it does nothing but cost.`}{' '}
+            <NeedLink o={o} group={x.needs} onGo={onNeed} price={(m) => pp.price('module', m)} />
+          </p>
+        )}
         {me && !me.active && !x.needs && <p className="ins-note warn">⚠️ Idle: {me.why}.</p>}
         {combos.map((c) => (
           <p key={c.id} className="ins-note good">
