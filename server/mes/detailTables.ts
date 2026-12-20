@@ -329,7 +329,7 @@ export function sqlOf(q: Query): string {
 }
 
 /** Text columns: everything else the analytics read is a number. */
-const TEXT_COLS = new Set(['run_id', 'station', 'item', 'code', 'made_at', 'caught_at', 'option_id', 'event_id', 'top_cause', 'label', 'target', 'cls', 'grade', 'kind', 'material', 'product', 'outcome', 'slot', 'choice', 'bet']);
+const TEXT_COLS = new Set(['run_id', 'station', 'item', 'code', 'made_at', 'caught_at', 'option_id', 'event_id', 'top_cause', 'label', 'target', 'cls', 'grade', 'kind', 'material', 'product', 'outcome', 'slot', 'choice', 'bet', 'module', 'cat', 'trait', 'combo']);
 
 /** What the database answered as plain rows: numbers as numbers (SUM comes back as text), times as epoch ms. */
 export function cleanRow(raw: Record<string, unknown>): Row {

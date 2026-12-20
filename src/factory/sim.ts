@@ -145,11 +145,26 @@ const GROUP_NAME = { erp: 'an ERP', mes: 'an MES', host: 'a SECS/GEM host', bi: 
 export const combosFor = (placed: readonly Placed[], route: readonly Station[]): ComboHit[] =>
   combosOf(placed.filter((p) => p.active).map((p) => ({ uid: p.part.uid, module: p.module, trait: p.part.trait, at: p.at })), route);
 
+/**
+ * The parts placed on a route, the working ones, their combos and the station mods, worked out once for a plant and
+ * a route. lineFor asks for them four times (itself, powerOf, moduleFx and staffNeed): on a line of 100+ stations
+ * that was most of a run's time (F-045). Kept for the last (plant, route) pair only, by identity; routeFor makes a
+ * new route each call, so the answer never outlives the lineFor that asked.
+ */
+let partsMemo: { plant: Plant; route: readonly Station[]; v: { placed: Placed[]; working: Placed[]; combos: ComboHit[]; mods: StationMod[] } } | null = null;
+function partsOn(plant: Plant, route: readonly Station[]) {
+  if (partsMemo && partsMemo.plant === plant && partsMemo.route === route) return partsMemo.v;
+  const placed = placedOf(plant, route);
+  const v = { placed, working: placed.filter((p) => p.active), combos: combosFor(placed, route), mods: stationMods(plant, route) };
+  partsMemo = { plant, route, v };
+  return v;
+}
+
 /** Power the working parts draw and what the plant can supply, in ⚡. Over the supply, the line browns out. */
 export function powerOf(plant: Plant, route?: readonly Station[]): { supply: number; draw: number; over: number } {
   const r = route ?? routeFor(plant.product, plant.installed);
-  const placed = placedOf(plant, r).filter((p) => p.active);
-  const fx = [...placed.map((p) => p.fx), ...combosFor(placed, r).map((c) => c.fx), ...stationMods(plant, r).map((m) => m.fx)];
+  const { working, combos, mods } = partsOn(plant, r);
+  const fx = [...working.map((p) => p.fx), ...combos.map((c) => c.fx), ...mods.map((m) => m.fx)];
   const supply = BASE_POWER + fx.reduce((s, x) => s + ((x.power ?? 0) < 0 ? -x.power! : 0), 0);
   const draw = fx.reduce((s, x) => s + Math.max(0, x.power ?? 0), 0);
   return { supply, draw, over: Math.max(0, draw - supply) };
@@ -185,11 +200,11 @@ export function stationMods(plant: Plant, route: readonly Station[]): StationMod
 /** The line-wide effects of the working parts and their combos, and of every robot that has some (once per robot owned). */
 const moduleFx = (plant: Plant, route?: readonly Station[]): ModuleFx[] => {
   const r = route ?? routeFor(plant.product, plant.installed);
-  const placed = placedOf(plant, r).filter((p) => p.active);
+  const { working, combos, mods } = partsOn(plant, r);
   return [
-    ...placed.map((p) => p.fx),
-    ...combosFor(placed, r).map((c) => c.fx),
-    ...stationMods(plant, r).map((m) => m.fx),
+    ...working.map((p) => p.fx),
+    ...combos.map((c) => c.fx),
+    ...mods.map((m) => m.fx),
     ...ROBOTS.flatMap((rb) => (rb.fx ? Array.from({ length: plant.robots?.[rb.id] ?? 0 }, () => rb.fx as ModuleFx) : [])),
   ];
 };
@@ -316,9 +331,7 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
   const product = PRODUCT[plant.product];
   const route = routeFor(plant.product, plant.installed, week.material);
   // Upgrade cards and the working parts' line-wide effects act the same way on the line.
-  const placed = placedOf(plant, route);
-  const working = placed.filter((p) => p.active);
-  const combos = combosFor(placed, route);
+  const { placed, working, combos, mods } = partsOn(plant, route);
   const power = powerOf(plant, route);
   const lineFx = moduleFx(plant, route);
   const cards: Pick<ModuleFx, 'cut' | 'detect' | 'classDetect' | 'rework' | 'marginMult' | 'returnMult' | 'lotSize' | 'shutdown'>[] = [
@@ -336,8 +349,7 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
   const times = (rec: Record<string, number>, k: string, v: number | undefined) => {
     if (v !== undefined) rec[k] = (rec[k] ?? 1) * v;
   };
-  // The rivals and upgrade paths act on their station the same way a part on it does.
-  const mods = stationMods(plant, route);
+  // The rivals and upgrade paths (mods, above) act on their station the same way a part on it does.
   // Faster stations: the line gains TAKT_CAP sets a week from them at most (it runs at its slowest step's pace).
   const taktOver = Math.max(0, mods.reduce((n, md) => n + Math.max(0, md.fx.lotSize ?? 0), 0) - TAKT_CAP);
   const aidPow: Record<string, number> = {};
@@ -384,6 +396,8 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
 
   const aidsOn = route.filter((a) => a.aids);
   const m: Record<StationId, number> = {};
+  // The cards' and line effects' cuts, flat: most effects have none, and this loop runs for every station (F-045).
+  const cuts = cards.flatMap((k) => k.cut ?? []);
   for (const s of route) {
     let x = 1;
     for (const u of UPGRADES) {
@@ -391,11 +405,9 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
     }
     if (s.kind === 'test') x *= 0.7 ** lv('firmware');
     for (const a of aidsOn) if (a.aids!.stations.includes(s.id)) x *= a.aids!.mult ** (aidPow[a.id] ?? 1);
-    for (const k of cards) {
-      for (const c of k.cut ?? []) {
-        const hit = c.stations?.includes(s.id) || c.areas?.includes(s.area) || (c.all && s.kind === 'process') || (c.tests && s.kind === 'test');
-        if (hit) x *= c.mult;
-      }
+    for (const c of cuts) {
+      const hit = c.stations?.includes(s.id) || c.areas?.includes(s.area) || (c.all && s.kind === 'process') || (c.tests && s.kind === 'test');
+      if (hit) x *= c.mult;
     }
     const ws = WORKSHOPS.find((w) => w.id === s.id);
     if (ws) x *= MK_DEFECTS ** (mkOf(plant, ws.id) - 1);
@@ -711,9 +723,19 @@ export class FactoryRun {
   }
   /** What a week on this material and spec is worth: sets made times what each one clears. */
   private worth(material: MaterialId, spec: Spec): number {
+    // The same question comes every week (best material, best options): building a line of 100+ stations with
+    // its parts is the dear part of a run, so an answer is kept until the plant changes (F-045).
+    // (An event's weeks left is not an input of lineFor, so it is not in the key.)
+    const evs = this.going.map((e) => `${e.id}:${e.material ?? ''}:${e.station ?? ''}`).join();
+    const key = `${material}|${JSON.stringify(spec)}|${evs}|${this.picked.length}`;
+    const known = this.worthCache.get(key);
+    if (known !== undefined) return known;
     const l = lineFor(this.plant, this.picked, { material, spec, events: this.going });
-    return l.lotSize * (l.margin - l.materialCost);
+    const v = l.lotSize * (l.margin - l.materialCost);
+    this.worthCache.set(key, v);
+    return v;
   }
+  private worthCache = new Map<string, number>();
   /** For each slot, the usable option that earns the most next week (each judged on its own). */
   bestSpec(): Spec {
     const spec: Spec = { ...this.spec };
@@ -737,6 +759,7 @@ export class FactoryRun {
    */
   refit(plant: Plant): void {
     this.plant = { ...copyPlant(plant), product: this.plant.product, giga: this.plant.giga };
+    this.worthCache.clear();
     if (!canUse(this.plant, this.current)) this.current = this.bestMaterial();
     for (const sl of SLOTS) if (!canUseOption(this.plant, this.optionOf(sl.id))) delete this.spec[sl.id];
     this.lineCache = null;
@@ -825,7 +848,9 @@ export class FactoryRun {
   }
   private applyService(station: StationId): void {
     this.servicedWeeks = { ...this.servicedWeeks, [station]: (this.servicedWeeks[station] ?? 0) + this.serviceGain(station) };
-    this.lineCache = null;
+    // Wear is not an input of lineFor: the line stays, with the new service record (F-045: the servicers' round
+    // rebuilt the whole line after each service, up to five times a servicer a week).
+    if (this.lineCache) this.lineCache = { ...this.lineCache, serviced: this.servicedWeeks };
   }
   /** Services a station: up to half its wear is gone from next week. Returns what it cost, or null. */
   service(station: StationId): number | null {

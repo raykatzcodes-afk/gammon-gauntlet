@@ -483,8 +483,9 @@ export const fitsTier = (s: Station, tier: number) => s.tier <= tier || (s.price
 /** The stations a run of `product` goes through, given the stations bought. */
 export function routeFor(product: ProductId, installed: readonly StationId[], material: MaterialId = 'wood'): Station[] {
   const tier = PRODUCT[product].tier;
+  const has = new Set(installed);
   return STATIONS.filter(
-    (s) => (s.price === undefined ? s.tier <= tier : installed.includes(s.id) && fitsTier(s, tier)) && (!s.materials || s.materials.includes(material)),
+    (s) => (s.price === undefined ? s.tier <= tier : has.has(s.id) && fitsTier(s, tier)) && (!s.materials || s.materials.includes(material)),
   );
 }
 

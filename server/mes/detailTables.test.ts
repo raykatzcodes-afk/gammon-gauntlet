@@ -15,7 +15,7 @@ import { eventReport, parseEventReport } from '../secs/gem.ts';
 import { decode, encode } from '../secs/secs2.ts';
 import { MemoryStore } from './memoryStore.ts';
 import { openTestStore } from './testDatabase.ts';
-import { insertSql, ROWSET_NAMES, ROWSETS, rowsOf, runQuery, sortRows, sqlOf, TABLE_NAMES, TABLES, type Rowsets } from './detailTables.ts';
+import { cleanRow, insertSql, ROWSET_NAMES, ROWSETS, rowsOf, runQuery, sortRows, sqlOf, TABLE_NAMES, TABLES, type Rowsets } from './detailTables.ts';
 import type { Store } from './store.ts';
 
 const T = Date.UTC(2026, 11, 18, 12);
@@ -148,6 +148,14 @@ describe('the detail tables', () => {
   // Every migration: the detail tables began in 007, and later ones add more (009: holidays and the casino; 010: the line modules).
   const dir = join(import.meta.dirname, '..', 'db', 'migrations');
   const migration = readdirSync(dir).filter((f) => f.endsWith('.sql')).sort().map((f) => readFileSync(join(dir, f), 'utf8')).join('\n');
+
+  it('F-044: every text column an analytics query groups by comes back from MariaDB as text, not NaN', () => {
+    // The MariaDB rows go through cleanRow, which makes a number of every column it does not know as text.
+    const text = new Set([...migration.matchAll(/^\s{2}([a-z_0-9]+)\s+(?:VARCHAR|CHAR|ENUM|TEXT)\b/gm)].map((m) => m[1]));
+    for (const [name, q] of Object.entries(ROWSETS)) {
+      for (const k of q.keys) if (typeof k === 'string' && text.has(k)) expect(cleanRow({ [k]: 'x' })[k], `${name}.${k}`).toBe('x');
+    }
+  });
 
   it('the migration has every table with every column the store writes, and its key', () => {
     for (const t of TABLE_NAMES) {

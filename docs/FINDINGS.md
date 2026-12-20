@@ -75,6 +75,8 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-041 | Game design | Stations had no choices: each step had one fixed station, bought once, only process machines could be upgraded (straight Mk I-III), and a station of a higher tier could never stand on a lower product's line. Clicking a station did not show the parts that could be bought for it | Fixed (on `feature/line-modules`) | `src/factory/rivals.test.ts` F-041 |
 | F-042 | Game UI | On the 3D line only a station's label opened its card: pointing at the machine itself did nothing, so players reached for Repair on the fixture and found no way to it | Fixed (on `feature/line-modules`) | `src/ui/stagePick.test.ts` F-042 |
 | F-043 | CI | PR #17's `checks` job failed: `src/ui/crewMotion.test.ts: "people on the line as figures" is run by no unit area`. New test files were added to no GitLab unit area, and `npm test` never ran that check, so it only showed on GitHub | Fixed (on `feature/line-modules`) | `ci/checks.test.ts` F-043 |
+| F-044 | MES | On MariaDB the parts analytics came back as NaN: `byModuleCat` gave `[NaN, NaN, NaN, NaN]` for `['fab', 'litho', 'software', 'tool']`, and `byModule` differed between the two stores. `cleanRow` turned every column it did not list as text into a number, and the parts columns (`module`, `cat`, `trait`, `combo`) were not listed | Fixed (on `feature/line-modules`) | `server/mes/detailTables.test.ts` F-044 |
+| F-045 | Sim | `F-003` timed out on CI (86 s against 60 s; 47 s on this PC): with 145 stations and parts, rivals and paths on them, every week rebuilt the line a dozen times. A service threw the line away (wear is no input of it), and the parts on the route were worked out four times per line | Fixed (on `feature/line-modules`) | `src/factory/overhaul.test.ts` F-045 |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -684,6 +686,39 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
 - **Fix:** the solar roof costs $12 a week (someone hoses the pigeons off it), the isolated slab slows the line 2%;
   a host's card says "Lets an MES run on it", an MES's "Lets an ERP and BI run on it". Not in the running log: it is
   content, checked by the test before it ships.
+
+### F-045: the sim got slow enough to time out on CI
+- **Seen:** 2026-12-20 02:23 UTC, GitHub Actions on PR #17 (run 50569875778), job `test`: `F-003: a headless line does
+  not run out of things to buy within 50 runs, but does climb` timed out at 60 s (86,453 ms). Locally it took 47 s.
+- **Defect pinned:** a profile of one headless line over 50 runs (17.2 s) had 11.5 s in `lineFor`. Three causes:
+  - every service in the servicers' round threw the line away, so it was rebuilt up to 5 times a servicer a week,
+    although wear is no input of `lineFor`;
+  - `lineFor` worked out the parts on the route (`placedOf`, `combosFor`, `stationMods`) itself, then again in
+    `powerOf`, `moduleFx` and `staffNeed`;
+  - its defect loop went through every card and line effect for every station, hundreds of effects (every station
+    step, rival, path and robot) of which few have a cut.
+- **Fix:** a service keeps the line and updates its service record; the parts on a route are worked out once per
+  `lineFor` (`partsOn`); the cuts are flattened once; `routeFor` looks stations up in a Set; and `worth` keeps its
+  answers for a run until the plant changes. The golden replays are unchanged. One line over 50 runs: 17.2 s → 7.4 s;
+  `F-003`: 47 s → 21 s.
+- **Tests:** `F-045: a service keeps the line it was built from` (`src/factory/overhaul.test.ts`), checked to fail on
+  its assertion without the fix. A timing test would be flaky on shared runners; F-003's own 60 s limit is the budget.
+- **Seen live:** no detector; the swarm's soak shows a slow week as a slow week, not as this.
+
+### F-044: the parts analytics came back as NaN from MariaDB
+- **Seen:** 2026-12-20 02:22 UTC, GitHub Actions on PR #17 (run 50569875778), job `test`, MariaDB service container:
+  `MariaDbStore detail > keeps the detail of every week`: `expected [ NaN, NaN, NaN, NaN ] to deeply equal [ 'fab',
+  'litho', 'software', 'tool' ]`, and `both stores answer every analytics query the same`: `byModule` differed.
+  Migration 010 had only been run in memory until then (Docker was off on this PC).
+- **Defect pinned:** `cleanRow` (`server/mes/detailTables.ts`) makes a number of every column not in `TEXT_COLS`, and
+  010's text columns (`module`, `cat`, `trait`, `combo`) were never added to it. The in-memory store never goes through
+  `cleanRow`, so only MariaDB showed it.
+- **Fix:** the four columns are in `TEXT_COLS`.
+- **Tests:** `F-044: every text column an analytics query groups by comes back from MariaDB as text, not NaN`
+  (`server/mes/detailTables.test.ts`): it reads every VARCHAR, CHAR, ENUM and TEXT column from the migrations and runs
+  each one an analytics query groups by through `cleanRow`. It runs without a database, so the next missing column
+  shows in `npm test`. Checked to fail on its assertion (`byModule.module: expected NaN to be 'x'`) without the fix.
+- **Seen live:** no detector; it shows as empty or NaN labels on the dashboard's parts charts.
 
 ### F-043: new test files ran in no GitLab unit area
 - **Seen:** 2026-12-19 18:50 UTC, GitHub Actions on PR #17 (runs 50525913736 and 50525910259), job `checks`, step

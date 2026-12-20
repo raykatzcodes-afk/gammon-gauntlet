@@ -225,6 +225,17 @@ describe('station health, service and repair', () => {
     return run;
   };
 
+  it('F-045: a service keeps the line it was built from (wear is not an input of lineFor), with the new service record', () => {
+    const run = worn();
+    const line = run.line;
+    const rate = stationHealth(run, 'CNC')!.rate;
+    expect(run.service('CNC')).not.toBeNull();
+    // The same route array: the line was not rebuilt (the servicers' round did that after every service).
+    expect(run.line.route).toBe(line.route);
+    expect(run.line.serviced?.CNC).toBeGreaterThan(0);
+    expect(stationHealth(run, 'CNC')!.rate).toBeLessThan(rate);
+  });
+
   it('a station wears week by week; a service takes half the wear off and costs more the more worn it is', () => {
     const run = worn();
     const before = stationHealth(run, 'CNC')!;
