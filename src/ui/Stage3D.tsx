@@ -10,6 +10,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { stationUnder } from './stagePick.ts';
 import type { Area, MaterialId, Station } from '../factory/content.ts';
 import type { LotResult, SetResult } from '../factory/sim.ts';
 import { soundOn, useSound } from './sound.ts';
@@ -920,8 +921,23 @@ class LineScene {
     this.labels.append(el);
   }
 
-  /** Called when the pointer or the keyboard lands on a station's label, or leaves it. */
+  /** Called when the pointer or the keyboard lands on a station's label or its machine, or leaves it. */
   onHover: ((id: string | null, x: number, y: number) => void) | null = null;
+  private ray = new THREE.Raycaster();
+
+  /**
+   * The station whose machine is under a point of the page (the pointer, or a tap), with where its card hangs:
+   * the same place as its label's, so the card opens the same from the machine as from the name (F-042).
+   */
+  stationAt(clientX: number, clientY: number): { id: string; x: number; y: number } | null {
+    const r = this.canvas.getBoundingClientRect();
+    const groups = this.stations.map((s) => s.group);
+    const i = stationUnder(this.camera, groups, clientX - r.left, clientY - r.top, r.width, r.height, this.ray);
+    const st = this.route[i];
+    if (!st) return null;
+    const at = this.toScreen(this.path[i + 1].clone().add(new THREE.Vector3(0.1, 0, 0.95)));
+    return { id: st.id, x: at.x, y: at.y };
+  }
   private issues: Issues = {};
 
   /** Marks the stations in trouble: on their labels, and with a glow on their blocks. */
@@ -1296,7 +1312,7 @@ export function Stage3D(p: {
   state.current = p.state;
   const [sound, toggle] = useSound();
   const [failed] = useState(() => !hasWebGL());
-  // The station card: opens when a label is pointed at, and stays until another station is pointed at,
+  // The station card: opens when a label or a machine is pointed at, and stays until another station is pointed at,
   // the pointer leaves the stage, or Escape is pressed. (Nothing closes it under the pointer after a repair.)
   const [card, setCard] = useState<{ id: string; x: number; y: number } | null>(null);
   const phone = usePhone();
@@ -1325,8 +1341,19 @@ export function Stage3D(p: {
     s.onHover = (id, x, y) => {
       // Label positions are inside the labels' box, which on a phone starts below the stage's top bar.
       const box = labels.current;
-      if (id !== null) setCard({ id, x: x + (box?.offsetLeft ?? 0), y: y + (box?.offsetTop ?? 0) });
+      // The same station again keeps the card as it is (no re-render on every move over its machine).
+      if (id !== null) setCard((c) => (c?.id === id ? c : { id, x: x + (box?.offsetLeft ?? 0), y: y + (box?.offsetTop ?? 0) }));
     };
+    // The machines answer the pointer like their labels: pointing at a fixture opens its card, which then stays
+    // put while the pointer crosses to it, so its Repair and Service buttons can be clicked (F-042).
+    const el = canvas.current;
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
+      const hit = s.stationAt(e.clientX, e.clientY);
+      el.style.cursor = hit ? 'pointer' : '';
+      if (hit) s.onHover?.(hit.id, hit.x, hit.y);
+    };
+    el.addEventListener('pointermove', onMove);
     let raf = 0;
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
@@ -1337,6 +1364,7 @@ export function Stage3D(p: {
     const ro = new ResizeObserver(() => s.resize());
     ro.observe(canvas.current);
     return () => {
+      el.removeEventListener('pointermove', onMove);
       cancelAnimationFrame(raf);
       ro.disconnect();
       s.dispose();
@@ -1372,7 +1400,11 @@ export function Stage3D(p: {
       onMouseLeave={() => setCard(null)}
       // A finger has no hover to leave: a tap anywhere but on a station or its card closes the card.
       onClick={(e) => {
-        if (!(e.target as HTMLElement).closest('.s3-label, .s3-card')) setCard(null);
+        if ((e.target as HTMLElement).closest('.s3-label, .s3-card')) return;
+        // A tap on a machine opens its card (a finger has no hover); anywhere else closes it.
+        const hit = e.target === canvas.current ? scene.current?.stationAt(e.clientX, e.clientY) : null;
+        if (hit) scene.current?.onHover?.(hit.id, hit.x, hit.y);
+        else setCard(null);
       }}
     >
       {card && p.station && (

@@ -73,6 +73,8 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-039 | Content | Two of the 106 line modules had no cost on their card (`solar_roof`, `vibration_slab`), and the spreadsheet "host" no gain: no trade-off, so nothing to choose | Fixed (on `feature/line-modules`) | `src/factory/modules.test.ts` F-039 |
 | F-040 | Game design | Line modules sat in a strip of slots of their own and acted on the whole line: no part belonged to a station, so they did not fit the game's line of stations, and the parts bin was short of the 150 parts asked for | Fixed (on `feature/line-modules`) | `src/factory/modules.test.ts` F-040, F-039; `src/telemetry/runLog.test.ts` F-040 |
 | F-041 | Game design | Stations had no choices: each step had one fixed station, bought once, only process machines could be upgraded (straight Mk I-III), and a station of a higher tier could never stand on a lower product's line. Clicking a station did not show the parts that could be bought for it | Fixed (on `feature/line-modules`) | `src/factory/rivals.test.ts` F-041 |
+| F-042 | Game UI | On the 3D line only a station's label opened its card: pointing at the machine itself did nothing, so players reached for Repair on the fixture and found no way to it | Fixed (on `feature/line-modules`) | `src/ui/stagePick.test.ts` F-042 |
+| F-043 | CI | PR #17's `checks` job failed: `src/ui/crewMotion.test.ts: "people on the line as figures" is run by no unit area`. New test files were added to no GitLab unit area, and `npm test` never ran that check, so it only showed on GitHub | Fixed (on `feature/line-modules`) | `ci/checks.test.ts` F-043 |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -682,6 +684,34 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
 - **Fix:** the solar roof costs $12 a week (someone hoses the pigeons off it), the isolated slab slows the line 2%;
   a host's card says "Lets an MES run on it", an MES's "Lets an ERP and BI run on it". Not in the running log: it is
   content, checked by the test before it ships.
+
+### F-043: new test files ran in no GitLab unit area
+- **Seen:** 2026-12-19 18:50 UTC, GitHub Actions on PR #17 (runs 50525913736 and 50525910259), job `checks`, step
+  `node ci/check-unit-areas.ts`: `ERROR src/ui/crewMotion.test.ts: "people on the line as figures" is run by no unit
+  area`, exit 1. On `feature/line-modules` the same check found 10 groups in 4 files (`crewMotion`, `modules`,
+  `rivals`, `stagePick`).
+- **Defect pinned:** each GitLab unit job runs one test file, so a new file needs a line in `.gitlab-ci.yml`. The check
+  that says so ran only in CI's `checks` job, never in `npm test`, so a branch could be green locally and red on GitHub.
+- **Fix:** the four files have areas (`crew-motion`, `line-parts`, `station-rivals`, `stage-pick`), and the check runs
+  over the checkout in `npm test` as well (`checkRepo` in `ci/check-unit-areas.ts`).
+- **Tests:** `F-043: every test group in this checkout runs in a GitLab unit area` (`ci/checks.test.ts`), checked to
+  fail on its assertion (10 errors) with the old `.gitlab-ci.yml`.
+- **Seen live:** no detector; it is a CI failure, not something the running game shows.
+
+### F-042: the machines on the 3D line did not answer the pointer
+- **Seen:** 2026-12-19, playtest feedback from the user: "make sure when i hover the station in the animation the repair
+  button is clickable. currently just the labels trigger the desired behavior. users report they want the fixtures to
+  behave that way." Only the small name under each station opened its card, with Repair and Service on it.
+- **Defect pinned:** the canvas had no pointer handling at all. The labels were the only things that could open a card.
+- **Fix:** `stationUnder` (`src/ui/stagePick.ts`) casts a ray from the pointer into the station blocks, and the stage
+  opens that station's card where its label would (pointer cursor over a machine; a tap on a machine on a phone). The
+  card stays while the pointer crosses to it, as before. People and robots are not hit, so a worker in front of a
+  machine does not hide it. Checked in a browser at week 5: pointing at Panel glue-up, Point painting and Carving opened
+  each card, the pointer went on to the card, and its Service button worked (bank $40,201 → $40,121). A click on the
+  empty floor closes it.
+- **Tests:** `src/ui/stagePick.test.ts` (2, F-042), checked to fail on their assertions with the pick stubbed out. They
+  were written with the fix, because before it there was no pick to call.
+- **Seen live:** no detector; whether a player can reach a button is not something the running log sees.
 
 ### F-041: stations had no choices, and their parts were somewhere else
 - **Seen:** 2026-12-19, playtest by the user after F-040: "we need the same revamp to the stations now. I don't like how

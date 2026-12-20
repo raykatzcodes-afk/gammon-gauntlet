@@ -1,6 +1,6 @@
 // The checks that guard the pipeline are code too.
 import { describe, expect, it } from 'vitest';
-import { areasOf, check, groupsOf, matrixOf } from './check-unit-areas.ts';
+import { areasOf, check, checkRepo, groupsOf, matrixOf } from './check-unit-areas.ts';
 
 const yml = (areas: string, cases: string) => `unit:
   parallel:
@@ -16,6 +16,9 @@ const line = (area: string, tests: string, filter: string) => `        ${area}) 
 const file = (...groups: string[]) => groups.map((g) => `describe('${g}', () => {});`).join('\n');
 
 describe('unit areas check', () => {
+  it('F-043: every test group in this checkout runs in a GitLab unit area (a new test file needs its area)', () => {
+    expect(checkRepo()).toEqual([]);
+  });
   it('reads the matrix, the cases and the groups', () => {
     const y = yml('a, b', [line('a', 'x.test.ts', 'one|two'), line('b', 'y.test.ts', 'three')].join('\n'));
     expect(matrixOf(y)).toEqual(['a', 'b']);

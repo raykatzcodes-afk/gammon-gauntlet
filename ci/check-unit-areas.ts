@@ -86,8 +86,18 @@ export function check(yml: string, files: Record<string, string>): string[] {
   return errors;
 }
 
+/** Every test file of this checkout, by its path, with its text. */
+export function repoTestFiles(): Record<string, string> {
+  return Object.fromEntries(['src', 'server', 'tools', 'ci'].filter((d) => existsSync(join(ROOT, d))).flatMap((d) => testFiles(join(ROOT, d))).map((f) => [f, lf(readFileSync(join(ROOT, f), 'utf8'))]));
+}
+
+/** The errors for this checkout: what CI's checks job prints (F-043 runs it in `npm test` too). */
+export function checkRepo(): string[] {
+  return check(ci, repoTestFiles());
+}
+
 if (import.meta.main ?? process.argv[1]?.endsWith('check-unit-areas.ts')) {
-  const files = Object.fromEntries(['src', 'server', 'tools', 'ci'].filter((d) => existsSync(join(ROOT, d))).flatMap((d) => testFiles(join(ROOT, d))).map((f) => [f, lf(readFileSync(join(ROOT, f), 'utf8'))]));
+  const files = repoTestFiles();
   const errors = check(ci, files);
   console.log(`${Object.keys(files).length} test files, ${areasOf(ci).length} unit areas`);
   if (errors.length) {
