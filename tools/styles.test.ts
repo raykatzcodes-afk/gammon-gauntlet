@@ -14,3 +14,18 @@ describe('class names on the stage', () => {
     expect(cardClasses.filter((c) => layouts.includes(c))).toEqual([]);
   });
 });
+
+describe('hidden things stay hidden', () => {
+  it('F-046: no other rule can show an element that has the hidden attribute (the servicers\' day over the counts on a phone)', () => {
+    const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1].trim(), body: m[2] }));
+    const hiders = rules.filter((r) => /^\.[\w-]+\[hidden\]$/.test(r.sel));
+    expect(hiders.map((r) => r.sel)).toContain('.s3-crew-day[hidden]');
+    for (const h of hiders) {
+      const cls = h.sel.slice(0, h.sel.indexOf('['));
+      // Another rule that gives the same class a display (a phone's flex, say) wins on specificity unless this is !important.
+      const shown = rules.some((r) => r !== h && r.sel.split(',').some((s) => s.trim().endsWith(cls)) && /display:\s*(?!none)/.test(r.body));
+      if (shown) expect(h.body, h.sel).toMatch(/display:\s*none\s*!important/);
+    }
+  });
+});
