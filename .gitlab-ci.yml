@@ -264,7 +264,7 @@ unit:
   parallel:
     matrix:
       # Every test group must be in one of these (ci/check-unit-areas.ts fails the pipeline if one is not).
-      - AREA: [factory-sim, catalogue, upgrade-shop, weekly-play, build-spec, run-review, roulette, golden-replay, secs2-codec, hsms-framing, gem-reports, telemetry-validation, telemetry-client, game-log, run-watch, game-ui-text, stage-forms, lazy-chunks, stylesheet, mes-memory-store, mes-routes, mes-run-log, http-api, line-ids, hsms-host, db-connection, migration-sql, swarm-harness, trend-report, ci-checks, db-failover, db-router, db-engines, docker-stacks, factory-floor, run-detail, analytics-pages, mes-detail-tables, demo-mes, game-ui-logic, staff-on-line, owners, holiday-prompt, crew-motion, line-parts, station-rivals, stage-pick, site-update, new-player]
+      - AREA: [factory-sim, catalogue, upgrade-shop, weekly-play, build-spec, run-review, roulette, golden-replay, secs2-codec, hsms-framing, gem-reports, telemetry-validation, telemetry-client, game-log, run-watch, game-ui-text, stage-forms, lazy-chunks, stylesheet, mes-memory-store, mes-routes, mes-run-log, http-api, line-ids, hsms-host, db-connection, migration-sql, swarm-harness, trend-report, ci-checks, db-failover, db-router, db-engines, docker-stacks, factory-floor, run-detail, analytics-pages, mes-detail-tables, demo-mes, game-ui-logic, staff-on-line, owners, holiday-prompt, crew-motion, line-parts, station-rivals, stage-pick, site-update, new-player, playtest-bot]
   variables:
     TZ: UTC
   script:
@@ -319,6 +319,7 @@ unit:
         stage-pick)           TESTS=src/ui/stagePick.test.ts;     FILTER='.' ;;
         site-update)          TESTS=src/ui/siteUpdate.test.ts;    FILTER='.' ;;
         new-player)           TESTS=src/ui/tutorial.test.ts;      FILTER='.' ;;
+        playtest-bot)         TESTS=tools/playtestCore.test.ts;   FILTER='.' ;;
         *) echo "unknown AREA $AREA"; exit 1 ;;
       esac
     - npx vitest run "$TESTS" -t "$FILTER" --reporter=default --reporter=junit --outputFile.junit="reports/junit-$AREA.xml"

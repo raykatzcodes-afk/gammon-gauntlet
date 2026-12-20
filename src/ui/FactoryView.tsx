@@ -1928,8 +1928,12 @@ function Between({ save, summary, onStart, shop: runShop, restarting, onAutoRest
           </p>
           <p>
             <b>Build the line below:</b> drag a station from the parts bin onto the line to install it (on a phone, tap it and
-            press Install), drag a bought one off to store it, and click any machine to see what it does, what goes wrong there
-            and which test catches it.
+            press Install), drag a bought one off to store it, and click any station to see what it does, what goes wrong there
+            and which test catches it. Its card also lets you swap in a rival station, pick an upgrade path (speed or precision,
+            sensitive or forgiving) and fit parts, each with a gain and a cost.
+          </p>
+          <p>
+            New here? <b>🎓 Tutorial</b> at the top of the page walks you through a run, one button at a time.
           </p>
         </div>
       )}

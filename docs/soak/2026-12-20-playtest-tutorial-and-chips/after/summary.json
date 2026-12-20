@@ -1,0 +1,27 @@
+{
+  "url": "http://localhost:5288",
+  "runsCompleted": 3,
+  "purchases": 10,
+  "errors": 0,
+  "strategy": "cheapest",
+  "grades": [
+    {
+      "run": 1,
+      "grade": "B 51/100",
+      "shipped": "89",
+      "shipPct": "89.9"
+    },
+    {
+      "run": 2,
+      "grade": "C 39/100",
+      "shipped": "96",
+      "shipPct": "88.1"
+    },
+    {
+      "run": 3,
+      "grade": "C 32/100",
+      "shipped": "114",
+      "shipPct": "83.8"
+    }
+  ]
+}
