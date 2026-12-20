@@ -3,9 +3,9 @@
 
 import {
   CLASS_LABEL, DEALS, GIGA, GIGAS, MATERIAL, MATERIALS, RESTOCK, MAX_LEVEL, MAX_MK, OPTION, OPTIONS, PRODUCT, PRODUCTS, SHOP_STATIONS, SLOTS, STAFF, STATION,
-  ROBOT, ROBOTS, ROLE, ROLES, UPGRADE, UPGRADES, WORKSHOP, WORKSHOP_OF, WORKSHOPS, hireCost, improvementCap, robotCost, roleCap, roleHireCost,
+  BOSS_LEVELS, ROBOT, ROBOTS, ROLE, ROLES, UPGRADE, UPGRADES, WORKSHOP, WORKSHOP_OF, WORKSHOPS, hireCost, improvementCap, robotCost, roleCap, roleHireCost,
   routeFor, upgradeCost, RUN_OPEN, USE_TIER, type Station,
-  type DefectClass, type GigaId, type RobotId, type RoleId, type Levels, type MaterialId, type OptionId, type ProductId, type StationId, type UpgradeId, type WorkshopId,
+  type Boss, type DefectClass, type GigaId, type RobotId, type RoleId, type Levels, type MaterialId, type OptionId, type ProductId, type StationId, type UpgradeId, type WorkshopId,
 } from './content.ts';
 import { coverage, defectRate, lineFor, mkOf, placedOf, socketsAt, staffNeed, type OwnedPart, type Plant } from './sim.ts';
 import { RIVAL, RIVALS, parseTune, treeFor, type Rival, type RivalId } from './rivals.ts';
@@ -25,6 +25,7 @@ export function carryOver(o: Owned): Owned {
   const known = [...new Set([...(o.known ?? []), ...(plant.materials ?? []).filter((m) => m !== 'wood'), ...(plant.options ?? [])])];
   // Owners (shareholders) stay; the staff leave.
   const stays = Object.fromEntries(ROLES.filter((r) => r.stays && (plant.crew?.[r.id] ?? 0) > 0).map((r) => [r.id, plant.crew![r.id]]));
+  // (The boss stays too: plant.boss is carried over with the rest of the plant.)
   return { ...o, known, plant: { ...plant, workers: STAFF.start, crew: stays, materials: ['wood'], options: [] } };
 }
 
@@ -134,10 +135,34 @@ export type Purchase =
   | { kind: 'slot'; id: 'line'; cost: number }
   | { kind: 'rival'; id: RivalId; cost: number }
   | { kind: 'tune'; id: string; cost: number }
+  | { kind: 'boss'; id: string; cost: number }
   | { kind: 'hire'; id: 'worker'; cost: number };
 
 /** What can be bought while a run is going (it takes effect next week). Products and giga projects wait for the shutdown. */
-export const MID_RUN: readonly Purchase['kind'][] = ['level', 'station', 'mk', 'material', 'option', 'hire', 'crew', 'robot', 'module', 'slot', 'rival', 'tune'];
+export const MID_RUN: readonly Purchase['kind'][] = ['level', 'station', 'mk', 'material', 'option', 'hire', 'crew', 'robot', 'module', 'slot', 'rival', 'tune', 'boss'];
+
+/**
+ * Who starts the next run by itself when one ends: a shareholder (for ever) or else a boss with runs left, which
+ * uses one up. Null when nobody can. `boss` is what the plant's boss is left with after this restart (a boss whose
+ * last run this was retires: runs 0).
+ */
+export function autoRestarter(plant: Plant): { by: 'shareholder' | 'boss'; boss?: Boss } | null {
+  if ((plant.crew?.shareholder ?? 0) > 0) return { by: 'shareholder' };
+  const b = plant.boss;
+  if (b && b.runs > 0) return { by: 'boss', boss: { level: b.level, runs: b.runs - 1 } };
+  return null;
+}
+
+/**
+ * Whether a boss of this level can be hired: its product tier is tooled for, and it is a step up from the boss the
+ * plant has, or the plant has none (a boss with no runs left has retired).
+ */
+export function bossOpen(o: Owned, level: number): boolean {
+  const b = BOSS_LEVELS[level - 1];
+  if (!b || b.tier > topTier(o)) return false;
+  const cur = o.plant.boss;
+  return !cur || cur.runs <= 0 || level > cur.level;
+}
 
 /** A shop item on sale until the next run ends. */
 export interface Deal {
@@ -323,6 +348,8 @@ export function listPrice(o: Owned, kind: Purchase['kind'], id: string): number 
       if (!x || !rivalOpen(o, x) || (plant.rivals ?? []).includes(id)) return null;
       return x.price;
     }
+    case 'boss':
+      return bossOpen(o, Number(id)) ? BOSS_LEVELS[Number(id) - 1].price : null;
     case 'tune': {
       const t = parseTune(id);
       if (!t) return null;
@@ -424,6 +451,7 @@ function catalogue(o: Owned): Purchase[] {
   for (const r of ROBOTS) add('robot', r.id);
   for (const x of MODULES) add('module', x.id);
   for (const x of RIVALS) add('rival', x.id);
+  for (const b of BOSS_LEVELS) add('boss', String(b.level));
   for (const st of routeFor(o.plant.product, o.plant.installed)) {
     const cur = o.plant.tune?.[st.id] ?? '';
     if (cur.length < 3) for (const c of ['a', 'b']) add('tune', `${st.id}:${cur.length + 1}${c}`);
@@ -481,7 +509,7 @@ export function nextPurchase(owned: Owned, bank: number): Purchase | null {
     if (p.kind === 'mk' && WORKSHOP[p.id].tier > tier) continue;
     if (p.kind === 'giga' && GIGA[p.id].tier > tier) continue;
     // HR and shareholders are the player's calls (no casino; auto-restart), not the headless lines'.
-    if (p.kind === 'crew' && (p.id === 'hr' || p.id === 'shareholder')) continue;
+    if (p.kind === 'boss' || (p.kind === 'crew' && (p.id === 'hr' || p.id === 'shareholder'))) continue;
     // People and robots cost money every week: a line takes one on only while its payroll stays under a fifth of what a week clears.
     if (p.kind === 'crew' || p.kind === 'robot') {
       const after = lineFor(applyPurchase(owned, p).plant, []);
@@ -527,6 +555,7 @@ export function describe(p: Purchase, after: Owned): string {
     }
     case 'slot': return `capacity for part #${slotsOf(after.plant)}`;
     case 'rival': return `rival station ${RIVAL[p.id].name} in place of ${STATION[RIVAL[p.id].of].name}`;
+    case 'boss': return `${BOSS_LEVELS[Number(p.id) - 1].name.toLowerCase()} (auto-restart for ${BOSS_LEVELS[Number(p.id) - 1].runs} runs)`;
     case 'tune': {
       const t = parseTune(p.id)!;
       const l = treeFor(STATION[t.station])[t.level - 1];
@@ -573,6 +602,10 @@ export function applyPurchase(owned: Owned, p: Purchase): Owned {
       // A rival bought goes straight into its step.
       const x = RIVAL[p.id];
       return { ...owned, plant: { ...plant, rivals: [...(plant.rivals ?? []), p.id], chosen: { ...plant.chosen, [x.of]: p.id } } };
+    }
+    case 'boss': {
+      const b = BOSS_LEVELS[Number(p.id) - 1];
+      return { ...owned, plant: { ...plant, boss: { level: b.level, runs: b.runs } } };
     }
     case 'tune': {
       const t = parseTune(p.id)!;

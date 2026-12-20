@@ -61,6 +61,8 @@ import {
   type RobotId,
   type RoleId,
   fitsTier,
+  BOSS_LEVELS,
+  BOSS_ICON,
   type Station,
   type StationId,
   type UpgradeId,
@@ -70,7 +72,7 @@ import {
   type StationHealth,
   type ActiveEvent, type Line as LineSettings, type LotResult, type Plant, type SetResult,
 } from '../factory/sim.ts';
-import { carryOver, chooseRival, coverageReport, fitPart, stationOpen, listPrice, MID_RUN, priceOf, swapPart, purchase, rollDeals, staffNeeded, totalLevels, type Deal, type Owned, type Purchase } from '../factory/progress.ts';
+import { autoRestarter, carryOver, chooseRival, coverageReport, fitPart, stationOpen, listPrice, MID_RUN, priceOf, swapPart, purchase, rollDeals, staffNeeded, totalLevels, type Deal, type Owned, type Purchase } from '../factory/progress.ts';
 import { measure } from '../factory/measure.ts';
 import { makeRng, randomSeed } from '../factory/rng.ts';
 import { report } from '../telemetry/client.ts';
@@ -152,6 +154,7 @@ function saveAfter(save: Save, kind: Purchase['kind'], id: string, at?: string):
     rivals: [...(p.rivals ?? save.rivals)],
     chosen: { ...(p.chosen ?? save.chosen) },
     tune: { ...(p.tune ?? save.tune) },
+    boss: p.boss ? { ...p.boss } : undefined,
     products: [...r.owned.products],
     // A newly tooled product is the one the next run builds.
     product: p.product,
@@ -465,10 +468,13 @@ export function FactoryView({ active }: { active: boolean }) {
     setPaused(false);
   }
 
-  // Auto-restart (a shareholder's): the review stays up a moment, then the operators the line needs are hired, another
-  // shareholder is bought if the bank covers it, and the next run starts.
+  // Auto-restart (a shareholder's, for ever; or a boss's, for the runs it has left): the review stays up a moment, then
+  // the operators the line needs are hired, another shareholder is bought if there is one and the bank covers it, a
+  // boss uses up a run, and the next run starts.
   const shareholders = save.crew.shareholder ?? 0;
-  const restartDue = phase === 'between' && summary !== null && save.autoRestart && shareholders > 0;
+  const restarter = autoRestarter(plantOf(save));
+  const canRestart = restarter !== null;
+  const restartDue = phase === 'between' && summary !== null && save.autoRestart && canRestart;
   useEffect(() => {
     if (!restartDue) return;
     const t = setTimeout(() => {
@@ -480,17 +486,21 @@ export function FactoryView({ active }: { active: boolean }) {
         s = r.next;
         bought.push({ kind: 'hire', id: 'worker', cost: r.cost });
       }
-      const sh = saveAfter(s, 'crew', 'shareholder');
+      const sh = shareholders > 0 ? saveAfter(s, 'crew', 'shareholder') : null;
       if (sh) {
         s = sh.next;
         bought.push({ kind: 'crew', id: 'shareholder', cost: sh.cost });
       }
+      const by = autoRestarter(plantOf(s));
+      if (by?.by === 'boss') s = { ...s, boss: by.boss };
       const last = runRef.current;
       if (last && bought.length) {
         let bank = save.bank;
         report(bought.map((b, i) => ({ type: 'PURCHASE' as const, runId: last.runId, lotNo: last.lotsDone, kind: b.kind, id: b.id, cost: b.cost, bank: Math.max(0, (bank -= b.cost)), midRun: false, at: clockNow() + i })));
       }
-      push({ kind: 'sys', text: `🎩 Auto-restart: ${bought.length ? bought.map((b) => (b.kind === 'hire' ? 'an operator' : 'a shareholder')).join(', ') + ' bought, ' : ''}next run starting.` });
+      const who = by?.by === 'boss' ? `${BOSS_ICON} ${BOSS_LEVELS[by.boss!.level - 1].name}` : '🎩';
+      const left = by?.by === 'boss' ? (by.boss!.runs > 0 ? ` (${by.boss!.runs} more after this)` : ' (the last one: the boss retires after it)') : '';
+      push({ kind: 'sys', text: `${who} Auto-restart: ${bought.length ? bought.map((b) => (b.kind === 'hire' ? 'an operator' : 'a shareholder')).join(', ') + ' bought, ' : ''}next run starting${left}.` });
       setSave(s);
       startRun(s);
     }, AUTO_RESTART_MS);
@@ -711,7 +721,8 @@ export function FactoryView({ active }: { active: boolean }) {
               paused={paused}
               speed={speed}
               autoWeek={save.autoWeek}
-              autoRestart={shareholders > 0 ? save.autoRestart : undefined}
+              autoRestart={canRestart ? save.autoRestart : undefined}
+              restartBy={shareholders > 0 ? '🎩' : BOSS_ICON}
               onAutoRestart={() => setSave((s) => ({ ...s, autoRestart: !s.autoRestart, autoWeek: s.autoRestart ? s.autoWeek : true }))}
               onPause={() => setPaused((p) => !p)}
               onSpeed={setSpeed}
@@ -1151,8 +1162,10 @@ function Hud(p: {
   paused: boolean;
   speed: number;
   autoWeek: boolean;
-  /** Undefined until the plant has a shareholder. */
+  /** Undefined until the plant has a shareholder, or a boss with runs left. */
   autoRestart?: boolean;
+  /** Who restarts: the shareholders' hat, or the boss's icon. */
+  restartBy?: string;
   onAutoRestart: () => void;
   onPause: () => void;
   onSpeed: (s: (typeof SPEEDS)[number]) => void;
@@ -1211,8 +1224,8 @@ function Hud(p: {
           <input type="checkbox" checked={p.autoWeek} onChange={p.onAutoWeek} /> Auto-continue weeks
         </label>
         {p.autoRestart !== undefined && (
-          <label className="toggle" title="A shareholder's: when a run ends, the next one starts by itself (operators hired, another shareholder bought if the bank covers it)">
-            <input type="checkbox" checked={p.autoRestart} onChange={p.onAutoRestart} /> 🎩 Auto-restart runs
+          <label className="toggle" title="A shareholder's or a boss's: when a run ends, the next one starts by itself (operators hired; with a shareholder, another bought if the bank covers it; a boss uses up one of its runs)">
+            <input type="checkbox" checked={p.autoRestart} onChange={p.onAutoRestart} /> {p.restartBy ?? '🎩'} Auto-restart runs
           </label>
         )}
       </div>
@@ -1803,6 +1816,7 @@ function dealName(save: Save, d: Deal): string {
     case 'slot': return 'Capacity for another part';
     case 'rival': return RIVAL[d.id]?.name ?? d.id;
     case 'tune': return d.id;
+    case 'boss': return BOSS_LEVELS[Number(d.id) - 1]?.name ?? 'A boss';
   }
 }
 
@@ -1921,13 +1935,19 @@ function Between({ save, summary, onStart, shop: runShop, restarting, onAutoRest
           {save.workers}/{staffNeeded(plant)} staff
         </span>
         <PlayerName />
-        {(save.crew.shareholder ?? 0) > 0 && (
+        {(save.crew.shareholder ?? 0) > 0 ? (
           <label className="toggle auto-restart" title="When a run ends, the next one starts by itself: the operators the line needs are hired and another shareholder is bought if the bank covers it">
             <input type="checkbox" checked={save.autoRestart} onChange={onAutoRestart} /> 🎩 Auto-restart runs ({save.crew.shareholder} shareholder{save.crew.shareholder === 1 ? '' : 's'})
           </label>
+        ) : (
+          save.boss && save.boss.runs > 0 && (
+            <label className="toggle auto-restart" title="When a run ends, the next one starts by itself (the operators the line needs are hired), for as many runs as the boss has left">
+              <input type="checkbox" checked={save.autoRestart} onChange={onAutoRestart} /> {BOSS_ICON} Auto-restart runs ({BOSS_LEVELS[save.boss.level - 1].name}: {save.boss.runs} run{save.boss.runs === 1 ? '' : 's'} left)
+            </label>
+          )
         )}
       </div>
-      {restarting && <p className="auto-restart-note">🎩 Auto-restart: the next run starts by itself in a few seconds. Untick Auto-restart to stop here.</p>}
+      {restarting && <p className="auto-restart-note">{(save.crew.shareholder ?? 0) > 0 ? '🎩' : BOSS_ICON} Auto-restart: the next run starts by itself in a few seconds. Untick Auto-restart to stop here.</p>}
       {save.workers < staffNeeded(plant) && !restarting && <p className="bad small">⚠️ Short-handed for this line: hire in the shop's Staff tab.</p>}
       {/* The same workbench as during a run: one box of one size, tabs that are always there. */}
       <div className="workbench">
@@ -2883,12 +2903,57 @@ function Staff({ save, shop }: { save: Save; shop: ShopActions }) {
             </li>
           );
         })}
+        <BossRow save={save} shop={shop} />
       </ul>
       <p className="muted small">
         Every hire costs {Math.round((STAFF.hireGrowth - 1) * 100)}% more than the last of its kind, and everyone is paid every week
         (more on the smarter products). Letting someone go stops the wage; the hiring cost is not refunded.
       </p>
     </div>
+  );
+}
+
+/**
+ * The boss in the Staff tab: the one the plant has (with its runs left) and the levels it can hire, each with the
+ * runs it restarts by itself. A level the plant has not tooled for shows what opens it.
+ */
+function BossRow({ save, shop }: { save: Save; shop: ShopActions }) {
+  const cur = save.boss && save.boss.runs > 0 ? save.boss : null;
+  const top = Math.max(...save.products.map((p) => PRODUCT[p].tier));
+  return (
+    <li className="upgrade boss-row">
+      <span className="upgrade-icon" aria-hidden>
+        {BOSS_ICON}
+      </span>
+      <div className="upgrade-text">
+        <b>
+          Boss{' '}
+          <span className="count">{cur ? `${BOSS_LEVELS[cur.level - 1].name} · ${cur.runs} run${cur.runs === 1 ? '' : 's'} left` : 'none'}</span>
+        </b>
+        <span className="small">
+          Auto-restart for a set number of runs: when a run ends, the boss hires the operators the line needs and starts the next one. When its runs
+          are used up it retires. A shareholder does the same for ever. A higher level can replace a lower one.
+        </span>
+        <span className="boss-levels">
+          {BOSS_LEVELS.map((b) => {
+            if (b.tier > top) {
+              return (
+                <span key={b.level} className="muted small boss-lock" title={`Opens when the plant is tooled for ${PRODUCTS.find((p) => p.tier === b.tier)?.name}`}>
+                  🔒 {b.name}: {b.runs} runs
+                </span>
+              );
+            }
+            const price = priceOf(ownedOf(save), 'boss', String(b.level), save.deals);
+            return (
+              <button key={b.level} type="button" className="mini" disabled={price === null || price > save.bank} onClick={() => shop.buy('boss', String(b.level))}
+                title={price === null ? (cur && b.level <= cur.level ? 'Your boss is this level or higher' : '') : `${b.name}: restarts ${b.runs} runs by itself`}>
+                {b.name}: {b.runs} runs{price !== null ? ` · ${money(price)}` : ''}
+              </button>
+            );
+          })}
+        </span>
+      </div>
+    </li>
   );
 }
 

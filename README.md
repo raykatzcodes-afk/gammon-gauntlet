@@ -213,10 +213,14 @@ mil-spec sealed and autonomous magnetic. Each is harder to make and worth more.
   trade deal, an AI scheduler that works and nobody dares touch. A **company holiday** stops the line and asks:
   the 🎰 casino (up to 10 spins of roulette with your bank; **Back to work** when you are done) or a **$50 cash
   prize**. An **HR manager** (shop, Staff) keeps the company away from the casino: the cash, with no stop.
-- **Shareholders** (Staff, once you have tooled for the autonomous set) are owners, not staff: they stay through a
-  shutdown, each adds 5% to the run review's bonus, and they unlock **🎩 Auto-restart runs**. With it ticked, a
-  finished run starts the next by itself, hires the operators the line needs and buys another shareholder if the
-  bank covers it: the plant farms on its own.
+- **Shareholders** (Staff, once you have tooled for the tracked travel set; $250,000 for the first) are owners, not
+  staff: they stay through a shutdown, each adds 5% to the run review's bonus, and they unlock **🎩 Auto-restart
+  runs**. With it ticked, a finished run starts the next by itself, hires the operators the line needs and buys
+  another shareholder if the bank covers it: the plant farms on its own.
+- **A boss** (Staff, from the first run) does the same for a set number of runs, then retires: a shift boss restarts
+  10 runs ($1,500), a plant boss 25 (smart LED set), a site boss 100 (tracked travel), a regional boss 500
+  (mil-spec) and the big boss 1,000 (autonomous). A higher level can replace a lower one; a retired boss can be hired
+  again. The boss stays through a shutdown.
 - **A choice locked behind a machine** (🔧 in the build spec, or a red machine chip in the shop) takes you to that
   machine in the line builder, with its upgrade lit and what the next Mk unlocks.
 - **Upgrade cards show their effects as chips**, green for what you gain and red for what it costs. Cards
