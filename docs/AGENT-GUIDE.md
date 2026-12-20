@@ -1,7 +1,8 @@
 # Agent guide: testing and working on Gammon Gauntlet
 
 For a coding agent (Cline, or any other) picking this project up cold. It is the context that two earlier
-one-shot attempts were missing. Read it before you run, test or change anything. Written 2026-12-19.
+one-shot attempts were missing. Read it before you run, test or change anything. Written 2026-12-19, brought up
+to date 2026-12-20 (the tutorial, rival stations, upgrade paths, parts and bosses).
 
 ## 1. What this is, in 30 seconds
 
@@ -41,7 +42,14 @@ a factory host. Three ways the same game runs:
    them, then `mouse.up()`. Simpler: **double-click** a parts-bin card to install it (same effect, no drag).
 7. **An upgrade card can block the run.** Every 2 weeks a card must be picked before the next week starts, unless
    **Auto-continue weeks** is ticked (it then takes the left card). Tick it in bots.
-8. **Windows.** Shells are PowerShell and Git Bash. Node 24 runs `.ts` files directly (`node tools/line.ts`), so
+8. **The tutorial covers a fresh browser.** A browser with no save (no finished run) opens on the tutorial's
+   welcome card, over a backdrop that takes every click: Go cannot be pressed until the card is answered (F-049).
+   `tools/playtest.ts` marks it done for you (`TOUR=1` keeps it). In your own scripts, write
+   `localStorage['gammon-gauntlet-tutorial'] = '{"at":0,"over":true}'` before the page loads, or click
+   **Skip tutorial** (`.tour-card` button) first. Later cards have no backdrop, but they can still sit over a button.
+   Also in the shop: an enabled button ending in → (a 🔧 machine chip) is a link to the line builder, not a
+   purchase. Press one and the shop is gone (F-050); `pickPurchase` in `tools/playtestCore.ts` skips them.
+9. **Windows.** Shells are PowerShell and Git Bash. Node 24 runs `.ts` files directly (`node tools/line.ts`), so
    there is no build step for scripts. In Git Bash, `/tmp` is not `C:\tmp`; use paths inside the repo or the
    scratch folder you are given.
 
@@ -49,10 +57,10 @@ a factory host. Three ways the same game runs:
 
 ```bash
 npm install                 # once
-npm test                    # vitest: ~350 tests, about 15 s. Must stay green.
+npm test                    # vitest: ~430 tests, about 20 s. Must stay green.
 npm run typecheck           # tsc -b
 npm run lint                # eslint, zero warnings allowed in CI
-npm run build && node ci/check-bundle.ts     # production build + size budgets (JS 130 kB, CSS 12 kB gzip)
+npm run build && node ci/check-bundle.ts     # production build + size budgets (gzip: JS 170 kB on first load, 220 kB later, CSS 14 kB)
 node ci/check-unit-areas.ts                  # every test group must be listed in .gitlab-ci.yml (see 6)
 TEST_DATABASE_URL=mysql://root:pw@127.0.0.1:3399/scratch npm test   # also the MariaDB tests (wipes that database)
 ```
@@ -65,10 +73,10 @@ MARIADB_DATABASE=scratch -p 127.0.0.1:3399:3306 mariadb:11.4`, wait about 20 s, 
 `tools/playtest.ts` is a ready bot: `URL=http://localhost:5173 RUNS=3 MAX_MIN=8 node tools/playtest.ts`. It
 writes `captures/playtest-<time>/` (screenshots, `errors.jsonl`, `summary.json` with each run's grade, `runlog.txt`).
 `STRATEGY=review` buys the end-of-run advice list instead of the cheapest shop item; `PLAYER=<name>` plays under a
-leaderboard name; `SEED_BANK=<n>` starts with money (not with `PLAYER`). It ignores `ERR_ABORTED` only while it
+leaderboard name; `SEED_BANK=<n>` starts with money (not with `PLAYER`); `TOUR=1` takes the tutorial (trap 8). It ignores `ERR_ABORTED` only while it
 navigates away at the end (trap 2). Read section 2 before trusting its error count.
 
-Stable selectors (checked 2026-12-19):
+Stable selectors (checked 2026-12-20):
 
 | What | Selector |
 |---|---|
@@ -79,9 +87,13 @@ Stable selectors (checked 2026-12-19):
 | Stop run | `button` with text `Stop run` |
 | Start next week (auto-continue off) | `button.s3-next` |
 | Upgrade cards after a week | `.week-upgrade .kaizen-card` |
-| Workbench tabs | `[role=tab]`, by text: `Build the line`, `Shop`, `Build spec`, `Weekly report`, `Leaderboard & coverage` |
+| Workbench tabs | `[role=tab]`, by text: `Weekly report`, `Build the line`, `Stations live`, `Shop`, `Build spec`; between runs also `Run review`, `Products`, `Leaderboard & coverage` |
+| Tutorial | `.tour-card` (buttons `Skip tutorial`, `Skip this step`, `Next`, `Finish`), `.tour-btn` in the header restarts it; the cards find their targets by `[data-tour="..."]` (`go`, `stop`, `tab-line`, `dock-shop`, `drawer-parts`, `mes-tab`...) |
 | Line builder: slots on the line | `.belt [data-slot="<STATION_ID>"]` (`.tile.installed`, `.tile.socket`) |
-| Parts bin cards | `.bin-card` (has text of the station name, e.g. `Checkweigher`) |
+| Parts bin drawers and filters | `[data-tour="drawer-parts"]` opens Parts; `.bin-filter button` (All, Steps, Tests, Aids, Can place; categories in Parts) |
+| Parts bin cards | stations `.bin-card` (text of the station name, e.g. `Checkweigher`), parts `.partcard` |
+| A station's card (after clicking its slot) | `.floor-inspect`: rivals `.ss-rivals li`, upgrade levels `.ss-tree li` with two `.ss-path` each, parts `.ss-parts li` (`button.mini` = Buy & fit) |
+| A part's missing layer | `.need-link` ("Get ... →") in the part's card |
 | MES dashboard | top tab `MES dashboard`, or open `/#mes` |
 | Dashboard pages | `.dash-tabs button` (Overview, Money, Quality, ...) |
 | Global counter (header) | `.global-count` |
@@ -92,8 +104,9 @@ Set up state without clicking through the shop: before the page loads, write the
 await page.addInitScript(() => localStorage.setItem('gammon-gauntlet-save', JSON.stringify({ bank: 50000, autoWeek: true })));
 ```
 
-localStorage keys: `gammon-gauntlet-save` (bank, plant, high scores), `-player` (leaderboard name), `-theme`,
-`-sound`, `-terminal`, `-demo-mes` (the demo's own record), `gg.gamelog` (the browser's running log).
+localStorage keys: `gammon-gauntlet-save` (bank, plant, high scores), `-player` (leaderboard name), `-tutorial`
+(`{at, over}`: the tour's step and whether it is done), `-theme`, `-sound`, `-terminal`, `-demo-mes` (the demo's own
+record), `gg.gamelog` (the browser's running log).
 
 Ask the MES directly instead of reading the screen when you can: `GET /api/health`, `/api/dashboard`,
 `/api/analytics`, `/api/leaderboard`. `POST /api/events` takes a JSON array of up to 50 events (see
@@ -112,9 +125,10 @@ it with Playwright's `devices['iPhone 13']` and `locator.tap()`.
 
 | Path | What |
 |---|---|
-| `src/factory/` | The game's rules, no UI: `sim.ts` (a run, a week, the shutdown), `content.ts` (every station, material, card...), `progress.ts` (the shop) |
-| `src/ui/FactoryView.tsx` | The game screen (large file). `FloorPlan.tsx` the line builder, `Stage3D.tsx` the 3D line |
-| `src/ui/DashboardView.tsx`, `Analytics.tsx`, `analyticsData.ts` | The MES dashboard and its nine analytics pages |
+| `src/factory/` | The game's rules, no UI: `sim.ts` (a run, a week, the shutdown), `content.ts` (every station, material, card, robot, boss...), `progress.ts` (the shop), `rivals.ts` (rival stations, upgrade paths), `modules.ts` (the 185 parts, traits, combos, power) |
+| `src/ui/FactoryView.tsx` | The game screen (large file). `FloorPlan.tsx` the line builder, `StationShop.tsx` a station's rivals, upgrades and parts, `Parts.tsx` the parts drawer and a part's card, `Stage3D.tsx` the 3D line with its staff and robots |
+| `src/ui/tutorial.ts`, `Tutorial.tsx` | The tutorial: its 20 steps (what each points at and waits for) and the cards over the page |
+| `src/ui/DashboardView.tsx`, `Analytics.tsx`, `analyticsData.ts` | The MES dashboard and its ten analytics pages |
 | `src/ui/leaderboard.tsx` | Global counter, name field, leaderboard table |
 | `src/telemetry/` | What a run reports to the MES (`events.ts`, `detail.ts`) and the browser's reporter (`client.ts`) |
 | `src/demo/` | The demo build: the MES in the page, three simulated lines |
@@ -125,11 +139,11 @@ it with Playwright's `devices['iPhone 13']` and `locator.tap()`.
 ## 6. Rules of this repository (CLAUDE.md has the full text)
 
 - **Every failure gets a finding and a unit test.** Found a bug? Add it to `docs/FINDINGS.md` with the next id
-  (the last one is **F-030**), and a test named `it('F-031: ...')` that reproduces it. While unfixed it is
+  (the last one is **F-051**), and a test named `it('F-052: ...')` that reproduces it. While unfixed it is
   `it.fails(...)`. Before committing, check the test fails **on its assertion**, not on a crash or typo.
 - **A new test file or `describe` block** must be listed in the unit matrix of `.gitlab-ci.yml` (an area with
   `FILTER='.'` owns its whole file). `node ci/check-unit-areas.ts` says what is missing.
-- **Migrations are never edited once on `main`.** Add `server/db/migrations/009_....sql`. Avoid reserved words as
+- **Migrations are never edited once on `main`.** Add `server/db/migrations/011_....sql`. Avoid reserved words as
   column names or aliases (`load`, `escaped`, ...): `server/db/schema.test.ts` checks.
 - **No file may end in a blank line or have trailing spaces** (CI's git hygiene step; `ci/checks.test.ts` F-023).
 - **Gameplay changes must keep the golden replays** (`src/factory/replay.test.ts`) or regenerate them on purpose.

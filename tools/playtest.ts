@@ -17,12 +17,14 @@
 //     first) instead of guessing; falls back to cheapest when there is no advice yet.
 //   PLAYER       leaderboard name to play as (default: none, the board says Anonymous)
 //   SEED_BANK    starting bank seeded before the first run (default 0; not allowed with PLAYER)
+//   TOUR         1 to take the tutorial (default: marked done, F-049)
 //
 // Output: captures/playtest-<stamp>/ with run-NN.jpg, errors.jsonl, summary.json
 
 import { chromium } from 'playwright';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { pickPurchase, seedStorage } from './playtestCore.ts';
 
 const URL = process.env.URL ?? 'http://localhost:5173';
 const RUNS = Number(process.env.RUNS ?? 8);
@@ -30,6 +32,7 @@ const MAX_MIN = Number(process.env.MAX_MIN ?? 10);
 const STRATEGY = (process.env.STRATEGY ?? 'cheapest') as 'cheapest' | 'random' | 'review';
 const PLAYER = process.env.PLAYER ?? '';
 const SEED_BANK = Number(process.env.SEED_BANK ?? '0');
+const TOUR = process.env.TOUR === '1';
 if (PLAYER && SEED_BANK > 0) {
   // A seeded bank buys upgrades the player never earned: keep those runs off the leaderboard under a name.
   console.error('playtest: PLAYER and SEED_BANK cannot be used together (seeded runs would rank on the leaderboard)');
@@ -47,11 +50,6 @@ const record = (kind: string, text: string) => {
   errors.push(line);
 };
 
-// A price from a button's text; Infinity when the text has no number (so a free item still counts as 0).
-const money = (s: string) => {
-  const digits = s.replace(/[^0-9.]/g, '');
-  return digits === '' ? Infinity : Number(digits);
-};
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const browser = await chromium.launch();
@@ -69,26 +67,9 @@ page.on('requestfailed', (r) => {
 });
 page.on('response', (r) => r.status() >= 400 && record('http', `${r.status()} ${r.url()}`));
 
-if (PLAYER || SEED_BANK > 0) {
-  // Seed the browser's storage before the app reads it: the leaderboard name and a starting bank.
-  await page.addInitScript(
-    (seed: { player: string; bank: number }) => {
-      if (seed.player) localStorage.setItem('gammon-gauntlet-player', seed.player);
-      if (seed.bank > 0) {
-        const KEY = 'gammon-gauntlet-save';
-        let raw: Record<string, unknown> = {};
-        try {
-          raw = JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? {};
-        } catch {
-          raw = {};
-        }
-        if (typeof raw.bank !== 'number' || raw.bank < seed.bank) raw.bank = seed.bank;
-        localStorage.setItem(KEY, JSON.stringify(raw));
-      }
-    },
-    { player: PLAYER, bank: SEED_BANK },
-  );
-}
+// Seed the browser's storage before the app reads it: the leaderboard name, a starting bank, and the tutorial
+// marked done unless TOUR=1 (its welcome card covers the Go button: F-049).
+await page.addInitScript(seedStorage, { player: PLAYER, bank: SEED_BANK, tour: TOUR });
 
 await page.goto(URL);
 await page.waitForLoadState('networkidle').catch(() => {});
@@ -121,23 +102,20 @@ while (completed < RUNS && Date.now() < endAt) {
       await page.locator('.workbench .dock-tabs button', { hasText: 'Shop' }).click().catch(() => {});
       const shopTabs = page.locator('.workbench .shop-tabs button');
       const nTabs = await shopTabs.count();
+      // Only priced buttons are bought (pickPurchase): a chip ending in → leaves the shop (F-050). Tab clicks get a short
+      // timeout, so a shop that is gone costs seconds, not 30 s a tab.
       for (let guard = 0; guard < 60; guard++) {
+        let pick = -1;
         let buttons = await page.locator('.shop button:not([disabled]):visible').all();
-        for (let t = 0; t < Math.max(1, nTabs) && buttons.length === 0; t++) {
-          await shopTabs.nth((guard + t) % nTabs).click().catch(() => {});
+        for (let t = 0; t <= nTabs; t++) {
+          const texts = await Promise.all(buttons.map(async (b) => (await b.textContent()) ?? ''));
+          pick = pickPurchase(texts, STRATEGY);
+          if (pick >= 0 || t === nTabs) break;
+          await shopTabs.nth((guard + t) % nTabs).click({ timeout: 2000 }).catch(() => {});
           buttons = await page.locator('.shop button:not([disabled]):visible').all();
         }
-        if (buttons.length === 0) break;
-        let pick = buttons[0];
-        if (STRATEGY === 'random') pick = buttons[Math.floor(Math.random() * buttons.length)];
-        else {
-          let best = Infinity;
-          for (const b of buttons) {
-            const c = money((await b.textContent()) ?? '');
-            if (c < best) [best, pick] = [c, b];
-          }
-        }
-        if (await pick.click().then(() => true, () => false)) purchases++;
+        if (pick < 0) break;
+        if (await buttons[pick].click({ timeout: 5000 }).then(() => true, () => false)) purchases++;
       }
     }
     await start.click();

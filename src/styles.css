@@ -3877,10 +3877,17 @@ button.linkish {
 .s3-job.idle {
   color: var(--muted);
 }
-/* The intro's short version and its button show on phones only (below). */
-.intro-lead,
+/* The intro: one line and a "How it works" button, so Go is on the first screen (the tutorial explains the rest). */
 .intro-more {
   display: none;
+}
+.intro:not(.open) p:not(.intro-lead) {
+  display: none;
+}
+.intro:not(.open) .intro-more {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 0.95rem;
 }
 
 /* ---- phones (src/ui/stageSize.ts PHONE_QUERY: up to 700 px wide, or a phone held sideways): one column,
@@ -3910,6 +3917,10 @@ button.linkish {
   }
   .global-count {
     order: 4;
+  }
+  .tour-btn {
+    order: 4;
+    font-size: 12px;
   }
   .repo-link {
     order: 5;
@@ -3944,17 +3955,6 @@ button.linkish {
   .intro h2 {
     font-size: 1.1rem;
     margin: 0;
-  }
-  .intro-lead {
-    display: block;
-  }
-  .intro:not(.open) p:not(.intro-lead) {
-    display: none;
-  }
-  .intro:not(.open) .intro-more {
-    display: inline-block;
-    margin-top: 6px;
-    font-size: 0.95rem;
   }
 
   /* Go across the whole width, the rest under it. */
@@ -4401,13 +4401,121 @@ button.mini {
 .ss-rivals li.locked, .ss-tree li.locked { opacity: 0.55; }
 .ss-name { font-weight: 700; }
 .ss-rivals li > .mini, .ss-rivals li > .tag, .ss-parts li > .mini { margin-left: auto; }
-.ss-tree li { display: grid; grid-template-columns: 34px 1fr 1fr; gap: 4px; align-items: stretch; }
+.ss-tree li { display: grid; grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1fr); gap: 4px; align-items: stretch; }
 .ss-lvl { align-self: center; font-weight: 700; font-size: 0.74rem; color: var(--muted); }
 .ss-path { display: flex; flex-direction: column; gap: 2px; padding: 4px 6px; border: 1px solid var(--slot-edge); border-radius: 6px; font-size: 0.74rem; }
 .ss-path .mini { align-self: flex-start; }
+.ss-path .fx { white-space: normal; }
 .chips-inline { display: inline-flex; flex-wrap: wrap; gap: 3px; }
 .delta { font-size: 0.7rem; font-weight: 700; }
 .delta.up { color: var(--good); }
 .delta.down { color: var(--bad); }
 .tile .tune { font-size: 0.62rem; font-weight: 700; color: var(--accent, #c9a227); }
-@media (max-width: 700px) { .ss-tree li { grid-template-columns: 1fr; } }
+@media (max-width: 700px) { .ss-tree li { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---- A part's missing layer, and the link to it ------------------------------------------- */
+.fx.need {
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  color: var(--warn);
+}
+button.need-link {
+  font-size: 0.85rem;
+}
+.need-row {
+  flex-basis: 100%;
+  color: var(--muted);
+}
+.need-note {
+  color: var(--muted);
+}
+
+/* ---- The tutorial (Tutorial.tsx) ---------------------------------------------------------- */
+.tour-btn {
+  padding: 4px 10px;
+}
+.tour-ring {
+  position: fixed;
+  z-index: 9000;
+  pointer-events: none;
+  border: 3px solid var(--accent);
+  border-radius: 12px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent);
+  animation: tour-pulse 1.4s ease-in-out infinite;
+  transition: left 0.2s, top 0.2s, width 0.2s, height 0.2s;
+}
+@keyframes tour-pulse {
+  50% {
+    box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+}
+.tour-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  background: rgb(10 14 20 / 45%);
+}
+.tour-card {
+  position: fixed;
+  z-index: 9001;
+  width: 340px;
+  max-width: calc(100vw - 16px);
+  padding: 14px 16px 12px;
+  border: 1px solid var(--border);
+  border-top: 4px solid var(--accent);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 28%);
+}
+.tour-card.middle {
+  left: 50%;
+  top: 30%;
+  width: 420px;
+  transform: translateX(-50%);
+}
+.tour-card.corner {
+  right: 16px;
+  bottom: 16px;
+}
+.tour-card.waiting {
+  border-top-color: var(--muted);
+  opacity: 0.94;
+}
+.tour-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: baseline;
+}
+.tour-count {
+  color: var(--muted);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+.tour-card p {
+  margin: 6px 0 10px;
+  font-size: 0.9rem;
+}
+.tour-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+}
+.tour-actions .tour-skip {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+/* On a phone the card is a sheet along the bottom, wherever its target is. */
+@media (max-width: 640px) {
+  .tour-card,
+  .tour-card.middle {
+    left: 8px !important;
+    right: 8px !important;
+    top: auto !important;
+    bottom: 8px !important;
+    width: auto;
+    transform: none;
+  }
+}

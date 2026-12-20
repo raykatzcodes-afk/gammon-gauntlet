@@ -79,6 +79,10 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-045 | Sim | `F-003` timed out on CI (86 s against 60 s; 47 s on this PC): with 145 stations and parts, rivals and paths on them, every week rebuilt the line a dozen times. A service threw the line away (wear is no input of it), and the parts on the route were worked out four times per line | Fixed (on `feature/line-modules`) | `src/factory/overhaul.test.ts` F-045 |
 | F-046 | Game UI | On a phone the servicers' day panel (Mon-Fri) showed on a line with no servicers, over the shipped / scrapped / returned counts: `.stage3d.narrow .s3-crew-day { display: flex }` outranked `.s3-crew-day[hidden]` | Fixed (on `fix/site-updates`) | `tools/styles.test.ts` F-046 |
 | F-047 | Demo site | After PR #17 was merged and deployed (02:39 UTC), the user's desktop browser still showed the old game: GitHub Pages lets a browser keep the page 10 minutes, and nothing on the page said which build it was or that a newer one was out | Fixed (on `fix/site-updates`) | `src/ui/siteUpdate.test.ts` F-047 |
+| F-048 | Game UI | A part marked "Needs an MES" (or a SECS/GEM host, an ERP, a BI tool) said so in plain text: nothing on it led to the part it needed, so a player had to find which category held it and which one was open. Reported by the user with the new-player feedback | Fixed (`e9bd2ed`, PR #20) | `src/ui/tutorial.test.ts` F-048 |
+| F-049 | Playtest bot | Since the tutorial (PR #20) a fresh browser opens on its welcome card, over a dark backdrop that takes the clicks: `tools/playtest.ts` could no longer press Go ("locator.click: Timeout 5000ms exceeded", the button found but covered). Found 2026-12-20 while updating the agent guide | Fixed (on `docs/homepage-guide`) | `tools/playtestCore.test.ts` F-049 |
+| F-050 | Playtest bot | On a fresh save ($0) the shop's only enabled buttons are machine chips ("🔧 Kiln drying Mk II →") that open the line builder. The bot counted one as its cheapest purchase, lost the shop, then waited 30 s on each of 9 shop tabs it could no longer see: Go came 4.5 min late and a 2-minute bot run finished 0 runs | Fixed (on `docs/homepage-guide`) | `tools/playtestCore.test.ts` F-050 |
+| F-051 | Game UI | In a station's card, the right-hand upgrade path stood 28 px past the edge of the card and was cut off ("Station wears 35% faster" clipped) at every window width. Found 2026-12-20 while taking the README screenshots | Fixed (on `docs/homepage-guide`) | `tools/styles.test.ts` F-051 |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -833,3 +837,64 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
   before it: the old code had no station a part could sit on, so there was nothing for them to fail on.
 - **Seen live:** `F-040: flags a part that sits idle on the line for weeks` (`src/telemetry/runLog.test.ts`): a part
   fitted where it does nothing for 3 weeks in a row is the parts and the line drifting apart again.
+
+### F-048: a part's missing layer led nowhere
+- **Seen:** 2026-12-20, by the user: "if user clicks the missing upgrade on a part it should take them to where they can
+  purchase it". In the line builder, a part such as S1F1 heartbeat says "Needs a SECS/GEM host in the plant row" in
+  its inspector, and fitted without one it shows "Idle: needs ...". Neither was clickable, the bin card said nothing,
+  and the station shop's parts list did not mention it at all.
+- **Defect pinned:** nothing worked out which part supplies a layer (`needs` → `group`), so the page could not link
+  to it.
+- **Fix:** `supplierFor` (`src/factory/progress.ts`) picks the copy in the plant row (it may lack a layer itself),
+  else one on the shelf, else the cheapest open one to buy, else the first to unlock and when. The note in a part's
+  inspector and a row in the station shop's parts list end in a "Get <part> · $price →" link (`NeedLink`,
+  `src/ui/Parts.tsx`). It opens the Parts drawer at that part's category, with the part in the inspector to buy or
+  fit. Bin cards whose layer is missing wear a "needs ..." tag. The "N more parts unlock when you tool up for ..." line
+  links to the Products tab between runs. Checked in a browser: S1F1 heartbeat → "Get Spreadsheet "host" · $80 →" →
+  the host's inspector, fitted to the plant row, and the link and tag were gone.
+- **Tests:** `src/ui/tutorial.test.ts` (3, F-048). They were written with the fix; with `supplierFor` made to return
+  nothing, all three fail on their assertions.
+- **Seen live:** no detector (a missing link is not visible in the running log).
+
+### F-049: the tutorial covered Go for the playtest bot
+- **Seen:** 2026-12-20, while checking `docs/AGENT-GUIDE.md` against the game after PR #20. A Playwright page on a fresh
+  browser (no save) against the demo build (port 5288): `.start-row button.primary` resolved to the Go button, and
+  `click` timed out after 5000 ms. The tutorial's welcome card is a middle card with a backdrop (`.tour-backdrop`,
+  z-index 9000) that takes every click until the card is answered. `tools/playtest.ts` starts on a fresh browser, so
+  every bot run would have stopped before its first week.
+- **Defect pinned:** the bot's storage seed knew the save and the player name but not the tutorial's key
+  (`gammon-gauntlet-tutorial`).
+- **Fix:** the seed moved to `tools/playtestCore.ts` (`seedStorage`) and always runs: it marks the tutorial done
+  unless `TOUR=1`, and leaves a tour save that is already there alone. Checked with a 2-minute bot run on the demo build.
+- **Tests:** `tools/playtestCore.test.ts` (2 for F-049, 1 for the name and bank). They read the result with the game's
+  own `loadTour` and `tourOnArrival`, so a renamed key fails them. With the tutorial line of the seed switched off the
+  first fails on its assertion (`expected true to be false`).
+- **Seen live:** no detector: the bot's own `errors.jsonl` would show it as a run that never starts.
+
+### F-050: the playtest bot pressed a link chip as its purchase
+- **Seen:** 2026-12-20 06:39-06:44 UTC, the first bot run after F-049 (`docs/soak/2026-12-20-playtest-tutorial-and-chips/before`):
+  `RUNS=1 MAX_MIN=2` ended with 0 runs, 1 purchase, and Go pressed 4.5 minutes after the page opened. On a fresh
+  demo save ($0) the enabled buttons of the shop are only the machine chips of Board materials (12) and Parts &
+  finishes (19), such as "🔧 Kiln drying Mk II →", which open that machine in the line builder.
+- **Defect pinned:** the bot took the cheapest button by the number in its text and, when none had a number, the first
+  button. A chip has no price, so it was pressed and counted as a purchase. The shop was then gone, and each of the 9
+  shop-tab clicks waited for Playwright's 30 s timeout.
+- **Fix:** `pickPurchase` (`tools/playtestCore.ts`) only picks buttons that show a price and do not end in →, and
+  returns -1 when there is none; the bot's tab clicks time out after 2 s. Checked: `RUNS=3 MAX_MIN=5` finished 3 runs,
+  Go 2 s after opening, 10 purchases, 0 errors (`.../after`).
+- **Tests:** `tools/playtestCore.test.ts` (F-050 and one on the picks). With the filter taken out both fail on their
+  assertions (`expected +0 to be -1`).
+- **Seen live:** no detector: the bot's `runlog.txt` shows it as a run that starts late or not at all.
+
+### F-051: the right-hand upgrade path was cut off
+- **Seen:** 2026-12-20, taking the README screenshots of the CNC router's card (smart LED save, 75 steps). In the
+  browser at 1280, 1440 and 1920 px wide: `.ss-tree` 297 px wide, its content 325 px, and each right-hand `.ss-path`
+  ended 28 px past the tree's right edge, where the card's panel cuts it off.
+- **Defect pinned:** `.ss-tree li` laid the paths out with `grid-template-columns: 34px 1fr 1fr`. A `1fr` track cannot
+  shrink below its content's min-content width, and the effect chips (`.fx`) never wrap, so the longest chip set
+  the column's width.
+- **Fix:** the tracks are `minmax(0, 1fr)` (also the phone's single column), and chips inside a path may wrap.
+  Checked in the browser: no overflow at any of the three widths, both paths inside the tree.
+- **Tests:** `tools/styles.test.ts` F-051 reads the stylesheet: no bare `1fr` in `.ss-tree li`'s columns, and
+  `.ss-path .fx` wraps. Before the fix it failed on its assertion (`expected '34px 1fr 1fr' not to match /\b1fr\b/`).
+- **Seen live:** no detector (a layout overflow is not in the running log).

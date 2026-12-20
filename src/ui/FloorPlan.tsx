@@ -17,7 +17,7 @@ import { floorSlots, moduleEffects, stationFacts, type FloorSlot } from '../fact
 import { isTouch, useNarrow } from './narrow.ts';
 import { placedOf, powerOf, rivalAt, type StationHealth } from '../factory/sim.ts';
 import { MODULE, PLANT_ROW, type ModuleId } from '../factory/modules.ts';
-import { fitBlock, fittedCount, partsOf, placesFor, slotsOf, stationOpen, weekFigures } from '../factory/progress.ts';
+import { fitBlock, fittedCount, partsOf, placesFor, slotsOf, stationOpen, weekFigures, type Supplier } from '../factory/progress.ts';
 import { StationShop } from './StationShop.tsx';
 import { PartBin, PartInspector, Pips, PlantTile, SocketsBox, type PartFilter, type PartsProps } from './Parts.tsx';
 
@@ -99,6 +99,12 @@ export function FloorPlan(p: FloorPlanProps) {
     setPart({ id, uid });
     if (pp && !pp.seen.includes(id) && !partsOf(pp.owned.plant).some((x) => x.id === id)) pp.onSeen(id);
     showInspector();
+  };
+  /** A part's missing layer (an MES, a host...): the bin opens at the part that supplies it, in the inspector to buy or fit. */
+  const goNeed = (s: Supplier) => {
+    setDrawer('parts');
+    setPartFilter({ cat: MODULE[s.id].cat, gain: 'any', here: false });
+    pickPart(s.id, 'uid' in s ? s.uid : undefined);
   };
   const partDragStart = (id: ModuleId, uid?: string) => (e: DragEvent) => {
     e.dataTransfer.setData('text/plain', `part:${id}`);
@@ -347,7 +353,7 @@ export function FloorPlan(p: FloorPlanProps) {
               <button type="button" role="tab" className={drawer === 'stations' ? 'on' : ''} aria-selected={drawer === 'stations'} onClick={() => setDrawer('stations')}>
                 🏗️ Stations
               </button>
-              <button type="button" role="tab" className={drawer === 'parts' ? 'on' : ''} aria-selected={drawer === 'parts'} onClick={() => setDrawer('parts')}>
+              <button type="button" role="tab" data-tour="drawer-parts" className={drawer === 'parts' ? 'on' : ''} aria-selected={drawer === 'parts'} onClick={() => setDrawer('parts')}>
                 🧩 Parts
                 {newParts(pp) > 0 && <span className="new-dot" aria-label={`${newParts(pp)} new`} />}
               </button>
@@ -425,7 +431,7 @@ export function FloorPlan(p: FloorPlanProps) {
       </section>
 
       {pp && part && MODULE[part.id] ? (
-        <PartInspector pp={pp} id={part.id} uid={part.uid} station={picked && onLine.includes(picked) ? picked : null} onPickStation={select} />
+        <PartInspector pp={pp} id={part.id} uid={part.uid} station={picked && onLine.includes(picked) ? picked : null} onPickStation={select} onNeed={goNeed} />
       ) : pp && picked === PLANT_ROW ? (
         <aside ref={inspector} className="floor-inspect plant-inspect" aria-live="polite">
           <header className="ins-head">
@@ -473,6 +479,7 @@ export function FloorPlan(p: FloorPlanProps) {
                     onFit: pp.onFit,
                     onChooseRival: pp.onChooseRival,
                     onPickPart: pickPart,
+                    onNeed: goNeed,
                   }}
                 />
               </>

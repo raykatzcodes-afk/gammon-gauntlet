@@ -6,6 +6,7 @@ import { fresh } from './ui/lazyChunk.ts';
 import { DEMO, REPO_URL } from './demo/mode.ts';
 import { GlobalCount } from './ui/leaderboard.tsx';
 import { useSiteUpdate } from './ui/siteUpdate.ts';
+import { TOUR_EVENT } from './ui/tutorial.ts';
 import './styles.css';
 
 // The dashboard's code is fetched the first time its tab is opened.
@@ -33,7 +34,7 @@ export default function App() {
           <button role="tab" aria-selected={tab === 'factory'} className={tab === 'factory' ? 'active' : ''} onClick={() => setTab('factory')}>
             Factory floor
           </button>
-          <button role="tab" aria-selected={tab === 'mes'} className={tab === 'mes' ? 'active' : ''} onClick={() => {
+          <button role="tab" data-tour="mes-tab" aria-selected={tab === 'mes'} className={tab === 'mes' ? 'active' : ''} onClick={() => {
               setTab('mes');
               setOpenedMes(true);
             }}
@@ -42,6 +43,17 @@ export default function App() {
           </button>
         </nav>
         <GlobalCount />
+        <button
+          type="button"
+          className="tour-btn"
+          title="A short tour of the game: what to press, and what everything is"
+          onClick={() => {
+            setTab('factory');
+            window.dispatchEvent(new Event(TOUR_EVENT));
+          }}
+        >
+          🎓 Tutorial
+        </button>
         {DEMO && (
           <a className="repo-link" href={REPO_URL} target="_blank" rel="noreferrer">
             Source on GitHub ↗<span className="build" title="The version this page runs (its commit)"> · {import.meta.env.VITE_BUILD ?? 'dev'}</span>
