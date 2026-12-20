@@ -9,7 +9,7 @@ import {
 } from './content.ts';
 import { coverage, defectRate, lineFor, mkOf, placedOf, socketsAt, staffNeed, type OwnedPart, type Plant } from './sim.ts';
 import { RIVAL, RIVALS, parseTune, treeFor, type Rival, type RivalId } from './rivals.ts';
-import { copyPrice, fitsStation, MAX_SLOTS, MODULE, MODULES, PLANT_ROW, START_SLOTS, slotCost, traitFor, type LineModule, type ModuleId, type TraitId } from './modules.ts';
+import { copyPrice, fitsStation, MAX_SLOTS, MODULE, MODULES, PLANT_ROW, START_SLOTS, slotCost, traitFor, type LineModule, type ModuleGroup, type ModuleId, type TraitId } from './modules.ts';
 import type { Rng } from './rng.ts';
 
 /** Everything a factory owns between runs. `plant.product` is what the next run builds. */
@@ -210,6 +210,32 @@ export function moduleUnlocks(o: Owned): { open: LineModule[]; next: { tier: num
   const first = shut[0].unlock;
   return { open, next: { ...first, count: shut.filter((x) => x.unlock.tier === first.tier && x.unlock.runs === first.runs).length } };
 }
+
+/**
+ * Where to get the layer a part needs (an MES, a SECS/GEM host...): the copy already in the plant
+ * row (it may be missing a layer of its own), else one on the shelf, else the cheapest one open in
+ * the bin to buy. `locked` when none has unlocked yet, with the nearest unlock.
+ */
+export type Supplier =
+  | { kind: 'fitted' | 'shelf'; id: ModuleId; uid: string }
+  | { kind: 'buy'; id: ModuleId }
+  | { kind: 'locked'; id: ModuleId; tier: number; runs: number };
+export function supplierFor(o: Owned, group: ModuleGroup): Supplier | null {
+  const mine = partsOf(o.plant).filter((p) => MODULE[p.id]?.group === group);
+  const fitted = mine.find((p) => p.at === PLANT_ROW);
+  if (fitted) return { kind: 'fitted', id: fitted.id, uid: fitted.uid };
+  const shelf = mine.find((p) => !p.at);
+  if (shelf) return { kind: 'shelf', id: shelf.id, uid: shelf.uid };
+  const all = MODULES.filter((x) => x.group === group);
+  const open = all.filter((x) => unlocked(o, x)).sort((a, b) => a.price - b.price);
+  if (open.length) return { kind: 'buy', id: open[0].id };
+  const soon = [...all].sort((a, b) => a.unlock.tier - b.unlock.tier || a.unlock.runs - b.unlock.runs)[0];
+  return soon ? { kind: 'locked', id: soon.id, tier: soon.unlock.tier, runs: soon.unlock.runs } : null;
+}
+
+/** Whether the layer a part needs is in the plant row (null: it needs none). */
+export const needMet = (plant: Plant, x: LineModule): boolean | null =>
+  x.needs ? partsOf(plant).some((p) => p.at === PLANT_ROW && MODULE[p.id]?.group === x.needs) : null;
 
 /** How many parts the line can carry in all. */
 export const slotsOf = (plant: Plant) => plant.slots ?? START_SLOTS;

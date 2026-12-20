@@ -93,6 +93,8 @@ const Stage3D = lazy(fresh(() => import('./Stage3D.tsx').then((m) => ({ default:
 // The line builder is fetched with the rest of the heavy parts: the first screen stays light.
 const FloorPlan = lazy(fresh(() => import('./FloorPlan.tsx').then((m) => ({ default: m.FloorPlan }))));
 const Set3D = lazy(fresh(() => import('./Set3D.tsx').then((m) => ({ default: m.Set3D }))));
+// The first-time players' tour (and the 🎓 Tutorial button's).
+const Tutorial = lazy(fresh(() => import('./Tutorial.tsx').then((m) => ({ default: m.Tutorial }))));
 import { useSound } from './sound.ts';
 import { PAYOUT, recommend, reviewRun, shutdownLines, type Cause, type RunReview } from '../factory/review.ts';
 import { betName, colourOf, settle, spinWheel, SPINS_PER_HOLIDAY, type Bet } from '../factory/roulette.ts';
@@ -694,6 +696,9 @@ export function FactoryView({ active }: { active: boolean }) {
 
   return (
     <section className="view factory" hidden={!active}>
+      <Suspense fallback={null}>
+        <Tutorial shown={active} runs={save.runs} />
+      </Suspense>
       {holidayAsk && run && (
         <HolidayPrompt
           bank={save.bank}
@@ -813,7 +818,7 @@ export function FactoryView({ active }: { active: boolean }) {
             <div className="workbench">
               <div className="dock-tabs" role="tablist" aria-label="Workbench">
                 {DOCK_TABS.map(([id, label]) => (
-                  <button key={id} role="tab" aria-selected={dock === id} className={dock === id ? 'on' : ''} onClick={() => openDock(id)}>
+                  <button key={id} role="tab" data-tour={`dock-${id}`} aria-selected={dock === id} className={dock === id ? 'on' : ''} onClick={() => openDock(id)}>
                     {label}
                     {id === 'report' && (reportNew || (offer.length > 0 && dock !== 'report')) && <span className="deal-dot" title={offer.length > 0 ? 'Pick an upgrade' : 'A new weekly report'} />}
                     {id === 'line' && Object.keys(issues).length > 0 && <span className="deal-dot warn" title="A station needs attention" />}
@@ -1189,7 +1194,7 @@ function Hud(p: {
       <Stat label="Sets shipped" value={String(p.totals.good + p.totals.reworked)} />
       <Stat label="Run capital" value={money(Math.max(0, p.totals.capital))} />
       <Stat label="Bank" value={money(p.bank)} />
-      <div className="gauge" title={`Shutdown at ${line.shutdownPct}%, warning at ${line.warnPct}%`}>
+      <div className="gauge" data-tour="fail" title={`Shutdown at ${line.shutdownPct}%, warning at ${line.warnPct}%`}>
         <span className="stat-label">
           Failure rate, last {LOOKBACK_LOTS} weeks {p.run.lotsDone < LOOKBACK_LOTS && <span className="muted">(warming up)</span>}
         </span>
@@ -1211,16 +1216,16 @@ function Hud(p: {
           ))}
         </div>
         <button onClick={p.onPause}>{p.paused ? '▶ Resume' : '⏸ Pause'}</button>
-        <button className={p.shopOpen ? 'on' : ''} onClick={p.onShop} title="Buy tools, stations, staff and materials, and change the build spec, while the line runs">
+        <button className={p.shopOpen ? 'on' : ''} data-tour="shop-btn" onClick={p.onShop} title="Buy tools, stations, staff and materials, and change the build spec, while the line runs">
           🛒 Shop &amp; build spec
         </button>
         <button onClick={p.onSound} aria-pressed={!p.sound} title="Mute or unmute all game sound (M)">
           {p.sound ? '🔊 Mute' : '🔇 Muted'}
         </button>
-        <button className="quiet" onClick={p.onStop}>
+        <button className="quiet" data-tour="stop" onClick={p.onStop}>
           ⏹ Stop run
         </button>
-        <label className="toggle">
+        <label className="toggle" data-tour="autoweek">
           <input type="checkbox" checked={p.autoWeek} onChange={p.onAutoWeek} /> Auto-continue weeks
         </label>
         {p.autoRestart !== undefined && (
@@ -1750,6 +1755,8 @@ interface ShopActions {
   option: (id: OptionId) => void;
   /** Goes to a station's machine in the line builder's inspector (where its Mk upgrade is). */
   showMachine: (id: StationId) => void;
+  /** Opens the Products tab (between runs only: there is none during a run). */
+  showProducts?: () => void;
 }
 
 type ShopTab = 'giga' | 'workshops' | 'improvements' | 'tests' | 'aids' | 'materials' | 'parts' | 'staff' | 'robots' | 'roulette';
@@ -1794,6 +1801,7 @@ function partsProps(save: Save, shop: ShopActions): PartsProps {
     onBuySlot: () => shop.buy('slot', 'line'),
     onBuy2: (kind, id) => shop.buy(kind, id),
     onChooseRival: (station, rival) => shop.chooseRival(station, rival),
+    onShowProducts: shop.showProducts,
     seen: save.seenModules,
     onSeen: (id) => shop.seen(id),
   };
@@ -1861,6 +1869,9 @@ function Between({ save, summary, onStart, shop: runShop, restarting, onAutoRest
       setTab('line');
       setFocus((f) => ({ id, n: (f?.n ?? 0) + 1, machine: true }));
     },
+    showProducts() {
+      setTab('products');
+    },
   };
   const plant = plantOf(save);
   const product = PRODUCT[save.product];
@@ -1924,7 +1935,7 @@ function Between({ save, summary, onStart, shop: runShop, restarting, onAutoRest
       )}
 
       <div className="start-row">
-        <button className="primary big" onClick={onStart}>
+        <button className="primary big" data-tour="go" onClick={onStart}>
           ▶ {summary ? 'Start next run' : 'Go'}
         </button>
         <span className="bank">
@@ -1953,7 +1964,7 @@ function Between({ save, summary, onStart, shop: runShop, restarting, onAutoRest
       <div className="workbench">
         <div className="dock-tabs" role="tablist" aria-label="Workbench">
           {tabs.map(([id, label]) => (
-            <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
+            <button key={id} role="tab" data-tour={`tab-${id}`} aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
               {label}
               {id === 'shop' && save.deals.length > 0 && <span className="deal-dot" title="Something is on sale" />}
             </button>

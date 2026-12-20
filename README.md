@@ -79,6 +79,14 @@ sets come out wrong, and you spend what you earn on a better line before bad qua
 The dark bar at the bottom of the screen is the **floor terminal**: press **show log** to watch every station step,
 every set stamped PASS, SCRAP or RETURNED, and each week's books scroll by.
 
+### The tutorial
+
+A first-time player gets a short tour (20 steps, skippable at any point). Each card points at the real button and
+waits for you to press it: Go, the 3D line, the failure gauge, the weekly report, the upgrade cards, how a run ends,
+then the line builder, parts, the shop and products between runs, and last the run review tab and the MES dashboard
+for statistics across all your runs. **🎓 Tutorial** at the top of the page starts it
+again.
+
 ### Build the line
 
 ![The line builder during a run: the line as a strip of slots, the parts bin under it, the inspector on the right](docs/screens/line-builder.png)
@@ -221,6 +229,8 @@ mil-spec sealed and autonomous magnetic. Each is harder to make and worth more.
   10 runs ($1,500), a plant boss 25 (smart LED set), a site boss 100 (tracked travel), a regional boss 500
   (mil-spec) and the big boss 1,000 (autonomous). A higher level can replace a lower one; a retired boss can be hired
   again. The boss stays through a shutdown.
+- **A part that needs a layer** (an MES, a SECS/GEM host, an ERP) wears a "needs ..." tag, and its inspector ends in
+  a **Get ... →** link that opens the part to buy or fit. Before one has unlocked, it says when the first one does.
 - **A choice locked behind a machine** (🔧 in the build spec, or a red machine chip in the shop) takes you to that
   machine in the line builder, with its upgrade lit and what the next Mk unlocks.
 - **Upgrade cards show their effects as chips**, green for what you gain and red for what it costs. Cards

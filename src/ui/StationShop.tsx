@@ -4,8 +4,9 @@
 
 import { STATION, type StationId } from '../factory/content.ts';
 import { moduleEffects, type CardEffect } from '../factory/floor.ts';
-import { TRAIT, fitsStation, withTrait, type ModuleId } from '../factory/modules.ts';
-import { MAX_COPIES, fitBlock, fittedCount, moduleUnlocks, nextTrait, partsOf, rivalUnlocks, slotsOf, weekFigures, type Owned } from '../factory/progress.ts';
+import { GROUP_LABEL, TRAIT, fitsStation, withTrait, type ModuleId } from '../factory/modules.ts';
+import { MAX_COPIES, fitBlock, fittedCount, moduleUnlocks, needMet, nextTrait, partsOf, rivalUnlocks, slotsOf, weekFigures, type Owned, type Supplier } from '../factory/progress.ts';
+import { NeedLink } from './Parts.tsx';
 import { RIVALS_OF, treeFor, type Rival, type RivalId } from '../factory/rivals.ts';
 import { rivalAt, socketsAt, placedOf, type Plant } from '../factory/sim.ts';
 
@@ -22,6 +23,8 @@ export interface StationShopProps {
   onFit: (uid: string, at: string) => void;
   onChooseRival: (station: StationId, rival: RivalId | null) => void;
   onPickPart: (id: ModuleId, uid?: string) => void;
+  /** Goes to the part that supplies a layer a part needs (an MES, a host...). */
+  onNeed: (s: Supplier) => void;
 }
 
 function Chips({ fx }: { fx: CardEffect[] }) {
@@ -203,6 +206,11 @@ export function StationShop({ sp, at }: { sp: StationShopProps; at: StationId })
                   {trait !== 'standard' && <span className={`trait t-${trait}`} title={TRAIT[trait].text}>{TRAIT[trait].icon} {TRAIT[trait].name}</span>}
                   <Chips fx={moduleEffects(withTrait(x, trait)).slice(0, 3)} />
                   {!blocked && <Delta before={plant} after={after} />}
+                  {x.needs && needMet(plant, x) === false && (
+                    <span className="need-row small">
+                      Needs {GROUP_LABEL[x.needs]} in the plant row: <NeedLink o={o} group={x.needs} onGo={sp.onNeed} price={(id) => sp.price('module', id)} />
+                    </span>
+                  )}
                   {blocked ? (
                     <span className="muted small">{blocked}</span>
                   ) : shelf ? (
