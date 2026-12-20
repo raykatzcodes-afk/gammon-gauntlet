@@ -27,7 +27,7 @@
 import {
   BASE, basePrice, CREW, ELECTRONICS_AREAS, EVENT, EVENT_CHANCE, EVENTS, GIGA, KAIZEN, KAIZEN_EVERY, KAIZENS, LOOKBACK_LOTS, MATERIAL, MATERIALS, MK_DEFECTS, MK_THROUGHPUT,
   OPTION, OPTIONS, POTTED_CLASSES, PRODUCT, ROBOTS, ROLES, SERVICE, SLOTS, TIER_PRICE, WORK_DAYS, STAFF, STANDARD, STATION, UPGRADES, WORKSHOPS, routeFor,
-  type Crew, type DefectClass, type EventId, type Fleet, type Giga, type GigaId, type KaizenId, type Levels, type Material, type MaterialId, type Mk, type OptionId, type PartOption, type Product, type ProductId, type SlotId, type Spec,
+  type Boss, type Crew, type DefectClass, type EventId, type Fleet, type Giga, type GigaId, type KaizenId, type Levels, type Material, type MaterialId, type Mk, type OptionId, type PartOption, type Product, type ProductId, type SlotId, type Spec,
   type Station, type StationId, type WorkshopId,
 } from './content.ts';
 import { pick, type Rng } from './rng.ts';
@@ -68,6 +68,8 @@ export interface Plant {
   chosen?: Partial<Record<StationId, RivalId>>;
   /** Upgrade paths bought, by station: one letter a level ('ab' = level 1 path a, level 2 path b). */
   tune?: Partial<Record<StationId, string>>;
+  /** The boss (content.ts BOSS_LEVELS): Auto-restart for the runs it has left. Stays when the plant shuts down. */
+  boss?: Boss;
 }
 
 /** A copy of a part the plant owns. */
@@ -87,6 +89,7 @@ function copyPlant(p: Plant): Plant {
     options: p.options ? [...p.options] : undefined, crew: { ...p.crew }, robots: { ...p.robots },
     parts: p.parts ? p.parts.map((x) => ({ ...x })) : undefined, slots: p.slots,
     rivals: p.rivals ? [...p.rivals] : undefined, chosen: p.chosen ? { ...p.chosen } : undefined, tune: p.tune ? { ...p.tune } : undefined,
+    boss: p.boss ? { ...p.boss } : undefined,
   };
 }
 

@@ -4,8 +4,8 @@
 // the local high-score table.
 
 import {
-  GIGA, MATERIAL_IDS, MAX_LEVEL, MAX_MK, OPTION, PRODUCT_IDS, ROBOTS, ROLES, SHOP_STATIONS, SLOTS, STAFF, STATION, UPGRADES, WORKSHOPS,
-  type Crew, type Fleet, type GigaId, type Levels, type MaterialId, type Mk, type OptionId, type ProductId, type Spec, type StationId, type UpgradeId,
+  BOSS_LEVELS, GIGA, MATERIAL_IDS, MAX_LEVEL, MAX_MK, OPTION, PRODUCT_IDS, ROBOTS, ROLES, SHOP_STATIONS, SLOTS, STAFF, STATION, UPGRADES, WORKSHOPS,
+  type Boss, type Crew, type Fleet, type GigaId, type Levels, type MaterialId, type Mk, type OptionId, type ProductId, type Spec, type StationId, type UpgradeId,
 } from '../factory/content.ts';
 import type { OwnedPart, Plant } from '../factory/sim.ts';
 import { listPrice, staffNeeded, type Deal } from '../factory/progress.ts';
@@ -62,6 +62,8 @@ export interface Save {
   tune: Partial<Record<StationId, string>>;
   /** Modules the player has seen in the bin since they unlocked (the rest wear a NEW tag). */
   seenModules: ModuleId[];
+  /** The boss: Auto-restart for the runs it has left (content.ts BOSS_LEVELS). */
+  boss?: Boss;
 }
 
 const KEY = 'gammon-gauntlet-save';
@@ -79,7 +81,7 @@ const BUYABLE = new Set(SHOP_STATIONS.map((s) => s.id));
 export const plantOf = (s: Save): Plant => ({
   product: s.product, levels: s.levels, installed: s.installed, mk: s.mk, workers: s.workers, materials: s.materials,
   giga: s.giga, options: s.options, crew: s.crew, robots: s.robots, parts: s.parts, slots: s.slots,
-  rivals: s.rivals, chosen: s.chosen, tune: s.tune,
+  rivals: s.rivals, chosen: s.chosen, tune: s.tune, boss: s.boss,
 });
 const isMaterial = (m: unknown): m is MaterialId => typeof m === 'string' && (MATERIAL_IDS as readonly string[]).includes(m);
 
@@ -150,8 +152,12 @@ export function loadSave(): Save {
     for (const [st, t] of Object.entries(isObj(raw.tune) ? raw.tune : {})) {
       if (st in STATION && typeof t === 'string' && /^[ab]{1,3}$/.test(t)) tune[st] = t;
     }
+    // The boss: a known level and the runs it has left (never more than that level's).
+    const rb = isObj(raw.boss) ? (raw.boss as Partial<Boss>) : null;
+    const lvl = rb && BOSS_LEVELS.find((b) => b.level === rb.level);
+    const boss = lvl && isCount(rb.runs) && rb.runs! <= lvl.runs ? { level: lvl.level, runs: rb.runs! } : undefined;
     const base = {
-      rivals, chosen, tune,
+      rivals, chosen, tune, boss,
       parts, slots, seenModules: strings(raw.seenModules).filter((x) => x in MODULE),
       crew, robots, known: strings(raw.known).filter((k) => k in OPTION || (MATERIAL_IDS as readonly string[]).includes(k)),
       bank: 0, levels, installed, products: [...new Set(products)], product, runs: 0, scores: [], autoPick: true, mk, workers, materials,

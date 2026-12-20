@@ -3718,6 +3718,15 @@ button.linkish {
   background: color-mix(in srgb, var(--accent) 10%, var(--panel));
   font-weight: 600;
 }
+.boss-levels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-top: 4px;
+}
+.boss-lock {
+  padding: 2px 6px;
+}
 .repo-link:hover {
   border-color: var(--accent);
   color: var(--accent);

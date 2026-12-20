@@ -6,7 +6,7 @@
 import { RIVAL, parseTune, treeFor } from '../factory/rivals.ts';
 import { CATEGORY, COMBOS, MODULE, TRAIT, type ModuleCategory, type TraitId } from '../factory/modules.ts';
 import {
-  CLASS_LABEL, DEFECT_LABEL, EVENT, GIGA, MATERIAL, OPTION, PRODUCT, ROBOT, ROLE, SLOTS, STATION, UPGRADE,
+  BOSS_LEVELS, CLASS_LABEL, DEFECT_LABEL, EVENT, GIGA, MATERIAL, OPTION, PRODUCT, ROBOT, ROLE, SLOTS, STATION, UPGRADE,
   type DefectClass, type EventId, type GigaId, type MaterialId, type ProductId, type RobotId, type RoleId, type UpgradeId,
 } from '../factory/content.ts';
 
@@ -101,10 +101,11 @@ const itemName = (kind: string, id: string): string =>
   : kind === 'slot' || kind === 'slots' ? 'Part capacity'
   : kind === 'rival' ? (RIVAL[id] ? `${RIVAL[id].name} (for ${station(RIVAL[id].of)})` : id)
   : kind === 'tune' ? tuneName(id)
+  : kind === 'boss' ? (BOSS_LEVELS[Number(id) - 1]?.name ?? `Boss ${id}`)
   : id;
 const KIND_NAME: Record<string, string> = {
   level: 'Improvements', station: 'Stations', mk: 'Machine tiers', crew: 'Crew', robot: 'Robots', material: 'Materials', option: 'Part options',
-  giga: 'Giga projects', product: 'Products', hire: 'Operators', workers: 'Operators', module: 'Parts', slot: 'Part capacity', rival: 'Rival stations', tune: 'Upgrade paths',
+  giga: 'Giga projects', product: 'Products', hire: 'Operators', workers: 'Operators', module: 'Parts', slot: 'Part capacity', rival: 'Rival stations', tune: 'Upgrade paths', boss: 'Bosses',
 };
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const OUTCOME_NAMES = ['Good first time', 'Reworked', 'Scrapped', 'Returned'];
@@ -375,6 +376,7 @@ export function buildSections(a: AnalyticsData): Section[] {
       { type: 'bars', title: 'Improvements plants had', sub: 'Share of runs with at least one level of each improvement', fmt: 'pct', whole: true, rows: owned('level') },
       { type: 'bars', title: 'Rival stations bought', sub: 'Share of runs whose plant owned each rival station (standing in its step or on the shelf)', fmt: 'pct', whole: true, rows: owned('rival') },
       { type: 'bars', title: 'Upgrade paths taken', sub: 'Share of runs with each station\u2019s upgrade paths, level by level', fmt: 'pct', whole: true, rows: owned('tune') },
+      { type: 'bars', title: 'Bosses on the plant', sub: 'Share of runs whose plant had a boss with runs left to restart, by level', fmt: 'pct', whole: true, rows: owned('boss') },
       { type: 'bars', title: 'Machines above Mk I', sub: 'Share of runs whose plant had upgraded each machine', fmt: 'pct', whole: true, rows: owned('mk') },
       { type: 'bars', title: 'Materials and parts qualified', sub: 'Share of runs that had each material or part option in stock', fmt: 'pct', whole: true, rows: top([...owned('material'), ...owned('option')], 12) },
       { type: 'bars', title: 'Products built', sub: 'Share of runs on each product', fmt: 'pct', whole: true, rows: owned('product') },

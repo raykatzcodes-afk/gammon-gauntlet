@@ -1101,9 +1101,37 @@ export const ROLES: readonly Role[] = [
     text: 'Walks the floor and looks after one machine a day, five a week, at no charge: repairs a breakdown first, otherwise services whichever machine is failing most (up to half its wear off; a machine is never serviced back to new).' },
   { id: 'hr', name: 'HR manager', plural: 'HR', icon: '🙅', wage: 18, hireBase: 900, perStations: 1000, max: 1,
     text: 'Keeps the company away from the roulette table: a company holiday pays everyone the $50 cash prize. No casino, and the line does not stop to ask.' },
-  { id: 'shareholder', name: 'Shareholder', plural: 'Shareholders', icon: '🎩', wage: 0, hireBase: 2_000_000, perStations: 1, max: 20, tier: 4, stays: true,
+  { id: 'shareholder', name: 'Shareholder', plural: 'Shareholders', icon: '🎩', wage: 0, hireBase: 250_000, perStations: 1, max: 20, tier: 2, stays: true,
     text: 'An owner, not an employee: unlocks Auto-restart (when a run ends the next one starts by itself, with the operators it needs hired and another shareholder bought if the bank covers it). Each one adds 5% to the run review\u2019s bonus. Shareholders stay when the plant shuts down.' },
 ];
+
+/**
+ * The boss: Auto-restart for a set number of runs, from the first product on (a shareholder's is without end, later
+ * and dearer). Hired at a level; each level opens with a product tier and runs that many runs by itself. When the
+ * runs are used up the boss retires, and one can be hired again. A higher level can be hired over a lower one.
+ */
+export interface BossLevel {
+  level: number;
+  name: string;
+  /** Runs the boss restarts by itself. */
+  runs: number;
+  price: number;
+  /** Product tier the plant must have tooled for. */
+  tier: number;
+}
+export const BOSS_LEVELS: readonly BossLevel[] = [
+  { level: 1, name: 'Shift boss', runs: 10, price: 1_500, tier: 0 },
+  { level: 2, name: 'Plant boss', runs: 25, price: 12_000, tier: 1 },
+  { level: 3, name: 'Site boss', runs: 100, price: 60_000, tier: 2 },
+  { level: 4, name: 'Regional boss', runs: 500, price: 300_000, tier: 3 },
+  { level: 5, name: 'Big boss', runs: 1000, price: 750_000, tier: 4 },
+];
+export const BOSS_ICON = '🕴️';
+/** The boss a plant has: its level and the runs it has left to restart. */
+export interface Boss {
+  level: number;
+  runs: number;
+}
 
 /** Each shareholder adds this share to the run review's bonus. */
 export const SHAREHOLDER_BONUS = 0.05;
