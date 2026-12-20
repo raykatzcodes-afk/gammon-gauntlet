@@ -3,6 +3,7 @@
 // sections of stat tiles and chart descriptions. No drawing here: Analytics.tsx
 // draws whatever this describes, and the tests count and check it.
 
+import { RIVAL, parseTune, treeFor } from '../factory/rivals.ts';
 import { CATEGORY, COMBOS, MODULE, TRAIT, type ModuleCategory, type TraitId } from '../factory/modules.ts';
 import {
   CLASS_LABEL, DEFECT_LABEL, EVENT, GIGA, MATERIAL, OPTION, PRODUCT, ROBOT, ROLE, SLOTS, STATION, UPGRADE,
@@ -76,6 +77,13 @@ export const fmt: Record<Fmt, (v: number) => string> = {
 };
 
 const station = (id: string) => STATION[id]?.name ?? id;
+/** 'CNC:ab' (a plant's paths) or 'CNC:2b' (a purchase) in words. */
+const tuneName = (id: string) => {
+  const [st, t] = id.split(':');
+  const one = parseTune(id);
+  if (one) { const l = treeFor(STATION[one.station])[one.level - 1]; return `${station(st)} Lv ${one.level}: ${l[one.path].name}`; }
+  return STATION[st] && t ? `${station(st)}: ${[...t].map((c, i) => treeFor(STATION[st])[i]?.[c as 'a' | 'b']?.name ?? c).join(' › ')}` : id;
+};
 const material = (id: string) => MATERIAL[id as MaterialId]?.name ?? id;
 const product = (id: string) => PRODUCT[id as ProductId]?.name ?? id;
 const cls = (id: string) => CLASS_LABEL[id as DefectClass] ?? id;
@@ -91,10 +99,12 @@ const itemName = (kind: string, id: string): string =>
   : kind === 'hire' || kind === 'workers' ? 'Operator'
   : kind === 'module' || kind === 'fitted' ? (MODULE[id]?.name ?? id)
   : kind === 'slot' || kind === 'slots' ? 'Part capacity'
+  : kind === 'rival' ? (RIVAL[id] ? `${RIVAL[id].name} (for ${station(RIVAL[id].of)})` : id)
+  : kind === 'tune' ? tuneName(id)
   : id;
 const KIND_NAME: Record<string, string> = {
   level: 'Improvements', station: 'Stations', mk: 'Machine tiers', crew: 'Crew', robot: 'Robots', material: 'Materials', option: 'Part options',
-  giga: 'Giga projects', product: 'Products', hire: 'Operators', workers: 'Operators', module: 'Parts', slot: 'Part capacity',
+  giga: 'Giga projects', product: 'Products', hire: 'Operators', workers: 'Operators', module: 'Parts', slot: 'Part capacity', rival: 'Rival stations', tune: 'Upgrade paths',
 };
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const OUTCOME_NAMES = ['Good first time', 'Reworked', 'Scrapped', 'Returned'];
@@ -363,6 +373,8 @@ export function buildSections(a: AnalyticsData): Section[] {
       { type: 'trend', kind: 'bars', title: 'Mid-run spending by week', sub: 'Dollars spent while the line ran, by week of the run', x: buyWeeks.map((w) => (n(w, 'week') >= 40 ? '40+' : String(n(w, 'week')))), xTitle: 'Week of the run', fmt: 'usd', series: [{ name: 'Spent', values: buyWeeks.map((w) => n(w, 'cost')) }] },
       { type: 'bars', title: 'Stations plants had installed', sub: 'Share of runs whose plant had each bought station', fmt: 'pct', whole: true, rows: owned('station') },
       { type: 'bars', title: 'Improvements plants had', sub: 'Share of runs with at least one level of each improvement', fmt: 'pct', whole: true, rows: owned('level') },
+      { type: 'bars', title: 'Rival stations bought', sub: 'Share of runs whose plant owned each rival station (standing in its step or on the shelf)', fmt: 'pct', whole: true, rows: owned('rival') },
+      { type: 'bars', title: 'Upgrade paths taken', sub: 'Share of runs with each station\u2019s upgrade paths, level by level', fmt: 'pct', whole: true, rows: owned('tune') },
       { type: 'bars', title: 'Machines above Mk I', sub: 'Share of runs whose plant had upgraded each machine', fmt: 'pct', whole: true, rows: owned('mk') },
       { type: 'bars', title: 'Materials and parts qualified', sub: 'Share of runs that had each material or part option in stock', fmt: 'pct', whole: true, rows: top([...owned('material'), ...owned('option')], 12) },
       { type: 'bars', title: 'Products built', sub: 'Share of runs on each product', fmt: 'pct', whole: true, rows: owned('product') },

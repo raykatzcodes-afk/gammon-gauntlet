@@ -4364,3 +4364,22 @@ button.mini {
     flex: none;
   }
 }
+/* Station inspector: which station stands here, its upgrade paths, the parts for it (StationShop.tsx). */
+.station-shop section { margin-top: 10px; }
+.station-shop h4 { margin: 0 0 4px; font-size: 0.82rem; }
+.station-shop ul, .station-shop ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.ss-rivals li, .ss-parts li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 4px 6px; border: 1px solid var(--slot-edge); border-radius: 6px; font-size: 0.76rem; }
+.ss-rivals li.on, .ss-path.on { border-color: var(--good); background: color-mix(in srgb, var(--good) 10%, transparent); }
+.ss-rivals li.locked, .ss-tree li.locked { opacity: 0.55; }
+.ss-name { font-weight: 700; }
+.ss-rivals li > .mini, .ss-rivals li > .tag, .ss-parts li > .mini { margin-left: auto; }
+.ss-tree li { display: grid; grid-template-columns: 34px 1fr 1fr; gap: 4px; align-items: stretch; }
+.ss-lvl { align-self: center; font-weight: 700; font-size: 0.74rem; color: var(--muted); }
+.ss-path { display: flex; flex-direction: column; gap: 2px; padding: 4px 6px; border: 1px solid var(--slot-edge); border-radius: 6px; font-size: 0.74rem; }
+.ss-path .mini { align-self: flex-start; }
+.chips-inline { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+.delta { font-size: 0.7rem; font-weight: 700; }
+.delta.up { color: var(--good); }
+.delta.down { color: var(--bad); }
+.tile .tune { font-size: 0.62rem; font-weight: 700; color: var(--accent, #c9a227); }
+@media (max-width: 700px) { .ss-tree li { grid-template-columns: 1fr; } }

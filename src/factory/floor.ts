@@ -4,7 +4,7 @@
 // No UI here: FloorPlan.tsx draws it, the tests check it.
 
 import {
-  AREA_LABEL, CLASS_LABEL, EVENT, KAIZEN, KAIZENS, MATERIAL, PRODUCT, STATION, STATIONS, UPGRADES, WORKSHOP,
+  AREA_LABEL, CLASS_LABEL, EVENT, KAIZEN, KAIZENS, MATERIAL, PRODUCT, STATION, STATIONS, UPGRADES, WORKSHOP, fitsTier,
   type DefectClass, type Kaizen, type KaizenId, type MaterialId, type ProductId, type Station, type StationId,
 } from './content.ts';
 import type { LineModule, ModuleFx } from './modules.ts';
@@ -24,10 +24,16 @@ export interface FloorSlot {
 }
 
 /** Every station of the product's line for this board material, in process order, with what state it is in. */
-export function floorSlots(product: ProductId, installed: readonly StationId[], stored: readonly StationId[], material: MaterialId = 'wood'): FloorSlot[] {
+export function floorSlots(
+  product: ProductId, installed: readonly StationId[], stored: readonly StationId[], material: MaterialId = 'wood',
+  /** Stations of a higher tier opened for this product by finished runs (progress.ts stationOpen). */
+  opened: readonly StationId[] = [],
+): FloorSlot[] {
   const tier = PRODUCT[product].tier;
   let step = 0;
-  return STATIONS.filter((s) => s.tier <= tier && (!s.materials || s.materials.includes(material))).map((station) => {
+  return STATIONS.filter(
+    (s) => (s.tier <= tier || (fitsTier(s, tier) && (opened.includes(s.id) || installed.includes(s.id) || stored.includes(s.id)))) && (!s.materials || s.materials.includes(material)),
+  ).map((station) => {
     const state: SlotState =
       station.price === undefined ? 'standard' : installed.includes(station.id) ? 'installed' : stored.includes(station.id) ? 'stored' : 'socket';
     const on = state === 'standard' || state === 'installed';
@@ -210,6 +216,7 @@ export function moduleEffects(x: ModuleFx & Partial<Pick<LineModule, 'group'>>):
   if (x.falseFails) out.push({ text: `Good sets failed here ${pctSigned(x.falseFails)}%`, good: x.falseFails < 1 });
   if (x.wear) out.push({ text: `Station wears ${Math.abs(Math.round((x.wear - 1) * 100))}% ${x.wear < 1 ? 'slower' : 'faster'}`, good: x.wear < 1 });
   if (x.partsCost) out.push({ text: `Parts here ${pctSigned(x.partsCost)}%`, good: x.partsCost < 1 });
+  if (x.aidMult) out.push({ text: `Its help ${pctSigned(x.aidMult)}%`, good: x.aidMult > 1 });
   out.push(...effectsOf(x));
   // What it carries: often the whole point of a host or an MES is the layer that can then go on top of it.
   const carries = { host: 'Lets an MES run on it', mes: 'Lets an ERP and BI run on it', erp: '', bi: '' } as const;

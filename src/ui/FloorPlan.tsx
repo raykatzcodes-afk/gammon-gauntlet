@@ -12,12 +12,13 @@
 //   on a touch screen                           no dragging: tap, and the inspector (scrolled to) has the buttons
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode, type RefObject } from 'react';
-import { AREA_LABEL, DEFECT_LABEL, MATERIALS, MAX_MK, OPTIONS, PRODUCT, type Area, type MaterialId, type ProductId, type Station, type StationId } from '../factory/content.ts';
-import { floorSlots, stationFacts, type FloorSlot } from '../factory/floor.ts';
+import { AREA_LABEL, DEFECT_LABEL, MATERIALS, MAX_MK, OPTIONS, PRODUCT, SHOP_STATIONS, type Area, type MaterialId, type ProductId, type Station, type StationId } from '../factory/content.ts';
+import { floorSlots, moduleEffects, stationFacts, type FloorSlot } from '../factory/floor.ts';
 import { isTouch, useNarrow } from './narrow.ts';
-import { placedOf, powerOf, type StationHealth } from '../factory/sim.ts';
+import { placedOf, powerOf, rivalAt, type StationHealth } from '../factory/sim.ts';
 import { MODULE, PLANT_ROW, type ModuleId } from '../factory/modules.ts';
-import { fitBlock, fittedCount, partsOf, placesFor, slotsOf, weekFigures } from '../factory/progress.ts';
+import { fitBlock, fittedCount, partsOf, placesFor, slotsOf, stationOpen, weekFigures } from '../factory/progress.ts';
+import { StationShop } from './StationShop.tsx';
 import { PartBin, PartInspector, Pips, PlantTile, SocketsBox, type PartFilter, type PartsProps } from './Parts.tsx';
 
 const ROMAN = ['', 'I', 'II', 'III'];
@@ -50,11 +51,19 @@ export interface FloorPlanProps {
   parts?: PartsProps;
 }
 
-type Filter = 'all' | 'test' | 'aid' | 'afford';
+type Filter = 'all' | 'process' | 'test' | 'aid' | 'afford';
 const KIND_MARK: Record<Station['kind'], string> = { process: '', test: 'TEST', aid: 'AID' };
+/** A process step you buy is marked STEP; one that comes with the product needs no mark. */
+const kindMark = (st: Station) => (st.kind === 'process' && st.price !== undefined ? 'STEP' : KIND_MARK[st.kind]);
 
 export function FloorPlan(p: FloorPlanProps) {
-  const slots = useMemo(() => floorSlots(p.product, p.installed, p.stored, p.material), [p.product, p.installed, p.stored, p.material]);
+  const owned = p.parts?.owned;
+  // Tests and aids of a higher tier that finished runs have opened for this product.
+  const opened = useMemo(
+    () => (owned ? SHOP_STATIONS.filter((s) => s.tier > PRODUCT[p.product].tier && stationOpen(owned, s)).map((s) => s.id) : []),
+    [owned, p.product],
+  );
+  const slots = useMemo(() => floorSlots(p.product, p.installed, p.stored, p.material, opened), [p.product, p.installed, p.stored, p.material, opened]);
   const onLine = useMemo(() => slots.filter((s) => s.step !== null).map((s) => s.station.id), [slots]);
   const bin = slots.filter((s) => s.state === 'socket' || s.state === 'stored');
   const narrow = useNarrow();
@@ -285,13 +294,13 @@ export function FloorPlan(p: FloorPlanProps) {
                 >
                   <span className="tile-top">
                     <span className="step">{on ? s.step : '+'}</span>
-                    {KIND_MARK[st.kind] && <span className="kind">{KIND_MARK[st.kind]}</span>}
+                    {kindMark(st) && <span className="kind">{kindMark(st)}</span>}
                     {on && p.health && <span className={`dot ${h?.level ?? 'ok'}`} aria-label={h?.issue ?? 'running normally'} />}
                   </span>
                   <span className="tile-icon" aria-hidden>
-                    {st.icon}
+                    {(plant && rivalAt(plant, st.id)?.icon) || st.icon}
                   </span>
-                  <span className="tile-name">{st.name}</span>
+                  <span className="tile-name">{(plant && rivalAt(plant, st.id)?.name) || st.name}</span>
                   <span className="tile-foot">
                     {s.state === 'socket' ? (
                       <span className={(cost(s) ?? Infinity) <= p.bank ? 'price' : 'price short'}>{money(cost(s) ?? st.price ?? 0)}</span>
@@ -300,6 +309,7 @@ export function FloorPlan(p: FloorPlanProps) {
                     ) : (
                       <>
                         {st.kind !== 'aid' && st.kind !== 'test' && <span className="mk">Mk {ROMAN[mk]}</span>}
+                        {plant?.tune?.[st.id] && <span className="tune" title="Upgrade paths bought">{plant.tune[st.id]!.toUpperCase().split('').join('·')}</span>}
                         {h && h.thisRun > 0 && <span className="hits" title={`${h.thisRun} ${st.kind === 'test' ? 'good sets failed' : 'defects'} this run`}>{h.thisRun}</span>}
                       </>
                     )}
@@ -348,6 +358,7 @@ export function FloorPlan(p: FloorPlanProps) {
             {(
               [
                 ['all', `All ${bin.length}`],
+                ['process', `Steps ${bin.filter((s) => s.station.kind === 'process').length}`],
                 ['test', `Tests ${bin.filter((s) => s.station.kind === 'test').length}`],
                 ['aid', `Aids ${bin.filter((s) => s.station.kind === 'aid').length}`],
                 ['afford', `Can place ${bin.filter(canPlace).length}`],
@@ -401,7 +412,7 @@ export function FloorPlan(p: FloorPlanProps) {
                   <span className="bc-text">
                     <b>{st.name}</b>
                     <span className="bc-sub">
-                      {KIND_MARK[st.kind]} · {AREA_LABEL[st.area]}
+                      {kindMark(st)} · {AREA_LABEL[st.area]}
                     </span>
                   </span>
                   <span className={`bc-price ${ok ? '' : 'short'}`}>{s.state === 'stored' ? 'stored' : money(c ?? st.price ?? 0)}</span>
@@ -441,15 +452,30 @@ export function FloorPlan(p: FloorPlanProps) {
           worth={plant && selected.state !== 'standard' ? stationWorth(plant, selected.station.id) : null}
           sockets={
             pp && selected.step !== null ? (
-              <SocketsBox
-                pp={pp}
-                at={selected.station.id}
-                onPick={pickPart}
-                onShowParts={() => {
-                  setDrawer('parts');
-                  setPartFilter({ ...partFilter, here: true, cat: 'all' });
-                }}
-              />
+              <>
+                <SocketsBox
+                  pp={pp}
+                  at={selected.station.id}
+                  onPick={pickPart}
+                  onShowParts={() => {
+                    setDrawer('parts');
+                    setPartFilter({ ...partFilter, here: true, cat: 'all' });
+                  }}
+                />
+                <StationShop
+                  at={selected.station.id}
+                  sp={{
+                    owned: pp.owned,
+                    bank: pp.bank,
+                    price: pp.price,
+                    onBuy: pp.onBuy2,
+                    onBuyPart: pp.onBuy,
+                    onFit: pp.onFit,
+                    onChooseRival: pp.onChooseRival,
+                    onPickPart: pickPart,
+                  }}
+                />
+              </>
             ) : null
           }
           boxRef={inspector}
@@ -503,6 +529,11 @@ function Inspector({ boxRef, machineAsked, slot, line, p, canPlace, cost, onPlac
         </span>
         <div>
           <h3>{st.name}</h3>
+          {p.parts && rivalAt(p.parts.owned.plant, st.id) && (
+            <span className="small">
+              Done by the {rivalAt(p.parts.owned.plant, st.id)!.icon} {rivalAt(p.parts.owned.plant, st.id)!.name}
+            </span>
+          )}
           <span className="ins-tags">
             <span className={`tagk ${st.kind}`}>{f.kind}</span>
             <span className="taga">{AREA_LABEL[st.area]}</span>
@@ -513,6 +544,15 @@ function Inspector({ boxRef, machineAsked, slot, line, p, canPlace, cost, onPlac
 
       <div className="ins-body">
         <p className="ins-does">{st.does}</p>
+        {st.fx && (
+          <p className="chips-inline">
+            {moduleEffects(st.fx).map((e) => (
+              <span key={e.text} className={`fx ${e.good ? 'good' : 'bad'}`}>
+                {e.text}
+              </span>
+            ))}
+          </p>
+        )}
         <p className="muted small">{f.role}</p>
 
         <div className="ins-actions">

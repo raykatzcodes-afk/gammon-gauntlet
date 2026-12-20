@@ -4,10 +4,11 @@
 import {
   CLASS_LABEL, DEALS, GIGA, GIGAS, MATERIAL, MATERIALS, RESTOCK, MAX_LEVEL, MAX_MK, OPTION, OPTIONS, PRODUCT, PRODUCTS, SHOP_STATIONS, SLOTS, STAFF, STATION,
   ROBOT, ROBOTS, ROLE, ROLES, UPGRADE, UPGRADES, WORKSHOP, WORKSHOP_OF, WORKSHOPS, hireCost, improvementCap, robotCost, roleCap, roleHireCost,
-  routeFor, upgradeCost,
+  routeFor, upgradeCost, RUN_OPEN, USE_TIER, type Station,
   type DefectClass, type GigaId, type RobotId, type RoleId, type Levels, type MaterialId, type OptionId, type ProductId, type StationId, type UpgradeId, type WorkshopId,
 } from './content.ts';
 import { coverage, defectRate, lineFor, mkOf, placedOf, socketsAt, staffNeed, type OwnedPart, type Plant } from './sim.ts';
+import { RIVAL, RIVALS, parseTune, treeFor, type Rival, type RivalId } from './rivals.ts';
 import { copyPrice, fitsStation, MAX_SLOTS, MODULE, MODULES, PLANT_ROW, START_SLOTS, slotCost, traitFor, type LineModule, type ModuleId, type TraitId } from './modules.ts';
 import type { Rng } from './rng.ts';
 
@@ -131,10 +132,12 @@ export type Purchase =
   | { kind: 'robot'; id: RobotId; cost: number }
   | { kind: 'module'; id: ModuleId; cost: number; at?: string }
   | { kind: 'slot'; id: 'line'; cost: number }
+  | { kind: 'rival'; id: RivalId; cost: number }
+  | { kind: 'tune'; id: string; cost: number }
   | { kind: 'hire'; id: 'worker'; cost: number };
 
 /** What can be bought while a run is going (it takes effect next week). Products and giga projects wait for the shutdown. */
-export const MID_RUN: readonly Purchase['kind'][] = ['level', 'station', 'mk', 'material', 'option', 'hire', 'crew', 'robot', 'module', 'slot'];
+export const MID_RUN: readonly Purchase['kind'][] = ['level', 'station', 'mk', 'material', 'option', 'hire', 'crew', 'robot', 'module', 'slot', 'rival', 'tune'];
 
 /** A shop item on sale until the next run ends. */
 export interface Deal {
@@ -147,6 +150,29 @@ export interface Deal {
 const restock = (o: Owned, id: string, price: number) => ((o.known ?? []).includes(id) ? Math.max(10, Math.round((price * RESTOCK) / 10) * 10) : price);
 
 const topTier = (o: Owned) => Math.max(...o.products.map((p) => PRODUCT[p].tier));
+
+/**
+ * A station is for sale once its tier of product is built; a test or aid of a higher tier with work on a lower
+ * product (USE_TIER) also opens after RUN_OPEN finished runs.
+ */
+export const stationOpen = (o: Owned, s: Station) =>
+  s.tier <= topTier(o) || (USE_TIER[s.id] <= topTier(o) && (o.runs ?? 0) >= RUN_OPEN[s.tier]);
+/** A rival is for sale once its step's product is built, enough runs are finished, and its step is on the line or in the shop. */
+export const rivalOpen = (o: Owned, x: Rival) => STATION[x.of].tier <= topTier(o) && (o.runs ?? 0) >= x.runs;
+/** Rivals for sale or owned, and how many more unlock later (and when the next does). */
+export function rivalUnlocks(o: Owned): { open: Rival[]; next: { runs: number; count: number } | null } {
+  const open = RIVALS.filter((x) => rivalOpen(o, x));
+  const shut = RIVALS.filter((x) => !rivalOpen(o, x) && STATION[x.of].tier <= topTier(o)).sort((a, b) => a.runs - b.runs);
+  return { open, next: shut.length ? { runs: shut[0].runs, count: shut.filter((x) => x.runs === shut[0].runs).length } : null };
+}
+/** Puts a rival the plant owns in its step, or (null) the standard station back. Null when it cannot. */
+export function chooseRival(plant: Plant, station: StationId, rival: RivalId | null): Plant | null {
+  if (rival !== null && (RIVAL[rival]?.of !== station || !(plant.rivals ?? []).includes(rival))) return null;
+  const chosen = { ...plant.chosen };
+  if (rival === null) delete chosen[station];
+  else chosen[station] = rival;
+  return { ...plant, chosen };
+}
 
 /** A line module is available once the plant has built its tier of product and finished enough runs. */
 export const unlocked = (o: Owned, x: LineModule) => topTier(o) >= x.unlock.tier && (o.runs ?? 0) >= x.unlock.runs;
@@ -258,10 +284,9 @@ export function weekFigures(plant: Plant, week = 1): { value: number; failPct: n
 }
 
 /** Where a headless line would put a new copy of a part: the place that leaves its week best, if better than now. */
-export function bestPlace(o: Owned, id: ModuleId): string | null {
+export function bestPlace(o: Owned, id: ModuleId, now = weekValue(o.plant)): string | null {
   const plant = o.plant;
   if (fittedCount(plant) >= slotsOf(plant)) return null;
-  const now = weekValue(plant);
   const uid = `${id}#new`;
   const probe: Plant = { ...plant, parts: [...partsOf(plant), { uid, id, trait: nextTrait(o, id) }] };
   let best: { at: string; v: number } | null = null;
@@ -291,7 +316,23 @@ export function listPrice(o: Owned, kind: Purchase['kind'], id: string): number 
     }
     case 'station': {
       const s = STATION[id];
-      return s?.price === undefined || s.tier > topTier(o) || plant.installed.includes(id) ? null : s.price;
+      return s?.price === undefined || !stationOpen(o, s) || plant.installed.includes(id) ? null : s.price;
+    }
+    case 'rival': {
+      const x = RIVAL[id];
+      if (!x || !rivalOpen(o, x) || (plant.rivals ?? []).includes(id)) return null;
+      return x.price;
+    }
+    case 'tune': {
+      const t = parseTune(id);
+      if (!t) return null;
+      const st = STATION[t.station];
+      // On the line: a standard step of the product (or lower), or a station bought and installed.
+      if (st.price === undefined ? st.tier > PRODUCT[plant.product].tier : !plant.installed.includes(st.id)) return null;
+      const cur = plant.tune?.[st.id] ?? '';
+      // The next level, or another path at a level already bought.
+      if (t.level > cur.length + 1 || cur[t.level - 1] === t.path) return null;
+      return treeFor(st)[t.level - 1]?.price ?? null;
     }
     case 'product': {
       const p = PRODUCT[id as ProductId];
@@ -382,6 +423,11 @@ function catalogue(o: Owned): Purchase[] {
   for (const r of ROLES) add('crew', r.id);
   for (const r of ROBOTS) add('robot', r.id);
   for (const x of MODULES) add('module', x.id);
+  for (const x of RIVALS) add('rival', x.id);
+  for (const st of routeFor(o.plant.product, o.plant.installed)) {
+    const cur = o.plant.tune?.[st.id] ?? '';
+    if (cur.length < 3) for (const c of ['a', 'b']) add('tune', `${st.id}:${cur.length + 1}${c}`);
+  }
   // More capacity is only worth it once the line carries all it can.
   if (fittedCount(o.plant) >= slotsOf(o.plant)) add('slot', 'line');
   return out;
@@ -429,7 +475,7 @@ export function nextPurchase(owned: Owned, bank: number): Purchase | null {
   let best: Purchase | null = null;
   const all = catalogue(owned);
   for (const p of all) {
-    if (p.kind === 'product' || p.kind === 'module') continue;
+    if (p.kind === 'product' || p.kind === 'module' || p.kind === 'rival' || p.kind === 'tune') continue;
     if (p.kind === 'level' && UPGRADE[p.id].tier > tier) continue;
     if (p.kind === 'station' && STATION[p.id].tier > tier) continue;
     if (p.kind === 'mk' && WORKSHOP[p.id].tier > tier) continue;
@@ -446,9 +492,17 @@ export function nextPurchase(owned: Owned, bank: number): Purchase | null {
   // Parts are trades: a line takes one only where it leaves its week better than now (F-038). Cheapest first, and only
   // ones cheaper than the best other buy, so the search stays short.
   const parts = all.filter((p) => p.kind === 'module' && p.cost <= bank && (!best || p.cost < best.cost)).sort((a, b) => a.cost - b.cost);
+  const now = weekValue(plant);
   for (const p of parts.slice(0, 12)) {
-    const at = bestPlace(owned, p.id);
+    const at = bestPlace(owned, p.id, now);
     if (at) return { ...p, at } as Purchase;
+  }
+  // Rivals and upgrade paths are trades too: only one that leaves the week better (cheapest first, a few at most).
+  const stationBuys = all.filter((p) => (p.kind === 'rival' || p.kind === 'tune') && p.cost <= bank && (!best || p.cost < best.cost)).sort((a, b) => a.cost - b.cost);
+  for (const p of stationBuys.slice(0, 4)) {
+    const after = applyPurchase(owned, p).plant;
+    if (p.kind === 'rival' && !routeFor(plant.product, plant.installed).some((x) => x.id === RIVAL[p.id].of)) continue;
+    if (weekValue(after) > now) return p;
   }
   return best;
 }
@@ -472,6 +526,12 @@ export function describe(p: Purchase, after: Owned): string {
       return `part ${MODULE[p.id].name}${got ? ` (${got.trait})` : ''} ${where}`;
     }
     case 'slot': return `capacity for part #${slotsOf(after.plant)}`;
+    case 'rival': return `rival station ${RIVAL[p.id].name} in place of ${STATION[RIVAL[p.id].of].name}`;
+    case 'tune': {
+      const t = parseTune(p.id)!;
+      const l = treeFor(STATION[t.station])[t.level - 1];
+      return `${STATION[t.station].name} level ${t.level}: ${l[t.path].name}`;
+    }
   }
 }
 
@@ -509,6 +569,17 @@ export function applyPurchase(owned: Owned, p: Purchase): Owned {
     }
     case 'slot':
       return { ...owned, plant: { ...plant, slots: slotsOf(plant) + 1 } };
+    case 'rival': {
+      // A rival bought goes straight into its step.
+      const x = RIVAL[p.id];
+      return { ...owned, plant: { ...plant, rivals: [...(plant.rivals ?? []), p.id], chosen: { ...plant.chosen, [x.of]: p.id } } };
+    }
+    case 'tune': {
+      const t = parseTune(p.id)!;
+      const cur = plant.tune?.[t.station] ?? '';
+      const next = cur.slice(0, t.level - 1) + t.path + cur.slice(t.level);
+      return { ...owned, plant: { ...plant, tune: { ...plant.tune, [t.station]: next } } };
+    }
   }
 }
 

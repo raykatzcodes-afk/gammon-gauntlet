@@ -11,6 +11,7 @@
 //   ...Ppm    a chance per million
 //   ...Cents  dollars times 100
 
+import { RIVALS, TUNES, tuneIds } from '../factory/rivals.ts';
 import {
   EVENTS, GIGAS, KAIZENS, MATERIAL_IDS, OPTIONS, PRODUCT_IDS, ROBOTS, ROLES, SLOTS, STATION, STATION_IDS, STATIONS, UPGRADES, STANDARD,
   type MaterialId, type ProductId, type StationId,
@@ -20,7 +21,7 @@ import { COMBOS, MAX_SLOTS, MODULE, MODULES, PLANT_ROW, TRAIT } from '../factory
 import type { RunReview } from '../factory/review.ts';
 
 /** module: a line module bought; fitted: one in a slot (qty = the slot, from 1); slots: the line's tool slots. */
-export const ITEM_KINDS = ['level', 'station', 'mk', 'crew', 'robot', 'material', 'option', 'giga', 'workers', 'module', 'fitted', 'slots'] as const;
+export const ITEM_KINDS = ['level', 'station', 'mk', 'crew', 'robot', 'material', 'option', 'giga', 'workers', 'module', 'fitted', 'slots', 'rival', 'tune'] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
 
 /** One thing the plant owns: an improvement level, a bought station, a machine tier, staff, a robot, a qualified material... */
@@ -111,7 +112,7 @@ export interface LotDetail {
   at: number;
 }
 
-export const PURCHASE_KINDS = ['level', 'station', 'product', 'mk', 'material', 'option', 'giga', 'crew', 'robot', 'hire', 'module', 'slot'] as const;
+export const PURCHASE_KINDS = ['level', 'station', 'product', 'mk', 'material', 'option', 'giga', 'crew', 'robot', 'hire', 'module', 'slot', 'rival', 'tune'] as const;
 
 export interface PurchaseMade {
   type: 'PURCHASE';
@@ -227,6 +228,9 @@ export function plantItems(run: Pick<FactoryRun, 'plant'>): PlantItem[] {
     add('fitted', id, on);
   }
   if (p.slots !== undefined) add('slots', 'line', p.slots);
+  // Rivals: 1 = owned, on the shelf; 2 = standing in its step. Upgrade paths: 'CNC:ab', qty = levels bought.
+  for (const id of p.rivals ?? []) add('rival', id, Object.values(p.chosen ?? {}).includes(id) ? 2 : 1);
+  for (const [id, t] of Object.entries(p.tune ?? {})) if (t) add('tune', `${id}:${t}`, t.length);
   return items.sort((a, b) => a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
 }
 
@@ -333,6 +337,9 @@ const ITEM_IDS: Record<ItemKind | 'product' | 'hire' | 'slot', Set<string>> = {
   fitted: MODULE_SET,
   slots: new Set(['line']),
   slot: new Set(['line']),
+  rival: new Set(RIVALS.map((x) => x.id)),
+  // A tune purchase is 'CNC:2b'; a plant item is the station with its paths as qty-less id 'CNC:ab'.
+  tune: new Set(STATIONS.flatMap((s) => [...tuneIds(s), ...TUNES.filter(Boolean).map((t) => `${s.id}:${t}`)])),
 };
 /** (Kaizens are not owned by the plant; listed so a new kind of id is noticed here.) */
 void KAIZENS;

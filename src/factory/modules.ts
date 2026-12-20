@@ -85,6 +85,8 @@ export interface ModuleFx extends Pick<Kaizen, 'cut' | 'detect' | 'classDetect' 
   upkeep?: number;
   /** Events that cannot start while it works. */
   shield?: EventId[];
+  /** An aid station's help, as a power: 1.3 = its cut on the stations it helps is 30% deeper (upgrade paths only). */
+  aidMult?: number;
 }
 
 export interface LineModule extends ModuleFx {

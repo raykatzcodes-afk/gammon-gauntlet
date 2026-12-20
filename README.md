@@ -96,6 +96,14 @@ the line**, the stations live, the shop, the build spec and the test bench.
   there, which tests further down the line can catch those faults (and which kinds reach customers because none
   does), what a test measures and its limits, the machine's three tiers with an upgrade button, its wear and
   defects this run with repair and service, and what else makes it better.
+- **Every station is a choice.** Its inspector lists, in this order:
+  - **which station stands in the step:** the standard one, or a rival (a waterjet for the CNC router, a master
+    carver, an AI vision fixture...). Rivals unlock with finished runs and swap in for nothing once bought.
+  - **its upgrades:** three levels with two paths each (Speed or Precision, Sensitive or Forgiving...).
+  - **the parts you can buy for it,** with **Buy & fit**.
+
+  Each option shows what it would do to week 10 of your line, in dollars and in failing sets. Faster stations add
+  2 sets a week at most: the line runs at the pace of its slowest step.
 - During a run a station you place stands on the 3D line at once; the sets go through it from next week.
 
 ### What happens to a set
@@ -230,12 +238,12 @@ The factory builds one of five products a run, each harder to make and worth mor
 | 🛡️ Mil-spec sealed set | 3 | Machined, hard-anodised IP67 case, gasket, potted electronics, secure element | $240 / $480 |
 | 🧲 Autonomous magnetic set | 4 | Magnetic checkers on an XY gantry, Hall sensors, dice camera, AI opponent | $450 / $900 |
 
-- The line is a catalogue of **104 stations** in process order (`src/factory/content.ts`), in eleven areas:
+- The line is a catalogue of **145 stations** in process order (`src/factory/content.ts`), in eleven areas:
   board shop, SMT/PCBA, smart board, tracker, rugged case, mechatronics, assembly, sealing, environmental lab,
   final test, pack & ship. A run's **route** is every station of its product's tier or lower that comes with
   the product or has been bought, and that suits the board's material: 15 stations for a bare walnut classic set
   (stock, kiln, glue-up, CNC, carving, sanding, point painting, finishing, checkers, dice, hardware, felt, assembly,
-  test, pack), up to about 100 for a fully equipped autonomous one.
+  test, pack), up to about 140 for a fully equipped autonomous one.
 - **Process** stations can give a set a defect of a **class** (SOLDER, RF, SEAL, MAGNET, AI...). **Test** stations
   catch only the classes they test for, and can false-fail a good set: pressure chamber, gasket compression,
   IP67, helium leak, RF test (frequency error, noise floor, TX power), Bluetooth, distance & relay, GNSS simulator,

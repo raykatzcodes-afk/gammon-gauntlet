@@ -15,6 +15,7 @@ import { GAINS, moduleEffects, type GainId } from '../factory/floor.ts';
 import { MAX_COPIES, fitBlock, fittedCount, moduleUnlocks, nextTrait, partsOf, placesFor, slotsOf, weekValue, type Owned } from '../factory/progress.ts';
 import { lineFor, placedOf, socketsAt, type OwnedPart, type Plant } from '../factory/sim.ts';
 import { PRODUCTS } from '../factory/content.ts';
+import type { RivalId } from '../factory/rivals.ts';
 
 const money = (n: number) => `$${Math.round(n).toLocaleString()}`;
 
@@ -27,13 +28,16 @@ export interface PartsProps {
   owned: Owned;
   bank: number;
   /** Price now (sales and the next copy's trait included), or null when it cannot be bought. */
-  price: (kind: 'module' | 'slot', id: string) => number | null;
+  price: (kind: 'module' | 'slot' | 'rival' | 'tune', id: string) => number | null;
   /** Buys a copy, fitted at `at` if it can go there (else on the shelf). */
   onBuy: (id: ModuleId, at?: string) => void;
   /** Fits an owned copy at a station or the plant row, or (null) puts it back on the shelf. */
   onFit: (uid: string, at: string | null) => void;
   onSwap: (out: string, inn: string) => void;
   onBuySlot: () => void;
+  /** Buys a rival station or an upgrade path. */
+  onBuy2: (kind: 'rival' | 'tune', id: string) => void;
+  onChooseRival: (station: StationId, rival: RivalId | null) => void;
   /** Parts looked at since they unlocked (the rest wear a NEW tag). */
   seen: readonly ModuleId[];
   onSeen: (id: ModuleId) => void;

@@ -72,6 +72,7 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-038 | Sim | With 8 more robots in the shop, the headless lines bought everything there was within 50 runs (F-003's test: "line 1: expected 0 to be greater than 0") | Fixed (on `feature/line-modules`) | `src/factory/sim.test.ts` F-003, `src/factory/modules.test.ts` F-038 |
 | F-039 | Content | Two of the 106 line modules had no cost on their card (`solar_roof`, `vibration_slab`), and the spreadsheet "host" no gain: no trade-off, so nothing to choose | Fixed (on `feature/line-modules`) | `src/factory/modules.test.ts` F-039 |
 | F-040 | Game design | Line modules sat in a strip of slots of their own and acted on the whole line: no part belonged to a station, so they did not fit the game's line of stations, and the parts bin was short of the 150 parts asked for | Fixed (on `feature/line-modules`) | `src/factory/modules.test.ts` F-040, F-039; `src/telemetry/runLog.test.ts` F-040 |
+| F-041 | Game design | Stations had no choices: each step had one fixed station, bought once, only process machines could be upgraded (straight Mk I-III), and a station of a higher tier could never stand on a lower product's line. Clicking a station did not show the parts that could be bought for it | Fixed (on `feature/line-modules`) | `src/factory/rivals.test.ts` F-041 |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -681,6 +682,38 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
 - **Fix:** the solar roof costs $12 a week (someone hoses the pigeons off it), the isolated slab slows the line 2%;
   a host's card says "Lets an MES run on it", an MES's "Lets an ERP and BI run on it". Not in the running log: it is
   content, checked by the test before it ships.
+
+### F-041: stations had no choices, and their parts were somewhere else
+- **Seen:** 2026-12-19, playtest by the user after F-040: "we need the same revamp to the stations now. I don't like how
+  there's a limit to the stations. Additionally when I click on a station I should see the parts I can purchase for it.
+  Increase the number of stations by 40 and add more options to upgrade." Asked which limit, they picked rival stations
+  to choose between and stations that unlock with runs; for upgrades, branching paths.
+- **Defect pinned:** a step of the line was one station, bought once and kept. Only the 24 process machines had
+  upgrades, a straight ladder (each Mk better than the last, so nothing to weigh). A test or aid of a higher tier could
+  never stand on a lower product's line even where it had work to do (a vibration table on a wooden set). The parts a
+  station could take were only in the parts drawer, not where the player clicked.
+- **Fix:**
+  - **Rival stations** (`src/factory/rivals.ts`, 41 of them): another way to do a step (a waterjet for the CNC router, a
+    master carver, an AI vision fixture...). A rival stands in the step's place, so its machine Mk, aids and parts
+    carry on, and changes only that step. Each gives something and costs something. Rivals unlock with finished runs,
+    and once bought they swap in and out for nothing.
+  - **Upgrade paths** for every station (tests and aids too): three levels, two paths a level (Speed or Precision,
+    Sensitive or Forgiving, Stronger or Leaner...), and switching a path means paying for its level again.
+  - **Whole sets:** a week makes whole sets, so speed is +1 set a week. Faster stations add **2 sets at most**
+    (`TAKT_CAP`, the line runs at its slowest step's pace).
+  - **41 more stations** (145 in all): 18 on the classic line. Process steps you can buy (a patina bench, gift wrap,
+    conformal coat, laser seam welding...) change the whole line through `Station.fx` (a dearer set, fewer returns, a
+    cut on the steps after them).
+  - **Unlocks by runs:** a higher test or aid with work on a lower product opens there after `RUN_OPEN` finished runs.
+  - **Station inspector:** clicking a station shows the station standing in the step and its rivals, the upgrade
+    paths, and the parts for it with Buy & fit. Each option shows what it does to week 10 of the line in dollars and
+    in failing sets.
+- **Balance check:** at week 10 of a bare classic line and a smart line, no rival or path is best everywhere. Speed
+  pays on the classic line, Precision on the smart line, and a deeper test almost everywhere. The first draft had
+  speed as +1-3% sets a week, which the rounding to whole sets ate; that is why speed is whole sets now.
+- **Tests:** `src/factory/rivals.test.ts` (10, F-041). They were written with the fix: before it there was no rival or
+  path for them to fail on.
+- **Seen live:** no detector. A missing choice is not something the running game shows.
 
 ### F-040: line modules did not fit the line of stations
 - **Seen:** 2026-12-19, playtest by the user: "build the line and line modules tabs need to be combined into one. I like

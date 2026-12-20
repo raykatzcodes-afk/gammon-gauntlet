@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { FactoryRun, simulateRun, type Plant } from './sim.ts';
 import { makeRng } from './rng.ts';
-import { MAX_LEVEL, SHOP_STATIONS, UPGRADES, WORKSHOPS, type Levels, type MaterialId, type Spec } from './content.ts';
+import { MAX_LEVEL, UPGRADES, WORKSHOPS, type Levels, type MaterialId, type Spec } from './content.ts';
 import type { RunEvent } from '../telemetry/events.ts';
 
 const CORE: readonly string[] = ['RUN_STARTED', 'LOT_COMPLETED', 'KAIZEN_PICKED', 'RUN_ENDED'];
@@ -47,8 +47,10 @@ describe('golden replays', () => {
   // The rest of the game, one golden each: a change to any of these systems shows up as a changed fingerprint.
   const mk2 = Object.fromEntries(WORKSHOPS.map((w) => [w.id, 2]));
   const FEW = [1, 42, 0xffffffff];
+  // The tier 0-1 tests the catalogue had when this replay was recorded (stations added later would change it).
+  const SMART_TESTS = ['MOIST', 'CMM', 'VISION', 'WEIGH', 'HINGE', 'LABELV', 'DROP', 'SPI', 'AOI', 'XRAY', 'ICT', 'FPROBE', 'BSCAN', 'BURNIN', 'CURRENT', 'LEDTEST', 'BTTEST', 'RFTEST', 'FINALQA'];
   const cases: [string, Parameters<typeof fingerprint>[1], Partial<Plant>, { material?: MaterialId; spec?: Spec }][] = [
-    ['a smart line with its tests, a crew and robots', {}, { product: 'smart', installed: SHOP_STATIONS.filter((st) => st.tier <= 1 && st.kind === 'test').map((st) => st.id), workers: 12, crew: { engineer: 2, manager: 1, technician: 1, inspector: 1 }, robots: { roomba: 2, agv: 1, cobot: 1 } }, {}],
+    ['a smart line with its tests, a crew and robots', {}, { product: 'smart', installed: SMART_TESTS, workers: 12, crew: { engineer: 2, manager: 1, technician: 1, inspector: 1 }, robots: { roomba: 2, agv: 1, cobot: 1 } }, {}],
     ['a polymer set with bought part options', {}, { mk: mk2, workers: 6, materials: ['wood', 'plastic'], options: ['pt_screen', 'ch_urea', 'fin_oil'] }, { material: 'plastic', spec: { points: 'pt_screen', checkers: 'ch_urea', finish: 'fin_oil' } }],
     ['a tracker line with giga projects', {}, { product: 'tracker', mk: mk2, workers: 16, giga: ['sawmill', 'second_shift', 'academy', 'warehouse'] }, {}],
     ['a short-handed mil-spec line', {}, { product: 'milspec', workers: 5 }, {}],

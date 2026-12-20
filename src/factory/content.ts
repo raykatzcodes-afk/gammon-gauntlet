@@ -12,6 +12,8 @@
 
 // ---- products ----------------------------------------------------------------
 
+import type { ModuleFx } from './modules.ts';
+
 export type ProductId = 'classic' | 'smart' | 'tracker' | 'milspec' | 'autonomous';
 
 export interface Product {
@@ -129,6 +131,8 @@ export interface Station {
   parts?: string;
   /** Only on the route when the board is made of one of these (absent = every material). */
   materials?: readonly MaterialId[];
+  /** What it does for the whole line while it is on it (a process step you buy: a dearer set, fewer returns, cuts elsewhere). */
+  fx?: ModuleFx;
 }
 
 type Defs = [code: string, label: string, cls: DefectClass][];
@@ -141,6 +145,8 @@ export const TIER_PRICE = [1, 3, 10, 30, 150] as const;
 
 const proc = (id: string, name: string, icon: string, area: Area, tier: number, baseDefect: number, does: string, defs: Defs, extra: Partial<Station> = {}): Station => ({
   id, name, icon, area, tier, kind: 'process', does, baseDefect, defects: defs.map(([code, label, cls]) => ({ code, label, cls })), ...extra,
+  // A process step you buy (one that does not come with the product) is priced like any station.
+  price: extra.price === undefined ? undefined : extra.price * TIER_PRICE[tier],
 });
 
 const r = (name: string, unit: string, lo: number | null, hi: number | null, nom: number, sd: number, dp = 1): Reading => ({ name, unit, lo, hi, nom, sd, dp });
@@ -165,6 +171,9 @@ export const STATIONS: readonly Station[] = [
   test('MOIST', 'Moisture meter', '💧', 'WOOD', 0, 500, 'Pin-meter every blank: kiln-dried stock only', { WOOD: 0.55 },
     [r('Moisture', '%', 6, 9, 7.5, 0.5)], 0.003),
   // The stock becomes a board blank a different way for each material.
+  test('GRADE', 'Lumber grading camera', '🪵', 'WOOD', 0, 600, 'A camera grades every board for knots, checks and sapwood before it is cut', { WOOD: 0.5 },
+    [r('Knots', '', null, 3, 0.8, 0.7, 0), r('Grade', '', 2, null, 2.6, 0.3)], 0.006),
+  aid('ACCLIM', 'Acclimatisation store', '🌡️', 'WOOD', 0, 700, 'Boards rest a week at shop humidity before anyone cuts them', ['KILN', 'GLUE', 'CNC'], 0.75),
   proc('KILN', 'Kiln drying', '🔥', 'WOOD', 0, 0.004, 'Dry the walnut to 7% moisture', [['CASE_HARDEN', 'Case-hardened board', 'WOOD']],
     { cost: 0.4, parts: 'kiln energy', materials: ['wood', 'bamboo', 'mahogany'] }),
   proc('GLUE', 'Panel glue-up', '🪢', 'WOOD', 0, 0.005, 'Edge-glue and clamp the board panels', [['GLUE_LINE', 'Open glue line', 'WOOD']],
@@ -179,27 +188,41 @@ export const STATIONS: readonly Station[] = [
     ['FISSURE', 'Hidden fissure', 'WOOD'], ['SLAB_CHIP', 'Chipped slab', 'FINISH']], { cost: 6, parts: 'diamond wire, lapping grit', materials: ['gemstone'] }),
   proc('LAYUP', 'Prepreg layup', '🧵', 'WOOD', 0, 0.012, 'Lay up the carbon prepreg plies and cure them under vacuum', [
     ['DELAMINATION', 'Delaminated plies', 'WOOD'], ['RESIN_STARVED', 'Dry, resin-starved patch', 'FINISH']], { cost: 5, parts: 'vacuum bags, release film, cure energy', materials: ['carbon'] }),
+  proc('PLANE', 'Planer & jointer', '🪓', 'WOOD', 0, 0.004, 'Face, joint and thickness every panel before it reaches the router: the router no longer fights a bowed board', [
+    ['SNIPE', 'Planer snipe', 'DIM']], { price: 900, cost: 0.2, parts: 'planer knives', fx: { cut: [{ stations: ['CNC', 'CARVE'], mult: 0.7 }] } }),
+  aid('DUST', 'Dust extraction', '🌪️', 'WOOD', 0, 800, 'Ducted extraction at every machine: no dust in the finish, no cough in the shop', ['CNC', 'CARVE', 'SAND', 'FINISH'], 0.82),
   proc('CNC', 'CNC routing', '⚙️', 'WOOD', 0, 0.02, 'Mill the board panels, the playing field and the hinge pockets', [
     ['OUT_OF_TOLERANCE', 'Out of tolerance', 'DIM'], ['TOOL_CHATTER', 'Tool chatter', 'FINISH']], { cost: 0.3, parts: 'cutters' }),
   test('CMM', 'Coordinate measuring machine', '📐', 'WOOD', 0, 1200, 'Probe flatness, pocket depth and hinge bores', { DIM: 0.75 },
     [r('Flatness', 'mm', null, 0.3, 0.12, 0.05, 2), r('Pocket depth', 'mm', 5.9, 6.1, 6, 0.03, 2)], 0.004),
   proc('CARVE', 'Carving', '🪚', 'WOOD', 0, 0.024, 'Carve the 24 points and set the contrasting inlay', [
     ['INLAY_GAP', 'Inlay gap', 'FINISH'], ['TEAR_OUT', 'Tear-out', 'WOOD']], { cost: 0.9, parts: 'inlay veneer' }),
+  test('INLAYV', 'Laser inlay gauge', '📏', 'WOOD', 0, 900, 'A laser profile scans every inlay line for gaps and lifts', { FINISH: 0.35, DIM: 0.35 },
+    [r('Inlay gap', 'mm', null, 0.15, 0.05, 0.03, 2)], 0.005),
   proc('SAND', 'Sanding', '🧽', 'WOOD', 0, 0.004, 'Sand to 320 grit and tack off the dust', [['SAND_THROUGH', 'Sanded through the veneer', 'FINISH']],
     { cost: 0.3, parts: 'abrasives', materials: ['wood', 'bamboo', 'mahogany', 'metal', 'gemstone', 'carbon'] }),
   proc('PAINT', 'Point painting', '🖌️', 'WOOD', 0, 0.006, 'Mask and spray the 24 points in two colours', [
     ['PAINT_BLEED', 'Paint bled under the mask', 'FINISH'], ['WRONG_COLOUR', 'Points in the wrong colour', 'FINISH']], { cost: 0.8, parts: 'paint, masking film' }),
   aid('CLEANRM', 'Clean spray room', '🌬️', 'WOOD', 0, 900, 'Filtered, positive-pressure booth for finishing', ['FINISH', 'PAINT'], 0.6),
+  aid('CURE', 'Climate cure room', '🌡️', 'WOOD', 0, 1000, 'Lacquer cures at 21 °C and 45% humidity, whatever the weather does', ['FINISH', 'PAINT'], 0.7),
   proc('FINISH', 'Finishing', '🎨', 'WOOD', 0, 0.016, 'Stain and lacquer the board (anodise or polish for metal and stone)', [
     ['FINISH_RUN', 'Lacquer run', 'FINISH'], ['DUST_NIB', 'Dust in finish', 'FINISH']], { cost: 1.2, parts: 'stain, lacquer' }),
+  proc('PATINA', 'Hand patina & burnish', '🧴', 'WOOD', 0, 0.006, 'A finisher rubs in a patina and burnishes the edges by hand: an heirloom look buyers pay for', [
+    ['PATINA_BLOTCH', 'Blotchy patina', 'FINISH']], { price: 1400, cost: 0.8, parts: 'patina, wax, cloths', fx: { marginMult: 1.04, lotMult: 0.98 } }),
+  proc('BRAND', 'Hot-stamp branding', '🔥', 'WOOD', 0, 0.004, 'A heated brass die stamps the maker\u2019s mark inside the lid', [
+    ['BRAND_SMEAR', 'Smeared brand', 'FINISH']], { price: 1100, cost: 0.2, parts: 'die heat', fx: { marginMult: 1.02 } }),
   test('VISION', 'Finish vision system', '📷', 'WOOD', 0, 1500, 'Line-scan camera grades the lacquer and the inlay', { FINISH: 0.7, WOOD: 0.3 },
     [r('Gloss', 'GU', 80, null, 88, 2.5, 0), r('Blemishes', '', null, 2, 0.4, 0.5, 0)], 0.006),
 
   // The pieces and the hardware, made or bought in alongside the board.
+  test('GLOSS', 'Gloss & adhesion check', '✨', 'WOOD', 0, 700, 'Gloss meter on every board, cross-hatch tape test on a sample', { FINISH: 0.45 },
+    [r('Gloss', 'GU', 80, null, 88, 3, 0), r('Adhesion', 'class', null, 1, 0.3, 0.4, 0)], 0.004),
   proc('CHECKERS', 'Checker moulding', '⚪', 'WOOD', 0, 0.006, 'Mould and polish the 30 checkers in two colours', [
     ['CHIPPED_CHECKER', 'Chipped checker', 'FINISH'], ['CHECKER_SHORT', 'Checker set short', 'COUNT']], { cost: 2.4, parts: '30 checkers' }),
   proc('DICE', 'Dice & cube', '🎲', 'WOOD', 0, 0.004, 'Tumble the 4 dice and the doubling cube, fill the pips', [
     ['LOADED_DIE', 'Unbalanced die', 'DIM'], ['PIP_MISS', 'Pip not filled', 'FINISH']], { cost: 0.9, parts: '4 dice, doubling cube' }),
+  test('DICEBAL', 'Dice float test', '🧂', 'WOOD', 0, 600, 'Every die floats in salt water and is spun: a loaded die always shows the same face', { DIM: 0.35 },
+    [r('Bias', '%', null, 2, 0.6, 0.5)], 0.003),
   proc('FASTEN', 'Hardware kitting', '🔩', 'WOOD', 0, 0.004, 'Kit the hinges, latch and 8 brass screws for each set', [
     ['WRONG_SCREW', 'Wrong screw in the kit', 'MECH'], ['LATCH_MISSING', 'Latch missing from the kit', 'COUNT']], { cost: 1.6, parts: 'hinges, latch, screws' }),
   proc('FELT', 'Felt & cups', '🟩', 'WOOD', 0, 0.004, 'Line the case with felt and make the 2 dice cups', [
@@ -210,10 +233,12 @@ export const STATIONS: readonly Station[] = [
   aid('DRYBOX', 'MSL dry cabinets', '🗄️', 'PCBA', 1, 1000, 'Moisture-sensitive parts stored at <5% RH', ['KIT', 'REFLOW'], 0.7),
   proc('KIT', 'Kitting', '🧾', 'PCBA', 1, 0.003, 'Kit reels and trays for the build, verify part numbers', [
     ['WRONG_REEL', 'Wrong reel loaded', 'COMP'], ['MSL_EXPOSED', 'Moisture-exposed part', 'SOLDER']]),
+  aid('STENCILC', 'Automatic stencil cleaner', '🧻', 'PCBA', 1, 1000, 'Wipes and vacuums the stencil every few prints: no clogged apertures', ['PASTE'], 0.7),
   proc('PASTE', 'Solder paste print', '🖨️', 'PCBA', 1, 0.006, 'Stencil-print lead-free paste onto the panel', [
     ['INSUFFICIENT_PASTE', 'Insufficient paste', 'SOLDER'], ['PASTE_BRIDGE', 'Paste bridge', 'SOLDER']], { cost: 0.3, parts: 'solder paste' }),
   test('SPI', '3D solder paste inspection', '🔍', 'PCBA', 1, 2500, 'Measure paste height and volume on every pad', { SOLDER: 0.55 },
     [r('Paste height', 'µm', 100, 160, 128, 8, 0), r('Volume', '%', 70, 130, 101, 7, 0)]),
+  aid('BAKE', 'Board pre-bake oven', '🍞', 'PCBA', 1, 1200, 'Bakes the moisture out of boards and parts before they meet the reflow oven', ['PNP', 'REFLOW'], 0.8),
   proc('PNP', 'Pick and place', '🤖', 'PCBA', 1, 0.005, 'Place the MCU, the BLE radio and 24 LED drivers', [
     ['MISSING_PART', 'Missing part', 'COMP'], ['REVERSED_POLARITY', 'Reversed polarity', 'COMP']], { cost: 6, parts: 'MCU, BLE radio, LED drivers' }),
   aid('N2', 'Nitrogen reflow', '🫧', 'PCBA', 1, 3000, 'N₂ atmosphere in the oven: shinier, stronger joints', ['REFLOW'], 0.5),
@@ -225,6 +250,8 @@ export const STATIONS: readonly Station[] = [
     [r('BGA voiding', '%', null, 25, 9, 4, 0)]),
   proc('THT', 'Selective solder', '♨️', 'PCBA', 1, 0.003, 'Solder the USB-C, battery connector and buzzer', [
     ['DRY_JOINT', 'Dry joint', 'SOLDER'], ['SOLDER_BALL', 'Solder ball short', 'ELEC']], { cost: 1, parts: 'USB-C, connectors, buzzer' }),
+  test('ROSE', 'Ionic cleanliness tester', '🧼', 'PCBA', 1, 1600, 'Washes a sample board and measures the flux left on it (ROSE)', { SOLDER: 0.25, ELEC: 0.3 },
+    [r('Contamination', 'µg/cm²', null, 1.56, 0.7, 0.25, 2)], 0.004),
   proc('DEPANEL', 'Depanel router', '✂️', 'PCBA', 1, 0.002, 'Route the boards out of the panel', [['MLCC_CRACK', 'Cracked capacitor', 'ELEC']]),
   test('ICT', 'In-circuit test', '🛏️', 'PCBA', 1, 4000, 'Bed of nails: every net, resistor and capacitor', { ELEC: 0.7, COMP: 0.6, SOLDER: 0.3 },
     [r('Shorts', '', null, 0, 0, 0, 0), r('Opens', '', null, 0, 0, 0, 0)]),
@@ -232,8 +259,13 @@ export const STATIONS: readonly Station[] = [
     [r('Nets probed', '', 412, null, 412, 0, 0)]),
   test('BSCAN', 'Boundary scan', '🔗', 'PCBA', 1, 1500, 'JTAG chain test of the MCU and radio pins', { ELEC: 0.3, FW: 0.25 },
     [r('Chain length', 'bits', 1234, 1234, 1234, 0, 0)], 0.003),
+  aid('FWSIGN', 'Firmware signing HSM', '🔏', 'PCBA', 1, 1600, 'Every image signed in a hardware security module: no unsigned build reaches a board', ['FLASH'], 0.6),
+  proc('CONFORM', 'Conformal coating', '🛡️', 'PCBA', 1, 0.004, 'Spray a thin acrylic coat on the board: damp and dust in the field stop shorting it', [
+    ['COAT_VOID', 'Coating void', 'COAT']], { price: 2200, cost: 0.5, parts: 'acrylic coating', fx: { returnMult: 0.93 } }),
   proc('FLASH', 'Flash & serialise', '💾', 'PCBA', 1, 0.0025, 'Program firmware, serial number and BLE keys', [
     ['BAD_IMAGE', 'Bad firmware image', 'FW'], ['DUP_SERIAL', 'Duplicate serial', 'FW']], { cost: 0.1, parts: 'licence' }),
+  test('HIPOT', 'Hipot tester', '⚡', 'PCBA', 1, 1800, 'High voltage between every net and the case: a weak insulation gap arcs here, not in a living room', { ELEC: 0.5 },
+    [r('Leakage', 'µA', null, 500, 120, 60, 0)], 0.004),
   test('FCT', 'Functional test', '🧪', 'PCBA', 1, undefined, 'Power rails, LEDs, buttons and the radio wake up', { ELEC: 0.5, FW: 0.5, COMP: 0.3, LED: 0.3 },
     [r('3V3 rail', 'V', 3.2, 3.4, 3.3, 0.02, 2), r('Boot', 'ms', null, 400, 210, 30, 0)]),
   test('BURNIN', 'Burn-in rack', '🌡️', 'PCBA', 1, 5000, '8 hours powered at 55 °C to shake out infant failures', { ELEC: 0.4, BATT: 0.35, LED: 0.25, SOLDER: 0.2 },
@@ -244,6 +276,8 @@ export const STATIONS: readonly Station[] = [
   // Smart board: the electronics go into the board.
   proc('LEDBAR', 'LED light pipes', '💡', 'SMART', 1, 0.004, 'Fit light pipes under the 24 points and the bar', [
     ['LED_DEAD', 'Dead LED', 'LED'], ['PIPE_MISALIGN', 'Light pipe misaligned', 'LED']], { cost: 3, parts: '24 LEDs, light pipes' }),
+  proc('LEDCAL', 'LED colour calibration', '🌈', 'SMART', 1, 0.004, 'Measure every LED with a spectrometer and store its correction: all 24 points the same white', [
+    ['CAL_DRIFT', 'Calibration off', 'LED']], { price: 1500, cost: 0.3, parts: 'spectrometer time', fx: { marginMult: 1.03 } }),
   test('LEDTEST', 'LED spectrometer', '🌈', 'SMART', 1, 1500, 'Colour and brightness of every point', { LED: 0.8 },
     [r('Brightness', 'cd/m²', 180, 260, 220, 12, 0), r('Colour Δu′v′', '', null, 0.007, 0.003, 0.0012, 4)]),
   proc('HARNESS', 'Wire harness', '🔌', 'SMART', 1, 0.003, 'Route the harness, USB-C port and hinge flex cable', [
@@ -256,18 +290,31 @@ export const STATIONS: readonly Station[] = [
     [r('Freq error', 'kHz', -150, 150, 0, 35, 0), r('Noise floor', 'dBm', null, -90, -97, 2, 0), r('TX power', 'dBm', 0, 8, 4, 0.8)]),
 
   // Tracker.
+  test('ANECH', 'Shielded RF box', '📦', 'SMART', 1, 2500, 'A small anechoic box: radio measured without the Wi-Fi of the whole building', { BT: 0.4, RF: 0.35 },
+    [r('TX power', 'dBm', -2, 4, 1, 0.8)], 0.005),
+  test('APPQA', 'App pairing robot', '📱', 'SMART', 1, 1400, 'A robot finger taps through pairing and a game on three phones', { BT: 0.45, FW: 0.35 },
+    [r('Pair time', 's', null, 8, 3.5, 1.2)], 0.006),
+  aid('IONBAR', 'Ionised air bars', '🌬️', 'TRACK', 2, 1500, 'Ionisers over the tracker benches: static never builds up', ['BATT', 'GNSSMOD', 'SIM'], 0.75),
   proc('BATT', 'Battery pack', '🔋', 'TRACK', 2, 0.004, 'Spot-weld the cells, fit the BMS and fuel gauge', [
     ['WEAK_WELD', 'Weak cell weld', 'BATT'], ['CELL_IMBALANCE', 'Cell imbalance', 'BATT']], { cost: 7, parts: 'cells, BMS' }),
   proc('GNSSMOD', 'GNSS + LTE module', '🛰️', 'TRACK', 2, 0.004, 'Fit the GNSS/LTE-M module and the patch antenna', [
     ['ANT_DETUNED', 'Antenna detuned', 'GNSS'], ['UFL_UNSEATED', 'U.FL not seated', 'RF']], { cost: 14, parts: 'GNSS/LTE-M module, patch antenna' }),
   proc('SIM', 'eSIM provisioning', '📇', 'TRACK', 2, 0.003, 'Download the eSIM profile, register on the network', [['PROVISION_FAIL', 'eSIM not provisioned', 'NET']], { cost: 1.5, parts: 'eSIM profile' }),
   proc('TRKFW', 'Tracker firmware', '🗺️', 'TRACK', 2, 0.0025, 'Load geofence and tamper-alert firmware', [['GEOFENCE_BUG', 'Geofence firmware bug', 'FW']]),
+  test('CELLGR', 'Cell grading & matching', '🔋', 'TRACK', 2, 1600, 'Every cell sorted by capacity and resistance, packs built from matched cells', { BATT: 0.55 },
+    [r('Capacity', 'mAh', 2400, null, 2550, 40, 0)], 0.004),
+  proc('FORM', 'Battery formation', '🔄', 'TRACK', 2, 0.004, 'Charge and discharge every pack twice before it ships: weak packs die here, not in a customer\u2019s bag', [
+    ['FORM_FAIL', 'Pack failed formation', 'BATT']], { price: 2000, cost: 0.6, parts: 'formation energy', fx: { returnMult: 0.95, lotMult: 0.99 } }),
   test('BATTEST', 'Battery test', '🪫', 'TRACK', 2, 3000, 'Charge, discharge and fuel-gauge accuracy', { BATT: 0.8 },
     [r('Capacity', 'mAh', 3200, null, 3420, 60, 0), r('Gauge error', '%', -3, 3, 0, 0.8)]),
   test('GNSSTEST', 'GNSS simulator', '🌐', 'TRACK', 2, 5000, 'Simulated sky: time to first fix and C/N0', { GNSS: 0.8 },
     [r('TTFF', 's', null, 35, 24, 4, 0), r('C/N0', 'dB-Hz', 38, null, 43, 1.5, 0)]),
+  test('SKYSIM', 'Rooftop sky test', '🛰️', 'TRACK', 2, 2200, 'Real satellites, from a rack on the roof: catches what a simulator forgives', { GNSS: 0.45 },
+    [r('Time to fix', 's', null, 45, 28, 7, 0)], 0.007),
   test('LTETEST', 'LTE-M attach test', '📦', 'TRACK', 2, 3500, 'Shielded box with a network emulator: attach and send a fix', { NET: 0.8, RF: 0.3 },
     [r('Attach', 's', null, 20, 8, 2.5, 0), r('RSRP', 'dBm', -110, null, -88, 4, 0)]),
+  test('NETSIM', 'Network emulator', '📶', 'TRACK', 2, 2000, 'Plays back the worst cell coverage on record: a basement, a train, a ferry', { NET: 0.5 },
+    [r('Attach time', 's', null, 30, 12, 5, 0)], 0.005),
   test('RANGE', 'Distance & relay test', '📏', 'TRACK', 2, 4000, 'Outdoor range: link at distance, then relay through two sets', { RF: 0.5, BT: 0.5, NET: 0.35, GNSS: 0.2 },
     [r('Range', 'm', 80, null, 112, 10, 0), r('Relay hops', '', 2, null, 2, 0, 0), r('Relay latency', 'ms', null, 250, 140, 25, 0)]),
   test('OTA', 'OTA anechoic chamber', '🔇', 'TRACK', 2, 9000, 'Radiated TRP and TIS in a shielded chamber', { RF: 0.85, GNSS: 0.5, BT: 0.4 },
@@ -278,11 +325,14 @@ export const STATIONS: readonly Station[] = [
   // Rugged case and protected electronics.
   proc('MACH', 'Case machining', '🏭', 'CASE', 3, 0.004, 'Machine the 6061 aluminium case halves', [
     ['CASE_BURR', 'Burr on sealing face', 'SEAL'], ['CASE_OOT', 'Case out of tolerance', 'DIM']], { cost: 18, parts: '6061 case stock' }),
+  proc('DEBURR', 'Robotic deburring', '🤖', 'CASE', 3, 0.004, 'A robot brushes every machined edge: the anodise and the gasket sit on a clean edge', [
+    ['EDGE_ROLL', 'Rolled edge', 'DIM']], { price: 3000, cost: 0.4, parts: 'brushes', fx: { cut: [{ stations: ['ANOD', 'GASKET'], mult: 0.75 }] } }),
   proc('ANOD', 'Hard anodise', '🧪', 'CASE', 3, 0.0025, 'MIL-A-8625 Type III hard anodise, 50 µm', [['THIN_ANODISE', 'Anodise too thin', 'COAT']], { cost: 4, parts: 'anodise bath' }),
   test('SALT', 'Salt fog chamber', '🧂', 'CASE', 3, 5000, 'MIL-STD-810H method 509, coupons from each batch', { COAT: 0.8 },
     [r('Coating', 'µm', 40, null, 51, 3, 0), r('Corrosion spots', '', null, 0, 0, 0, 0)]),
   aid('PLASMA', 'Plasma treatment', '⚡', 'CASE', 3, 2500, 'Plasma-clean surfaces so coatings and gaskets stick', ['CONF', 'POT', 'GASKET'], 0.6),
   proc('CONF', 'Conformal coating', '🖌️', 'CASE', 3, 0.0025, 'Spray conformal coat over the PCBA', [['COAT_SKIP', 'Coating skip', 'COAT']], { cost: 1.5, parts: 'conformal coat' }),
+  aid('DRYN2', 'Dry nitrogen purge', '🫧', 'CASE', 3, 3000, 'Dry nitrogen over the case before it is closed: no damp sealed inside for the life of the set', ['POT', 'GASKET', 'VENT'], 0.75),
   proc('POT', 'Potting', '🫙', 'CASE', 3, 0.003, 'Pot the tracker and battery in epoxy (no rework after this)', [['POT_VOID', 'Void in potting', 'SHOCK']], { seals: true, cost: 3, parts: 'potting epoxy' }),
   proc('SECURE', 'Secure element', '🔐', 'CASE', 3, 0.002, 'Inject the tracker\'s crypto keys into the secure element', [['KEY_INJECT_FAIL', 'Key injection failed', 'SEC']], { cost: 2, parts: 'secure element' }),
   test('CRYPTEST', 'Crypto attestation', '🗝️', 'CASE', 3, 3000, 'Challenge the secure element and verify the certificate chain', { SEC: 0.9 },
@@ -295,6 +345,7 @@ export const STATIONS: readonly Station[] = [
     ['MAG_POLARITY', 'Magnet upside down', 'MAGNET'], ['WEAK_MAGNET', 'Weak magnet', 'MAGNET']], { cost: 9, parts: '30 N52 magnets' }),
   test('MAGTEST', 'Magnet pull-force gauge', '🧷', 'MECHA', 4, 3000, 'Pull force and polarity of every checker', { MAGNET: 0.9 },
     [r('Pull force', 'N', 9, null, 11.5, 0.6), r('Polarity', '', 30, 30, 30, 0, 0)]),
+  aid('TWIN', 'Digital twin', '🪞', 'MECHA', 4, 8000, 'A simulation of every gantry, fed from its encoders: it sees a bearing going before the bearing does', ['GANTRY', 'STEPPER', 'CALIB'], 0.7),
   proc('GANTRY', 'XY gantry', '🏗️', 'MECHA', 4, 0.005, 'Build the belt-driven XY gantry under the playfield', [
     ['BELT_SLACK', 'Belt slack', 'MOTION'], ['RAIL_MISALIGN', 'Rail misaligned', 'MOTION']], { cost: 22, parts: 'rails, belts, carriage' }),
   proc('STEPPER', 'Stepper drives', '🔄', 'MECHA', 4, 0.003, 'Fit the stepper motors and silent drivers', [['MOTOR_STALL', 'Motor stalls', 'MOTION']], { cost: 12, parts: '2 steppers, drivers' }),
@@ -304,20 +355,31 @@ export const STATIONS: readonly Station[] = [
   proc('CAM', 'Dice camera', '🎥', 'MECHA', 4, 0.0025, 'Fit and focus the camera that reads the dice', [['CAM_FOCUS', 'Camera out of focus', 'SENSOR']], { cost: 7, parts: 'camera module' }),
   proc('NPU', 'AI module', '🧠', 'MECHA', 4, 0.0025, 'Fit the NPU and load the move-engine model', [['MODEL_MISMATCH', 'Wrong AI model build', 'AI']], { cost: 28, parts: 'NPU module' }),
   proc('CALIB', 'Gantry calibration', '🎯', 'MECHA', 4, 0.004, 'Home the gantry and teach the 26 checker positions', [['CALIB_DRIFT', 'Calibration drift', 'MOTION']]),
+  test('HAPTIC', 'Haptic feel tester', '🫳', 'MECHA', 4, 6000, 'A robot hand drags every checker: too sticky or too loose and it fails', { MAGNET: 0.4, SENSOR: 0.3 },
+    [r('Drag force', 'N', 0.6, 1.4, 1, 0.12, 2)], 0.005),
   test('GANTRYT', 'Gantry repeatability', '📍', 'MECHA', 4, 5000, '1,000 moves, measure where each checker lands', { MOTION: 0.8 },
     [r('Repeatability', 'mm', null, 0.5, 0.21, 0.06, 2), r('Missed moves', '', null, 0, 0, 0, 0)]),
   test('ACOUST', 'Acoustic test', '🔊', 'MECHA', 4, 2000, 'Gantry noise in a quiet room', { MOTION: 0.4 },
     [r('Noise', 'dBA', null, 30, 24, 2, 0)], 0.008),
   test('DICEVIS', 'Dice recognition test', '🎲', 'MECHA', 4, 3000, '600 rolls, the camera must read every one', { SENSOR: 0.5, AI: 0.3 },
     [r('Read rate', '%', 99.5, null, 99.9, 0.1)]),
+  proc('AITRAIN', 'On-line model fine-tuning', '🧠', 'MECHA', 4, 0.008, 'Each set\u2019s AI is fine-tuned on its owner\u2019s first games: it plays like a rival, and now and then like a toddler', [
+    ['AI_DRIFT', 'Model drifted', 'AI']], { price: 7000, cost: 2, parts: 'GPU time', fx: { marginMult: 1.04 } }),
   test('AITEST', 'AI move test', '♟️', 'MECHA', 4, 8000, '10,000 positions: legal moves only, and it must play well', { AI: 0.85 },
     [r('Illegal moves', '', null, 0, 0, 0, 0), r('Equity loss', 'mEMG', null, 35, 22, 4, 0)]),
+  test('ENDURE', '1,000-game endurance rig', '♾️', 'MECHA', 4, 9000, 'Sets play each other for a thousand games on a rack: what wears out, wears out here', { MOTION: 0.4, MAGNET: 0.3, AI: 0.2 },
+    [r('Games', '', 1000, null, 1000, 0, 0)], 0.004),
   test('SELFPLAY', 'Self-play endurance', '♾️', 'MECHA', 4, 12000, '200 games against itself, overnight', { MOTION: 0.4, MAGNET: 0.3, AI: 0.4, SENSOR: 0.3 },
     [r('Games', '', 200, null, 200, 0, 0), r('Faults', '', null, 0, 0, 0, 0)], 0.003),
 
   // Assembly.
+  aid('POKAYOKE', 'Poka-yoke fixtures', '🧩', 'ASSY', 0, 600, 'Fixtures that only take a part the right way round: mistakes stop being possible', ['ASSY', 'FASTEN'], 0.65),
   proc('ASSY', 'Assembly', '🔧', 'ASSY', 0, 0.016, 'Fit hinges and latch; add 30 checkers, 4 dice, the cube and 2 cups', [
     ['MISSING_PIECE', 'Missing piece', 'COUNT'], ['HINGE_MISALIGN', 'Hinge misaligned', 'MECH']]),
+  test('COUNTV', 'Kit vision check', '🔢', 'ASSY', 0, 900, 'A camera over the open box counts every checker, die and cup', { COUNT: 0.7 },
+    [r('Pieces seen', '', 37, 37, 37, 0, 0)], 0.006),
+  test('SCREWV', 'Smart screwdriver audit', '🪛', 'ASSY', 0, 700, 'Connected drivers log the torque and angle of every screw', { MECH: 0.45 },
+    [r('Torque', 'N·m', 0.5, 0.8, 0.65, 0.05, 2)], 0.003),
   test('WEIGH', 'Checkweigher', '⚖️', 'ASSY', 0, 800, 'Weigh each set: a missing checker shows', { COUNT: 0.8 },
     [r('Weight', 'kg', 2.38, 2.46, 2.42, 0.01, 3)], 0.004),
   test('HINGE', 'Hinge cycle tester', '🚪', 'ASSY', 0, 1000, 'Open and close 50 times, measure the torque', { MECH: 0.6 },
@@ -333,10 +395,14 @@ export const STATIONS: readonly Station[] = [
   aid('SMARTDRV', 'Smart torque drivers', '🪛', 'SEAL', 3, 1500, 'Drivers that log every screw and refuse a bad one', ['TORQUE'], 0.4),
   proc('TORQUE', 'Case closing', '🔧', 'SEAL', 3, 0.003, 'Torque 12 case screws with threadlocker', [
     ['UNDER_TORQUE', 'Screw under-torqued', 'SEAL'], ['STRIPPED_THREAD', 'Stripped thread', 'MECH']], { cost: 0.5, parts: '12 screws, threadlocker' }),
+  proc('LASWELD', 'Laser seam welding', '🔆', 'SEAL', 3, 0.006, 'Weld the lid seam shut with a laser instead of trusting a gasket alone', [
+    ['WELD_PORE', 'Pore in the weld', 'SEAL']], { price: 5000, cost: 1, parts: 'shield gas, optics', fx: { returnMult: 0.92 } }),
   proc('LATCH', 'Rugged latches', '🔒', 'SEAL', 3, 0.0025, 'Fit the latches, hinges and lanyard points', [['LATCH_LOOSE', 'Loose latch', 'SHOCK']], { cost: 5, parts: 'rugged latches, hinges' }),
   proc('FOAM', 'Foam inserts', '🧽', 'SEAL', 3, 0.002, 'Cut-and-pluck foam that holds every piece', [['FOAM_MISCUT', 'Foam miscut', 'COUNT']], { cost: 2.5, parts: 'foam' }),
 
   // Environmental lab.
+  test('CTSCAN', 'Industrial CT scanner', '🩻', 'ENV', 3, 8000, 'A 3D X-ray of the whole sealed set: voids, cracks and a gasket out of its groove', { SEAL: 0.4, DIM: 0.4, SOLDER: 0.2 },
+    [r('Voids', '%', null, 2, 0.6, 0.4)], 0.004),
   test('PRESS', 'Pressure chamber', '🎈', 'ENV', 3, 4000, 'Pressure-decay leak test at 300 mbar', { SEAL: 0.7 },
     [r('Test pressure', 'mbar', 290, 310, 300, 2, 0), r('Decay', 'mbar/min', null, 1, 0.35, 0.12, 2)]),
   test('HELIUM', 'Helium leak detector', '🎐', 'ENV', 3, 11000, 'Mass-spectrometer sniff for helium escaping the case', { SEAL: 0.9 },
@@ -351,6 +417,8 @@ export const STATIONS: readonly Station[] = [
     [r('Resonance', 'Hz', 120, null, 168, 9, 0), r('Loose parts', '', null, 0, 0, 0, 0)]),
   test('SHOCKT', 'Drop & shock', '💥', 'ENV', 3, 3500, '26 drops from 1.22 m onto steel', { SHOCK: 0.6, MECH: 0.3 },
     [r('Peak', 'g', null, 75, 52, 6, 0)], 0.007),
+  test('EMC', 'EMC pre-compliance chamber', '📡', 'ENV', 3, 6000, 'Listens for what the set radiates and zaps it with what it will meet: a test lab visit without the bill', { RF: 0.3, ELEC: 0.3 },
+    [r('Margin', 'dB', 3, null, 6, 1.5)], 0.005),
   test('HALT', 'HALT chamber', '🔥', 'ENV', 3, 15000, 'Highly accelerated life test: heat, cold and 6-axis shake at once', {
     ELEC: 0.3, SOLDER: 0.3, SHOCK: 0.35, MECH: 0.2, SEAL: 0.2, BATT: 0.2 },
     [r('Grms', 'g', 30, null, 30, 0, 0), r('Faults', '', null, 0, 0, 0, 0)], 0.004),
@@ -364,13 +432,22 @@ export const STATIONS: readonly Station[] = [
     [r('Checklist', '', 42, null, 42, 0, 0)], 0.004),
 
   // Pack and ship.
+  test('AUDIT', 'Out-of-box audit', '🕵️', 'FINAL', 0, 1100, 'An auditor unboxes one set in ten like a customer would, with a checklist and a grudge', {
+    WOOD: 0.25, DIM: 0.25, FINISH: 0.25, MECH: 0.25, COUNT: 0.25, PACK: 0.25 }, [r('Checklist', '', 20, null, 20, 0, 0)], 0.002),
   aid('LASER', 'Laser marking', '🔦', 'PACK', 0, 1200, 'Laser-mark serials and barcodes: no labels to peel or swap', ['PACK'], 0.6),
+  aid('CARTON', 'Right-size cartoniser', '📐', 'PACK', 0, 900, 'Cuts a box to fit each set: no rattling, no crushed corners', ['PACK'], 0.75),
   proc('PACK', 'Pack & label', '📦', 'PACK', 0, 0.012, 'Box, label and scan each set for shipping', [
     ['LABEL_MISMATCH', 'Label mismatch', 'PACK'], ['BOX_DAMAGE', 'Box damage', 'PACK']], { cost: 0.9, parts: 'box, insert, label' }),
+  proc('GIFT', 'Gift wrap & name plate', '🎁', 'PACK', 0, 0.008, 'Engrave a brass name plate, wrap the box, tie a ribbon: the set becomes a present', [
+    ['WRONG_NAME', 'Name plate misspelt', 'PACK']], { price: 1200, cost: 1.5, parts: 'brass plate, paper, ribbon', fx: { marginMult: 1.05, lotMult: 0.98 } }),
+  proc('SHRINK', 'Shrink-wrap tunnel', '🫧', 'PACK', 0, 0.003, 'Film over the box, through a heat tunnel: dust, damp and rough handling stay out', [
+    ['FILM_TEAR', 'Torn film', 'PACK']], { price: 700, cost: 0.2, parts: 'film, tunnel heat', fx: { returnMult: 0.95 } }),
   test('LABELV', 'Label verifier', '🏷️', 'PACK', 0, 700, 'Grade the barcode and match it to the serial', { PACK: 0.6 },
     [r('Barcode grade', '', 3, null, 3.6, 0.2)], 0.003),
   test('DROP', 'Packaged drop test', '📉', 'PACK', 0, 1500, 'ISTA 3A drops on sampled boxes', { PACK: 0.4, SHOCK: 0.2 },
     [r('Drops', '', 17, null, 17, 0, 0)], 0.004),
+  test('XRAYPK', 'Sealed-box X-ray', '🩻', 'PACK', 0, 1800, 'Looks through the sealed box: a missing die shows without opening anything', { COUNT: 0.5, PACK: 0.2 },
+    [r('Pieces seen', '', 37, 37, 37, 0, 0)], 0.004),
 ];
 
 export const STATION: Record<StationId, Station> = Object.fromEntries(STATIONS.map((s) => [s.id, s]));
@@ -382,11 +459,32 @@ export const SHOP_STATIONS: readonly Station[] = STATIONS.filter((s) => s.price 
 /** Every defect code with its label, for the dashboard. */
 export const DEFECT_LABEL: Record<string, string> = Object.fromEntries(STATIONS.flatMap((s) => s.defects.map((d) => [d.code, d.label])));
 
+/**
+ * The lowest product tier a station has work on. A process step: its own tier. A test: the lowest tier of a step
+ * that makes a fault it catches. An aid: the lowest tier of a step it helps. A test or aid of a higher tier with
+ * work on a lower product can stand on that product's line once the plant has finished enough runs (RUN_OPEN).
+ */
+export const USE_TIER: Record<StationId, number> = Object.fromEntries(
+  STATIONS.map((s) => {
+    if (s.kind === 'test') {
+      const makers = STATIONS.filter((p) => p.kind === 'process' && p.defects.some((d) => d.cls && s.covers?.[d.cls] !== undefined));
+      return [s.id, Math.min(s.tier, ...makers.map((p) => p.tier))];
+    }
+    if (s.kind === 'aid') return [s.id, Math.min(s.tier, ...(s.aids?.stations ?? []).map((x) => STATIONS.find((p) => p.id === x)?.tier ?? s.tier))];
+    return [s.id, s.tier];
+  }),
+);
+/** Finished runs before a test or aid of a higher tier opens on a lower product (by the station's tier). */
+export const RUN_OPEN = [0, 3, 6, 10, 15] as const;
+
+/** Whether a station can stand on a line building a product of this tier (bought or not). */
+export const fitsTier = (s: Station, tier: number) => s.tier <= tier || (s.price !== undefined && USE_TIER[s.id] <= tier);
+
 /** The stations a run of `product` goes through, given the stations bought. */
 export function routeFor(product: ProductId, installed: readonly StationId[], material: MaterialId = 'wood'): Station[] {
   const tier = PRODUCT[product].tier;
   return STATIONS.filter(
-    (s) => s.tier <= tier && (s.price === undefined || installed.includes(s.id)) && (!s.materials || s.materials.includes(material)),
+    (s) => (s.price === undefined ? s.tier <= tier : installed.includes(s.id) && fitsTier(s, tier)) && (!s.materials || s.materials.includes(material)),
   );
 }
 

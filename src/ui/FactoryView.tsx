@@ -8,6 +8,7 @@
 // improvements, test and process stations, materials, staff and products.
 
 import { MODULE, TRAIT, type ModuleId } from '../factory/modules.ts';
+import { RIVAL, type RivalId } from '../factory/rivals.ts';
 import { placeName, type PartsProps } from './Parts.tsx';
 import type { FloorPlanProps } from './FloorPlan.tsx';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
@@ -59,6 +60,7 @@ import {
   type ProductId,
   type RobotId,
   type RoleId,
+  fitsTier,
   type Station,
   type StationId,
   type UpgradeId,
@@ -68,7 +70,7 @@ import {
   type StationHealth,
   type ActiveEvent, type Line as LineSettings, type LotResult, type Plant, type SetResult,
 } from '../factory/sim.ts';
-import { carryOver, coverageReport, fitPart, listPrice, MID_RUN, priceOf, swapPart, purchase, rollDeals, staffNeeded, totalLevels, type Deal, type Owned, type Purchase } from '../factory/progress.ts';
+import { carryOver, chooseRival, coverageReport, fitPart, stationOpen, listPrice, MID_RUN, priceOf, swapPart, purchase, rollDeals, staffNeeded, totalLevels, type Deal, type Owned, type Purchase } from '../factory/progress.ts';
 import { measure } from '../factory/measure.ts';
 import { makeRng, randomSeed } from '../factory/rng.ts';
 import { report } from '../telemetry/client.ts';
@@ -78,7 +80,7 @@ import { BoardTable, loadPlayer, PlayerName } from './leaderboard.tsx';
 import { stopEvents } from './stopEvents.ts';
 import { holidayDue } from './holiday.ts';
 import { addScore, loadSave, plantOf, storeSave, type Save, type Score } from './save.ts';
-import { cardEffects, isTradeOff, moveStation } from '../factory/floor.ts';
+import { cardEffects, isTradeOff, moduleEffects, moveStation } from '../factory/floor.ts';
 import { staffShort, staffSummary } from './staffText.ts';
 import { shownRoute, stageHeight, terminalStartsOpen } from './stageSize.ts';
 import { usePhone } from './narrow.ts';
@@ -147,6 +149,9 @@ function saveAfter(save: Save, kind: Purchase['kind'], id: string, at?: string):
     robots: { ...p.robots },
     parts: (p.parts ?? save.parts).map((x) => ({ ...x })),
     slots: p.slots ?? save.slots,
+    rivals: [...(p.rivals ?? save.rivals)],
+    chosen: { ...(p.chosen ?? save.chosen) },
+    tune: { ...(p.tune ?? save.tune) },
     products: [...r.owned.products],
     // A newly tooled product is the one the next run builds.
     product: p.product,
@@ -573,6 +578,15 @@ export function FactoryView({ active }: { active: boolean }) {
       const next: Save = { ...save, parts: [...(plant.parts ?? [])] };
       setSave(next);
       push({ kind: 'cmd', text: `part swap ${out} ${inn}` }, { kind: 'sys', text: `Swapped${phase !== 'between' ? ', from next week' : ''}.` });
+      if (phase !== 'between') runRef.current?.refit(plantOf(next));
+    },
+    chooseRival(station, rival) {
+      const plant = chooseRival(plantOf(save), station, rival);
+      if (!plant) return;
+      const next: Save = { ...save, chosen: { ...plant.chosen } };
+      setSave(next);
+      const name = rival ? RIVAL[rival].name : STATION[station].name;
+      push({ kind: 'cmd', text: `line choose ${station} ${rival ?? 'standard'}` }, { kind: 'sys', text: `${name} stands in the ${STATION[station].name} step${phase !== 'between' ? ' from next week' : ''}.` });
       if (phase !== 'between') runRef.current?.refit(plantOf(next));
     },
     seen(id) {
@@ -1711,6 +1725,8 @@ interface ShopActions {
   buyPart: (id: ModuleId, at?: string) => void;
   fitPart: (uid: string, at: string | null) => void;
   swapPart: (out: string, inn: string) => void;
+  /** Puts a rival the plant owns in its step, or (null) the standard station back (free). */
+  chooseRival: (station: StationId, rival: RivalId | null) => void;
   /** A newly unlocked part has been looked at (its NEW tag goes). */
   seen: (id: ModuleId) => void;
   /** Takes a bought station off the line into storage, or puts a stored one back (free). */
@@ -1740,7 +1756,7 @@ const TABS: readonly [ShopTab, string][] = [
   ['workshops', 'Tools & machines'],
   ['improvements', 'Plant improvements'],
   ['tests', 'Test stations'],
-  ['aids', 'Process aids'],
+  ['aids', 'Process aids & steps'],
   ['materials', 'Board materials'],
   ['parts', 'Parts & finishes'],
   ['staff', 'Staff'],
@@ -1763,6 +1779,8 @@ function partsProps(save: Save, shop: ShopActions): PartsProps {
     onFit: (uid, at) => shop.fitPart(uid, at),
     onSwap: (out, inn) => shop.swapPart(out, inn),
     onBuySlot: () => shop.buy('slot', 'line'),
+    onBuy2: (kind, id) => shop.buy(kind, id),
+    onChooseRival: (station, rival) => shop.chooseRival(station, rival),
     seen: save.seenModules,
     onSeen: (id) => shop.seen(id),
   };
@@ -1783,6 +1801,8 @@ function dealName(save: Save, d: Deal): string {
     case 'hire': return 'Hiring';
     case 'module': return MODULE[d.id]?.name ?? d.id;
     case 'slot': return 'Capacity for another part';
+    case 'rival': return RIVAL[d.id]?.name ?? d.id;
+    case 'tune': return d.id;
   }
 }
 
@@ -2318,9 +2338,11 @@ function Coverage({ save }: { save: Save }) {
 }
 
 function Stations({ save, shop, kind }: { save: Save; shop: ShopActions; kind: 'test' | 'aid' }) {
-  const top = Math.max(...save.products.map((p) => PRODUCT[p].tier));
-  const list = SHOP_STATIONS.filter((s) => s.kind === kind && s.tier <= top);
-  const hidden = SHOP_STATIONS.filter((s) => s.kind === kind && s.tier > top).length;
+  // The aids tab also has the process steps you can buy (a patina bench, gift wrap, conformal coat...).
+  const mine = (s: Station) => s.kind === kind || (kind === 'aid' && s.kind === 'process');
+  const owned = ownedOf(save);
+  const list = SHOP_STATIONS.filter((s) => mine(s) && stationOpen(owned, s));
+  const hidden = SHOP_STATIONS.filter((s) => mine(s) && !stationOpen(owned, s)).length;
   const areas = [...new Set(list.map((s) => s.area))];
   const productTier = PRODUCT[save.product].tier;
   return (
@@ -2341,7 +2363,8 @@ function Stations({ save, shop, kind }: { save: Save; shop: ShopActions; kind: '
                     <div className="upgrade-text">
                       <b>
                         {s.name}
-                        {s.tier > productTier && <span className="tag">not on {PRODUCT[save.product].name}</span>}
+                        {s.kind === 'process' && <span className="tag">step</span>}
+                        {!fitsTier(s, productTier) && <span className="tag">not on {PRODUCT[save.product].name}</span>}
                       </b>
                       <span className="muted small">{s.does}</span>
                       <span className="chips">
@@ -2356,6 +2379,12 @@ function Stations({ save, shop, kind }: { save: Save; shop: ShopActions; kind: '
                             {s.aids.stations.map((id) => STATION[id].name).join(', ')} −{Math.round(100 * (1 - s.aids.mult))}%
                           </span>
                         )}
+                        {s.fx && moduleEffects(s.fx).map((e) => (
+                          <span key={e.text} className={`fx ${e.good ? 'good' : 'bad'}`}>
+                            {e.text}
+                          </span>
+                        ))}
+                        {s.kind === 'process' && s.defects[0] && <span className="fx bad">Can make: {s.defects[0].label.toLowerCase()}</span>}
                       </span>
                     </div>
                     {have ? (
@@ -2373,7 +2402,7 @@ function Stations({ save, shop, kind }: { save: Save; shop: ShopActions; kind: '
           </ul>
         </section>
       ))}
-      {hidden > 0 && <p className="muted small">{hidden} more become available as you tool up for new products.</p>}
+      {hidden > 0 && <p className="muted small">{hidden} more open as you tool up for new products and finish runs.</p>}
     </div>
   );
 }

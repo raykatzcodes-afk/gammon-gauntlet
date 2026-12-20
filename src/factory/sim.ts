@@ -35,6 +35,7 @@ import {
   BASE_POWER, BROWNOUT, combosOf, fitsStation, MODULE, PLANT_ROW, PLANT_SOCKETS, withTrait,
   type ComboHit, type LineModule, type ModuleFx, type ModuleId, type TraitId,
 } from './modules.ts';
+import { RIVAL, TAKT_CAP, tuneFx, type RivalId } from './rivals.ts';
 import type { RunEvent } from '../telemetry/events.ts';
 import { lotDetail, plantItems, plantReported, specOf } from '../telemetry/detail.ts';
 
@@ -61,6 +62,12 @@ export interface Plant {
   parts?: readonly OwnedPart[];
   /** How many parts the line can carry in all (missing = START_SLOTS). */
   slots?: number;
+  /** Rival stations bought (rivals.ts). */
+  rivals?: readonly RivalId[];
+  /** The rival standing in each step, by the step's id (missing = the standard station). */
+  chosen?: Partial<Record<StationId, RivalId>>;
+  /** Upgrade paths bought, by station: one letter a level ('ab' = level 1 path a, level 2 path b). */
+  tune?: Partial<Record<StationId, string>>;
 }
 
 /** A copy of a part the plant owns. */
@@ -79,6 +86,7 @@ function copyPlant(p: Plant): Plant {
     materials: p.materials ? [...p.materials] : undefined, giga: p.giga ? [...p.giga] : undefined,
     options: p.options ? [...p.options] : undefined, crew: { ...p.crew }, robots: { ...p.robots },
     parts: p.parts ? p.parts.map((x) => ({ ...x })) : undefined, slots: p.slots,
+    rivals: p.rivals ? [...p.rivals] : undefined, chosen: p.chosen ? { ...p.chosen } : undefined, tune: p.tune ? { ...p.tune } : undefined,
   };
 }
 
@@ -141,10 +149,37 @@ export const combosFor = (placed: readonly Placed[], route: readonly Station[]):
 export function powerOf(plant: Plant, route?: readonly Station[]): { supply: number; draw: number; over: number } {
   const r = route ?? routeFor(plant.product, plant.installed);
   const placed = placedOf(plant, r).filter((p) => p.active);
-  const fx = [...placed.map((p) => p.fx), ...combosFor(placed, r).map((c) => c.fx)];
+  const fx = [...placed.map((p) => p.fx), ...combosFor(placed, r).map((c) => c.fx), ...stationMods(plant, r).map((m) => m.fx)];
   const supply = BASE_POWER + fx.reduce((s, x) => s + ((x.power ?? 0) < 0 ? -x.power! : 0), 0);
   const draw = fx.reduce((s, x) => s + Math.max(0, x.power ?? 0), 0);
   return { supply, draw, over: Math.max(0, draw - supply) };
+}
+
+/** A rival standing in a step, or an upgrade path bought for it: what it does to that station. */
+export interface StationMod {
+  at: StationId;
+  src: 'rival' | 'tune' | 'station';
+  id: string;
+  fx: ModuleFx;
+}
+
+/** The rival in a step (owned and meant for it), if any. */
+export const rivalAt = (plant: Plant, id: StationId) => {
+  const r = plant.chosen?.[id];
+  return r && RIVAL[r]?.of === id && (plant.rivals ?? []).includes(r) ? RIVAL[r] : undefined;
+};
+
+/** The rivals standing in the route's steps and the upgrade paths bought for its stations. */
+export function stationMods(plant: Plant, route: readonly Station[]): StationMod[] {
+  const out: StationMod[] = [];
+  for (const st of route) {
+    if (st.fx) out.push({ at: st.id, src: 'station', id: st.id, fx: st.fx });
+    const r = rivalAt(plant, st.id);
+    if (r) out.push({ at: st.id, src: 'rival', id: r.id, fx: r });
+    const t = plant.tune?.[st.id];
+    tuneFx(st, t).forEach((fx, i) => out.push({ at: st.id, src: 'tune', id: `${st.id}:${i + 1}${t![i]}`, fx }));
+  }
+  return out;
 }
 
 /** The line-wide effects of the working parts and their combos, and of every robot that has some (once per robot owned). */
@@ -154,6 +189,7 @@ const moduleFx = (plant: Plant, route?: readonly Station[]): ModuleFx[] => {
   return [
     ...placed.map((p) => p.fx),
     ...combosFor(placed, r).map((c) => c.fx),
+    ...stationMods(plant, r).map((m) => m.fx),
     ...ROBOTS.flatMap((rb) => (rb.fx ? Array.from({ length: plant.robots?.[rb.id] ?? 0 }, () => rb.fx as ModuleFx) : [])),
   ];
 };
@@ -300,7 +336,13 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
   const times = (rec: Record<string, number>, k: string, v: number | undefined) => {
     if (v !== undefined) rec[k] = (rec[k] ?? 1) * v;
   };
-  for (const p of working) {
+  // The rivals and upgrade paths act on their station the same way a part on it does.
+  const mods = stationMods(plant, route);
+  // Faster stations: the line gains TAKT_CAP sets a week from them at most (it runs at its slowest step's pace).
+  const taktOver = Math.max(0, mods.reduce((n, md) => n + Math.max(0, md.fx.lotSize ?? 0), 0) - TAKT_CAP);
+  const aidPow: Record<string, number> = {};
+  for (const md of mods) times(aidPow, md.at, md.fx.aidMult);
+  for (const p of [...working, ...mods.map((md) => ({ at: md.at as string, fx: md.fx }))]) {
     if (p.at === PLANT_ROW) continue;
     times(localDefects, p.at, p.fx.defects);
     times(localFalse, p.at, p.fx.falseFails);
@@ -348,7 +390,7 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
       if (u.cut && (u.cut.stations?.includes(s.id) || u.cut.areas?.includes(s.area))) x *= u.cut.mult ** lv(u.id);
     }
     if (s.kind === 'test') x *= 0.7 ** lv('firmware');
-    for (const a of aidsOn) if (a.aids!.stations.includes(s.id)) x *= a.aids!.mult;
+    for (const a of aidsOn) if (a.aids!.stations.includes(s.id)) x *= a.aids!.mult ** (aidPow[a.id] ?? 1);
     for (const k of cards) {
       for (const c of k.cut ?? []) {
         const hit = c.stations?.includes(s.id) || c.areas?.includes(s.area) || (c.all && s.kind === 'process') || (c.tests && s.kind === 'test');
@@ -406,7 +448,7 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
     crew: Math.round(ROLES.reduce((sum, r) => sum + n(crew[r.id]) * r.wage, 0) * wageScale),
     robots: ROBOTS.reduce((sum, r) => sum + n(bots[r.id]) * r.upkeep, 0),
     // Every fitted part costs its upkeep, working or not (a part on the shelf costs nothing).
-    modules: Math.round(placed.reduce((sum, p) => sum + (p.fx.upkeep ?? 0), 0)),
+    modules: Math.round(placed.reduce((sum, p) => sum + (p.fx.upkeep ?? 0), 0) + mods.reduce((sum, md) => sum + (md.fx.upkeep ?? 0), 0)),
   };
   const perSet = costs.reduce((sum, c) => sum + c.cost, 0);
 
@@ -434,7 +476,7 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
     lotSize: Math.max(
       2,
       Math.round(
-        (BASE.lotSize + lv('lean') + sum((k) => k.lotSize)) * material.throughput * specThroughput * automation * staff.throughput *
+        (BASE.lotSize + lv('lean') + sum((k) => k.lotSize) - taktOver) * material.throughput * specThroughput * automation * staff.throughput *
           managerGain * botThroughput *
           evProd((d) => d.lotMult) * gigaProd(plant, (g) => g.lotMult) * fxp((x) => x.lotMult) * brownout.lot,
       ),

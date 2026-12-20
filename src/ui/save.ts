@@ -10,6 +10,8 @@ import {
 import type { OwnedPart, Plant } from '../factory/sim.ts';
 import { listPrice, staffNeeded, type Deal } from '../factory/progress.ts';
 import { MAX_SLOTS, MODULE, PLANT_ROW, START_SLOTS, TRAIT, type ModuleId } from '../factory/modules.ts';
+import { RIVAL, type RivalId } from '../factory/rivals.ts';
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 export interface Score {
   shipped: number;
@@ -54,6 +56,10 @@ export interface Save {
   /** Parts bought (each copy with its trait and where it is fitted) and how many the line can carry. */
   parts: OwnedPart[];
   slots: number;
+  /** Rival stations bought, the one standing in each step, and the upgrade paths bought (rivals.ts). */
+  rivals: RivalId[];
+  chosen: Partial<Record<StationId, RivalId>>;
+  tune: Partial<Record<StationId, string>>;
   /** Modules the player has seen in the bin since they unlocked (the rest wear a NEW tag). */
   seenModules: ModuleId[];
 }
@@ -63,7 +69,7 @@ export const MAX_SCORES = 10;
 export const EMPTY: Save = {
   bank: 0, levels: {}, installed: [], products: ['classic'], product: 'classic', runs: 0, scores: [], autoPick: true,
   mk: {}, workers: STAFF.start, materials: ['wood'], material: 'wood', deals: [], autoWeek: false, autoRestart: false, giga: [], options: [], spec: {},
-  crew: {}, robots: {}, known: [], stored: [], parts: [], slots: START_SLOTS, seenModules: [],
+  crew: {}, robots: {}, known: [], stored: [], parts: [], slots: START_SLOTS, seenModules: [], rivals: [], chosen: {}, tune: {},
 };
 
 const isCount = (n: unknown) => Number.isInteger(n) && (n as number) >= 0;
@@ -73,6 +79,7 @@ const BUYABLE = new Set(SHOP_STATIONS.map((s) => s.id));
 export const plantOf = (s: Save): Plant => ({
   product: s.product, levels: s.levels, installed: s.installed, mk: s.mk, workers: s.workers, materials: s.materials,
   giga: s.giga, options: s.options, crew: s.crew, robots: s.robots, parts: s.parts, slots: s.slots,
+  rivals: s.rivals, chosen: s.chosen, tune: s.tune,
 });
 const isMaterial = (m: unknown): m is MaterialId => typeof m === 'string' && (MATERIAL_IDS as readonly string[]).includes(m);
 
@@ -133,7 +140,18 @@ export function loadSave(): Save {
       if (at) fitted++;
       parts.push({ uid: x.uid.slice(0, 40), id: x.id as ModuleId, trait: x.trait, ...(at ? { at } : {}) });
     }
+    // Rivals: known ids, each standing only in its own step. Upgrade paths: one a or b a level, three levels at most.
+    const rivals = strings(raw.rivals).filter((x) => x in RIVAL) as RivalId[];
+    const chosen: Partial<Record<StationId, RivalId>> = {};
+    for (const [st, x] of Object.entries(isObj(raw.chosen) ? raw.chosen : {})) {
+      if (typeof x === 'string' && rivals.includes(x) && RIVAL[x].of === st) chosen[st] = x;
+    }
+    const tune: Partial<Record<StationId, string>> = {};
+    for (const [st, t] of Object.entries(isObj(raw.tune) ? raw.tune : {})) {
+      if (st in STATION && typeof t === 'string' && /^[ab]{1,3}$/.test(t)) tune[st] = t;
+    }
     const base = {
+      rivals, chosen, tune,
       parts, slots, seenModules: strings(raw.seenModules).filter((x) => x in MODULE),
       crew, robots, known: strings(raw.known).filter((k) => k in OPTION || (MATERIAL_IDS as readonly string[]).includes(k)),
       bank: 0, levels, installed, products: [...new Set(products)], product, runs: 0, scores: [], autoPick: true, mk, workers, materials,
