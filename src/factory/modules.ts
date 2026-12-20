@@ -85,6 +85,8 @@ export interface ModuleFx extends Pick<Kaizen, 'cut' | 'detect' | 'classDetect' 
   upkeep?: number;
   /** Events that cannot start while it works. */
   shield?: EventId[];
+  /** Factor on the beerbots' weekly chance of a tipsy week or a hangover day. */
+  beerRisk?: number;
   /** An aid station's help, as a power: 1.3 = its cut on the stations it helps is 30% deeper (upgrade paths only). */
   aidMult?: number;
 }
@@ -133,7 +135,7 @@ const L = [
   { tier: 2, runs: 0 }, { tier: 2, runs: 7 }, { tier: 3, runs: 0 }, { tier: 4, runs: 0 }, { tier: 4, runs: 10 },
 ] as const;
 
-const AREAS: readonly string[] = ['WOOD', 'PCBA', 'SMART', 'TRACK', 'CASE', 'MECHA', 'ASSY', 'SEAL', 'ENV', 'FINAL', 'PACK'];
+const AREAS: readonly string[] = ['FAB', 'WOOD', 'PCBA', 'SMART', 'TRACK', 'CASE', 'MECHA', 'ASSY', 'SEAL', 'ENV', 'FINAL', 'PACK'];
 const split = (on: string[]) => ({ areas: on.filter((x) => AREAS.includes(x)) as Area[], stations: on.filter((x) => !AREAS.includes(x)) as StationId[] });
 /** Fits process steps (in these areas or stations; none = any). */
 const P = (...on: string[]): Fits => ({ kind: 'process', ...split(on) });
@@ -363,6 +365,12 @@ export const MODULES: readonly LineModule[] = [
   pl('warp_conveyor', 'Warp-field conveyor', '🌌', 'scifi', 9, 18000, 'Moves sets between stations without crossing the space between. Arrival orientation not guaranteed.', { lotMult: 1.3, cut: [cut(1.25, 'ASSY', 'PACK')], power: 8 }),
   pl('dyson_ppa', 'Dyson swarm power deal', '🌞', 'scifi', 9, 30000, 'A power purchase agreement with a star. Forty ⚡; the paperwork travels at light speed.', { power: -40, upkeep: 800 }),
   pl('probability_drive', 'Improbability drive', '🫖', 'scifi', 9, 22000, 'Makes the unlikely likely: the shutdown limit goes up, and so does everything else that is unlikely.', { shutdown: 5, cut: [cut(1.2, 'ALL')], returnMult: 0.8 }),
+
+  // ---- for the beerbots: what changes the odds of a tipsy week or a hangover day ----
+  pl('hydration_station', 'Electrolyte hydration station', '🚰', 'fab', 0, 100, 'A cooler of salty blue drink beside every keg. The beer catches up with the crew half as often.', { beerRisk: 0.5, upkeep: 3 }),
+  pl('breathalyser', 'Breathalyser turnstile', '🌬️', 'quality', 1, 250, 'Blow before you clock in. The hangover day never gets past the door; the tipsy ones learn to hold their breath. A queue every morning.', { shield: ['hangover'], beerRisk: 0.85, lotMult: 0.98 }),
+  pl('pub_quiz', 'Friday pub-quiz league', '🍺', 'quality', 1, 120, 'Teams by station, a trophy made of scrap. The crew learns every machine by heart, and stays for one more round.', { rampMult: 0.93, beerRisk: 1.5 }),
+  pl('hangover_nanobots', 'Hangover nanobots', '🦠', 'scifi', 7, 6000, 'A swarm in the water cooler that breaks down what the beerbots poured before it reaches anyone. They also break down the coffee.', { beerRisk: 0.2, upkeep: 60, lotMult: 0.99 }),
 ];
 
 export const MODULE: Record<ModuleId, LineModule> = Object.fromEntries(MODULES.map((x) => [x.id, x]));

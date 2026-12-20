@@ -90,6 +90,12 @@ function suite(name: string, make: () => Promise<Store>) {
       expect(Number(once.rows.totals[0].pay_modules)).toBeGreaterThan(0);
       expect(count('lot_stations')).toBeGreaterThan(weeks.length * 10);
       expect(count('plant_items')).toBeGreaterThan(5);
+      // The bill of materials: a row a part a week (the board stock as STOCK), and the spend adds up to the week's materials.
+      expect(count('lot_bom')).toBe(weeks.reduce((n, e) => n + (e.type === 'LOT_DETAIL' ? (e.bom ?? []).length : 0), 0));
+      expect(once.rows.byBom.some((r) => r.station === 'STOCK')).toBe(true);
+      const bomSpend = once.rows.byBom.reduce((n, r) => n + Number(r.spend), 0);
+      const materials = weeks.reduce((n, e) => n + (e.type === 'LOT_DETAIL' ? e.money.materials : 0), 0);
+      expect(Math.abs(bomSpend - materials) / materials).toBeLessThan(0.02);
 
       // The totals are the weeks added up.
       const [tot] = once.rows.totals;

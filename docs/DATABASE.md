@@ -112,7 +112,7 @@ A stack started with `npm run stack -- up soak-1` has `gg-soak-1_db-1` and so on
 
 | Engine | Table | Why this engine |
 |---|---|---|
-| **InnoDB** | `runs`, `lots`, `lot_defects`, `run_kaizens`, `run_stations`, `equipment`, `alarms`, `run_results`, and the run-detail tables (`lot_details`, `lot_stations`, `lot_flow`, `lot_classes`, `lot_events`, `lot_maintenance`, `lot_options`, `lot_modules`, `lot_combos`, `plant_items`, `purchases`, `maintenance_actions`, `run_reviews`, `review_parts`) | Rows that are updated, joined and read back, inside transactions, with foreign keys. The default, and the right one for the books |
+| **InnoDB** | `runs`, `lots`, `lot_defects`, `run_kaizens`, `run_stations`, `equipment`, `alarms`, `run_results`, and the run-detail tables (`lot_details`, `lot_stations`, `lot_flow`, `lot_classes`, `lot_events`, `lot_maintenance`, `lot_options`, `lot_modules`, `lot_combos`, `lot_bom`, `plant_items`, `purchases`, `maintenance_actions`, `run_reviews`, `review_parts`) | Rows that are updated, joined and read back, inside transactions, with foreign keys. The default, and the right one for the books |
 | **MyRocks** | `run_events` | Every event exactly as it arrived, written once and rarely read. MyRocks (an LSM tree) takes inserts cheaply and compresses well |
 | **ColumnStore** | `mes_analytics.run_results_cs` (analytics node) | Finished runs stored column by column: sums and averages over very many runs read only the columns they need |
 | **Spider** | `mes_analytics.run_results_link` (analytics node) | Holds no data. It is a window onto `mes.run_results` on a cluster node, so the analytics node can read the cluster with plain SQL |

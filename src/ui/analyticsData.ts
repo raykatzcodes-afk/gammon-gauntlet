@@ -391,6 +391,11 @@ export function buildSections(a: AnalyticsData): Section[] {
   const placeWeeks = new Map<string, number>();
   for (const r of atStation) placeWeeks.set(String(r.station), (placeWeeks.get(String(r.station)) ?? 0) + n(r, 'n'));
   const cats = R('byModuleCat');
+  const bom = R('byBom');
+  const bomSpend = sum(bom, 'spend');
+  const bomList = sum(bom, 'list_spend');
+  const bomName = (at: string) => (at === 'STOCK' ? '🪵 Board stock' : station(at));
+  const dearest = [...bom].sort((x, y) => n(y, 'spend') - n(x, 'spend'))[0];
   const brown = R('byBrownout');
   const brownOn = brown.find((b) => n(b, 'brownout') === 1);
   const brownOff = brown.find((b) => n(b, 'brownout') === 0);
@@ -406,8 +411,13 @@ export function buildSections(a: AnalyticsData): Section[] {
       { label: 'Part upkeep', value: fmt.usd(n(tot, 'pay_modules')), sub: `${fmt.usd(div(n(tot, 'pay_modules'), lots))} a week on average` },
       { label: 'Idle part weeks', value: fmt.pct(pct(idleWeeks, slotWeeks)), sub: 'a part that did nothing: its station off the line, or a missing layer (an ERP with no MES)' },
       { label: 'Brownout weeks', value: fmt.pct(pct(n(brownOn, 'n'), lots)), sub: `parts drew more ⚡ than the plant supplied in ${fmt.int(n(brownOn, 'n'))} weeks` },
+      { label: 'Bill of materials', value: fmt.usd(bomSpend), sub: 'parts and materials bought, all weeks' },
+      { label: 'Against list prices', value: bomList > 0 ? `${bomSpend >= bomList ? '+' : '−'}${fmt.pct(Math.abs(pct(bomSpend - bomList, bomList)))}` : '—', sub: 'tariffs and shut routes push it up; deals, giga projects, parts, robots and own silicon pull it down' },
+      { label: 'Parts in a set', value: fmt.usd2(div(bomSpend, sets)), sub: 'average over every set started' },
+      { label: 'Dearest part', value: dearest ? bomName(String(dearest.station)) : '—', sub: dearest ? `${fmt.pct(pct(n(dearest, 'spend'), bomSpend))} of the bill` : 'no weeks with a bill yet' },
     ],
     charts: [
+      { type: 'bars', title: 'Bill of materials: where the parts money went', sub: 'What each part of a set cost over all weeks, by the station that uses it', fmt: 'usd', rows: top(bom.map((b) => ({ label: bomName(String(b.station)), value: n(b, 'spend'), note: n(b, 'list_spend') > 0 ? `${n(b, 'spend') >= n(b, 'list_spend') ? '+' : '−'}${Math.abs(pct(n(b, 'spend') - n(b, 'list_spend'), n(b, 'list_spend'))).toFixed(0)}% vs list` : '' })), 12) },
       { type: 'bars', title: 'Most used parts', sub: 'Weeks each part was fitted', fmt: 'int', rows: top(modIds.map((id) => ({ label: itemName('module', id), value: modWeeks(id), note: CATEGORY[MODULE[id]?.cat]?.name ?? '' })), 12) },
       { type: 'bars', title: 'Where parts were fitted', sub: 'Part-weeks on each station, and in the plant row', fmt: 'int', rows: top([...placeWeeks].map(([at, v]) => ({ label: at === 'PLANT' ? '🏭 Plant row' : station(at), value: v })), 12) },
       { type: 'share', title: 'Parts by category', sub: 'Part-weeks in each category', fmt: 'int', parts: cats.map((c) => ({ name: catName(String(c.cat)), value: n(c, 'n') })) },

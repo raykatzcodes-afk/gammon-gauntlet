@@ -67,6 +67,10 @@ export const TABLES = {
     pk: ['run_id', 'lot_no', 'seq'],
     cols: ['run_id', 'lot_no', 'seq', 'combo', 'sets', 'capital', 'failures'],
   },
+  lot_bom: {
+    pk: ['run_id', 'lot_no', 'station'],
+    cols: ['run_id', 'lot_no', 'station', 'list_cents', 'cost_cents', 'sets', 'spend', 'list_spend'],
+  },
   plant_items: {
     pk: ['run_id', 'lot_no', 'kind', 'item'],
     cols: ['run_id', 'lot_no', 'kind', 'item', 'qty', 'product'],
@@ -180,6 +184,13 @@ export function rowsOf(e: DetailEvent): TableRow[] {
         });
       }
       (e.combos ?? []).forEach((c, i) => add('lot_combos', { run_id: e.runId, lot_no: e.lotNo, seq: i + 1, combo: c, sets: e.sets, capital, failures }));
+      // The bill of materials: what each part cost a set this week and against its list price, and the week's spend on it.
+      for (const b of e.bom ?? []) {
+        add('lot_bom', {
+          run_id: e.runId, lot_no: e.lotNo, station: b.station, list_cents: b.listCents, cost_cents: b.costCents, sets: e.sets,
+          spend: Math.round((b.costCents * e.sets) / 100), list_spend: Math.round((b.listCents * e.sets) / 100),
+        });
+      }
       return out;
     }
 
@@ -293,6 +304,7 @@ export const ROWSETS = {
   byPartStation: { from: 'lot_modules', keys: ['station', 'cat'], sums: ['sets', 'failures', 'upkeep'] },
   byTrait: { from: 'lot_modules', keys: ['trait'], sums: ['sets', 'capital', 'failures', 'upkeep'] },
   byCombo: { from: 'lot_combos', keys: ['combo'], sums: ['sets', 'capital', 'failures'], runs: true },
+  byBom: { from: 'lot_bom', keys: ['station'], sums: ['sets', 'spend', 'list_spend'], runs: true },
   // Weeks the modules drew more power than the plant supplied (a brownout) against the others.
   byBrownout: {
     from: 'lot_details',

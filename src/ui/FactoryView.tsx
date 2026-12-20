@@ -9,9 +9,10 @@
 
 import { MODULE, TRAIT, type ModuleId } from '../factory/modules.ts';
 import { RIVAL, type RivalId } from '../factory/rivals.ts';
-import { placeName, type PartsProps } from './Parts.tsx';
+import type { PartsProps } from './Parts.tsx';
+import { placeName } from './placeName.ts';
 import type { FloorPlanProps } from './FloorPlan.tsx';
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   HOLIDAY_CASH,
   AREA_LABEL,
@@ -61,18 +62,20 @@ import {
   type RobotId,
   type RoleId,
   fitsTier,
-  BOSS_LEVELS,
+  BOSS_LEVELS, BREWS, BEER_SAFE,
   BOSS_ICON,
   type Station,
   type StationId,
   type UpgradeId,
 } from '../factory/content.ts';
 import {
-  canUse, canUseOption, defectRate, detectChance, FactoryRun, lineFor, mkOf, plantHealth, staffEffect,
+  beerOf, canUse, canUseOption, defectRate, detectChance, FactoryRun, lineFor, mkOf, plantHealth, staffEffect,
   type StationHealth,
   type ActiveEvent, type Line as LineSettings, type LotResult, type Plant, type SetResult,
 } from '../factory/sim.ts';
-import { autoRestarter, carryOver, chooseRival, coverageReport, fitPart, stationOpen, listPrice, MID_RUN, priceOf, swapPart, purchase, rollDeals, staffNeeded, totalLevels, type Deal, type Owned, type Purchase } from '../factory/progress.ts';
+import { whyLocked, type Go } from '../factory/shortcut.ts';
+import { flashTarget, Locked } from './Locked.tsx';
+import { autoRestarter, beerCap, carryOver, chooseRival, coverageReport, fitPart, stationOpen, listPrice, MID_RUN, priceOf, swapPart, purchase, rollDeals, staffNeeded, totalLevels, type Deal, type Owned, type Purchase } from '../factory/progress.ts';
 import { measure } from '../factory/measure.ts';
 import { makeRng, randomSeed } from '../factory/rng.ts';
 import { report } from '../telemetry/client.ts';
@@ -87,12 +90,19 @@ import { staffShort, staffSummary } from './staffText.ts';
 import { shownRoute, stageHeight, terminalStartsOpen } from './stageSize.ts';
 import { usePhone } from './narrow.ts';
 import { fresh } from './lazyChunk.ts';
+import type { InfoLine } from './termText.ts';
+import { hoverGrace } from './hoverGrace.ts';
+import { cheerAt, survival, verdict, WEEKS_KEPT, type Verdict } from './survival.ts';
 
 // three.js is most of the page's code: it is fetched when the first run starts, not with the page.
 const Stage3D = lazy(fresh(() => import('./Stage3D.tsx').then((m) => ({ default: m.Stage3D }))));
 // The line builder is fetched with the rest of the heavy parts: the first screen stays light.
 const FloorPlan = lazy(fresh(() => import('./FloorPlan.tsx').then((m) => ({ default: m.FloorPlan }))));
 const Set3D = lazy(fresh(() => import('./Set3D.tsx').then((m) => ({ default: m.Set3D }))));
+// The grade's stamp (its suspense, slam, sparks and sounds) loads with the report card.
+const GradeStamp = lazy(fresh(() => import('./GradeStamp.tsx').then((m) => ({ default: m.GradeStamp }))));
+// The bill of materials loads with Build spec's first look at it (it is not on the first screen).
+const BillOfMaterials = lazy(fresh(() => import('./BillOfMaterials.tsx').then((m) => ({ default: m.BillOfMaterials }))));
 // The first-time players' tour (and the 🎓 Tutorial button's).
 const Tutorial = lazy(fresh(() => import('./Tutorial.tsx').then((m) => ({ default: m.Tutorial }))));
 import { useSound } from './sound.ts';
@@ -113,26 +123,32 @@ const money2 = (n: number) => `$${n.toFixed(2)}`;
 
 /** One colour per area of the plant, readable on light and dark. */
 const AREA_COLOR: Record<Area, string> = {
-  WOOD: '#a0703c', PCBA: '#2f8a6e', SMART: '#3a7bd5', TRACK: '#7a5cc7', CASE: '#6b7480', MECHA: '#c0508a',
+  FAB: '#5b6bd6', WOOD: '#a0703c', PCBA: '#2f8a6e', SMART: '#3a7bd5', TRACK: '#7a5cc7', CASE: '#6b7480', MECHA: '#c0508a',
   ASSY: '#b5532f', SEAL: '#2a8fa8', ENV: '#8a8f2a', FINAL: '#c98a12', PACK: '#7d6a55',
 };
 
 /** running: the line makes a week's sets; week: it stands still for the weekly report. */
 type Phase = 'between' | 'running' | 'week';
 /** The tabs of the workbench under the line. */
-type DockTab = 'report' | 'line' | 'live' | 'shop' | 'spec' | 'bench';
+type DockTab = 'report' | 'line' | 'live' | 'shop' | 'products';
 const DOCK_TABS: readonly [DockTab, string][] = [
-  ['report', '📋 Weekly report'],
+  // Where improving the line starts: the tab is lit yellow.
   ['line', '🏭 Build the line'],
-  ['live', '📡 Stations live'],
+  // What a run opens on: every station live, with the test readings.
+  ['live', '📡 Live stations & tester'],
   ['shop', '🛒 Shop'],
-  ['spec', '🎛️ Build spec'],
-  ['bench', '🔬 Test bench & upgrades'],
+  // The product and what its sets are made of, in one tab.
+  ['products', '📦 Product & build spec'],
+  ['report', '📋 Weekly report'],
 ];
+/** The tab a run opens on. */
+const FIRST_DOCK: DockTab = 'live';
 /** With auto-continue on, how long the weekly report stays up. */
 const AUTO_WEEK_MS = 2500;
 const ROMAN = ['', 'I', 'II', 'III'];
-const ownedOf = (s: Save): Owned => ({ plant: plantOf(s), products: s.products, known: s.known, runs: s.runs });
+/** No run yet (one array, so a memo keyed on it holds). */
+const NO_LOTS: readonly LotResult[] = [];
+const ownedOf = (s: Save): Owned => ({ plant: plantOf(s), products: s.products, known: s.known, runs: s.runs, stored: s.stored });
 
 /** A save with one more thing bought (deals applied), and what it cost; null when it cannot be bought. */
 function saveAfter(save: Save, kind: Purchase['kind'], id: string, at?: string): { next: Save; cost: number } | null {
@@ -157,6 +173,7 @@ function saveAfter(save: Save, kind: Purchase['kind'], id: string, at?: string):
     chosen: { ...(p.chosen ?? save.chosen) },
     tune: { ...(p.tune ?? save.tune) },
     boss: p.boss ? { ...p.boss } : undefined,
+    brew: p.brew,
     products: [...r.owned.products],
     // A newly tooled product is the one the next run builds.
     product: p.product,
@@ -214,6 +231,10 @@ interface Summary {
   review: RunReview;
   /** What the shutdown took: staff who left and stock used up. */
   lost: { staff: number; stock: string[] };
+  /** Weeks survived against the record and the runs before (survival.ts). */
+  verdict: Verdict;
+  /** The earlier runs' weeks, oldest first (the chart beside the verdict). */
+  earlier: number[];
 }
 
 export function FactoryView({ active }: { active: boolean }) {
@@ -226,6 +247,8 @@ export function FactoryView({ active }: { active: boolean }) {
   const [holidayDone, setHolidayDone] = useState('');
   /** A shop tab asked for from outside the shop (the casino), a new n each time. */
   const [shopWant, setShopWant] = useState<{ tab: ShopTab; n: number } | null>(null);
+  /** The cheer over the line for a week worth one (a new `n` replays it). */
+  const [cheer, setCheer] = useState<{ text: string; n: number } | null>(null);
   const [speed, setSpeed] = useState<(typeof SPEEDS)[number]>(2);
   const [offer, setOffer] = useState<KaizenId[]>([]);
   /** The floor terminal: plant messages and each week's closing figures (the sets of the week in progress are drawn live). */
@@ -239,7 +262,7 @@ export function FactoryView({ active }: { active: boolean }) {
   const [, setFrame] = useState(0);
   /** The shop and build spec, opened from the HUD while the line runs. */
   /** The workbench under the line: its tabs are always there and always the same size; only the player switches them. */
-  const [dock, setDock] = useState<DockTab>('report');
+  const [dock, setDock] = useState<DockTab>(FIRST_DOCK);
   /** A weekly report arrived while another tab was open: the Report tab shows a dot until it is looked at. */
   const [reportNew, setReportNew] = useState(false);
   /** A station picked on the 3D line, to show in the line builder's inspector. */
@@ -247,6 +270,8 @@ export function FactoryView({ active }: { active: boolean }) {
   const dockNow = useRef<DockTab>('report');
   dockNow.current = dock;
   const openDock = (tab: DockTab) => {
+    // A new tab starts at its top: the panes share one scroll box, so it kept the last tab's place.
+    if (tab !== dockNow.current) document.querySelector('.workbench .dock-body')?.scrollTo(0, 0);
     setDock(tab);
     if (tab === 'report') setReportNew(false);
   };
@@ -272,6 +297,11 @@ export function FactoryView({ active }: { active: boolean }) {
 
   const push = (...lines: TermLine[]) => setTerm((t) => [...t, ...lines].slice(-TERM_KEEP));
   const say = (line: string) => push({ kind: 'sys', text: line });
+  const [termText, setTermText] = useState<typeof import('./termText.ts') | null>(null);
+  useEffect(() => {
+    void loadTermText().then(setTermText, () => undefined);
+  }, []);
+
 
   function startRun(from: Save = save) {
     const seed = randomSeed();
@@ -282,9 +312,11 @@ export function FactoryView({ active }: { active: boolean }) {
     setTotals(NO_TOTALS);
     setLastLot(null);
     setSummary(null);
+    setCheer(null);
     const p = PRODUCT[from.product];
     setTerm((t) => [...t.slice(-60), { kind: 'cmd', text: `mes run start --product ${from.product} --run ${from.runs + 1}` }, { kind: 'sys', text:
-      `Run ${from.runs + 1}: ${p.icon} ${p.name} in ${run.line.material.icon} ${run.line.material.name}, ${run.line.route.length} stations, ${run.line.staff.workers} staff. About ${run.line.lotSize} sets a week.` }]);
+      `Run ${from.runs + 1}: ${p.icon} ${p.name} in ${run.line.material.icon} ${run.line.material.name}, ${run.line.route.length} stations, ${run.line.staff.workers} staff. About ${run.line.lotSize} sets a week.` },
+      ...(termText?.runBanner(run.line, from.runs + 1) ?? []).map((l) => ({ kind: 'info' as const, ...l }))]);
     setSave((s) => ({ ...s, runs: s.runs + 1 }));
     setPaused(false);
     setPhase('running');
@@ -312,6 +344,7 @@ export function FactoryView({ active }: { active: boolean }) {
     setSave((s) => {
       const after: Save = {
         ...s, scores, bank: s.bank + review.payout,
+        bestWeeks: Math.max(s.bestWeeks, run.lotsDone), weeks: [...s.weeks, run.lotsDone].slice(-WEEKS_KEPT),
         workers: kept.plant.workers ?? s.workers, crew: { ...(kept.plant.crew ?? {}) }, materials: ['wood'], options: [], known: [...(kept.known ?? [])], material: 'wood', spec: {},
       };
       return { ...after, deals: rollDeals(ownedOf(after), makeRng(randomSeed())) };
@@ -326,7 +359,7 @@ export function FactoryView({ active }: { active: boolean }) {
       { kind: 'sys', text: `Grade ${review.grade} (${review.score}/100). Performance bonus ${money(review.payout)} paid into the bank.` },
       { kind: 'sys', text: `Shutdown: ${lost.staff} staff left${lost.stock.length ? `, stock used up: ${lost.stock.join(', ')}` : ''}. Machines, improvements, stations and robots stay.` },
     );
-    setDock('report');
+    setDock(FIRST_DOCK);
     setReportNew(false);
     setSummary({
       reason: run.over ?? 'STOPPED',
@@ -345,6 +378,8 @@ export function FactoryView({ active }: { active: boolean }) {
       rank,
       review,
       lost,
+      verdict: verdict(run.lotsDone, save.bestWeeks, save.weeks),
+      earlier: save.weeks,
     });
     animRef.current = null;
     setPhase('between');
@@ -358,6 +393,12 @@ export function FactoryView({ active }: { active: boolean }) {
     const l = anim.lot;
     setLastLot(l);
     if (dockNow.current !== 'report') setReportNew(true);
+    // A week survived. Some are worth a cheer: a milestone, a new rank, the record falling.
+    const cheer = l.shutdown ? null : cheerAt(run.lotsDone, save.bestWeeks);
+    if (cheer) {
+      setCheer({ text: cheer, n: run.lotsDone });
+      say(cheer);
+    }
     // The week's profit goes to the bank (a losing week comes out of it), so it can be spent mid-run.
     setSave((s) => ({ ...s, bank: Math.max(0, s.bank + l.capital) }));
     setTotals((t) => {
@@ -369,7 +410,7 @@ export function FactoryView({ active }: { active: boolean }) {
       };
     });
     // The week's sets and its closing figures go into the terminal's history.
-    push(...weekLines(l, Infinity, run.line.route, false), { kind: 'close', lot: l });
+    push(...weekLines(l, Infinity, run.line.route, false), { kind: 'close', lot: l }, ...(termText?.weekDigest(l, run.line) ?? []).map((d) => ({ kind: 'info' as const, ...d })));
     if (l.shutdown) {
       say(`🛑 Quality hold: ${l.rollingPct}% of the sets of the last ${LOOKBACK_LOTS} weeks failed (the limit is ${run.line.shutdownPct}%). Line shut down.`);
       endRun(run, l.rollingPct);
@@ -392,6 +433,8 @@ export function FactoryView({ active }: { active: boolean }) {
       say(`🔁 ${MATERIAL[was].name} is unavailable: next week runs on ${MATERIAL[run.material].name}.`);
     }
     animRef.current = null;
+    // An upgrade to pick stops the line until it is picked. The tab the player is on stays theirs: the Weekly report
+    // tab blinks instead (and with auto-continue on, a card is picked for them).
     setOffer(run.kaizenDue() ? run.offer() : []);
     setPhase('week');
   }
@@ -523,7 +566,12 @@ export function FactoryView({ active }: { active: boolean }) {
     const t = setTimeout(() => {
       const run = runRef.current;
       if (!run) return;
-      if (offer.length) report([run.pickKaizen(offer[0], Date.now())]);
+      if (offer.length) {
+        // Any of the cards, not always the left one.
+        const pick = offer[Math.floor(Math.random() * offer.length)];
+        report([run.pickKaizen(pick, Date.now())]);
+        say(`Auto-continue picked an upgrade: ${KAIZEN[pick].icon} ${KAIZEN[pick].name}.`);
+      }
       setOffer([]);
       setPhase('running');
     }, AUTO_WEEK_MS);
@@ -542,9 +590,22 @@ export function FactoryView({ active }: { active: boolean }) {
 
   const shop: ShopActions = {
     showMachine(id) {
-      openDock('line');
-      setFocus({ id, n: Date.now(), machine: true });
+      shop.go({ to: 'machine', id });
+    },
+    showProducts() {
+      openDock('products');
+    },
+    go(g) {
+      if (g.to === 'station' || g.to === 'machine') {
+        openDock('line');
+        setFocus({ id: g.id, n: Date.now(), machine: g.to === 'machine' });
+      } else if (g.to === 'product') openDock('products');
+      else {
+        openDock('shop');
+        setShopWant((w) => ({ tab: 'robots', n: (w?.n ?? 0) + 1 }));
+      }
       requestAnimationFrame(() => document.querySelector('.workbench')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+      flashTarget(g);
     },
     buy(kind, id) {
       const running = phase !== 'between';
@@ -628,7 +689,15 @@ export function FactoryView({ active }: { active: boolean }) {
       }
     },
     choose(id) {
-      if (save.products.includes(id)) setSave((s) => ({ ...s, product: id }));
+      if (!save.products.includes(id) || save.product === id) return;
+      const next: Save = { ...save, product: id };
+      setSave(next);
+      if (phase !== 'between') {
+        // On the line from the next week (F-052): this week's sets are already made.
+        runRef.current?.refit(plantOf(next));
+        push({ kind: 'cmd', text: `line product ${id}` }, { kind: 'sys', text: `${PRODUCT[id].icon} ${PRODUCT[id].name} is on the line from next week.` });
+        setHealthVersion((v) => v + 1);
+      }
     },
     material(id) {
       if (phase !== 'between') chooseMaterial(id);
@@ -641,6 +710,8 @@ export function FactoryView({ active }: { active: boolean }) {
   };
 
   const run = runRef.current;
+  // The next product, once the bank covers it: the header and the Products tab both show a dot.
+  const dueProduct = productDue(save);
   const anim = animRef.current;
 
   // How each station is doing: worked out again when a week ends, an event changes, or something is bought, repaired or serviced.
@@ -664,7 +735,26 @@ export function FactoryView({ active }: { active: boolean }) {
       { kind: 'sys', text: kind === 'repair' ? `${STATION[id].name} repaired for ${money(cost)}: the breakdown is over.` : `${STATION[id].name} serviced for ${money(cost)}: half its wear is gone from next week.` },
     );
     setHealthVersion((v) => v + 1);
+  };  /** A station's card with its Repair and Service buttons: on the 3D line and on the tiles of Stations live. */
+  const stationPopup = (id: StationId) => {
+    const h = health.get(id);
+    return h ? (
+      <>
+        <StationCard id={id} h={h} bank={save.bank} onRepair={() => maintain('repair', id)} onService={() => maintain('service', id)} />
+        <button
+          className="s3-open"
+          onClick={() => {
+            openDock('line');
+            setFocus({ id, n: Date.now() });
+            document.querySelector('.workbench')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+          }}
+        >
+          🔎 Everything about this machine
+        </button>
+      </>
+    ) : null;
   };
+
 
   // The roulette table is open only while a company holiday is on (announced or under way).
   const holiday = phase !== 'between' && run?.events.some((e) => e.id === 'holiday') ? `${run.runId}|${run.lotsDone}` : null;
@@ -695,7 +785,7 @@ export function FactoryView({ active }: { active: boolean }) {
   const drawn = run ? (weekRoute ? shownRoute(weekRoute, run.line.route) : run.line.route) : [];
 
   return (
-    <section className="view factory" hidden={!active}>
+    <section className={`view factory ${phase !== 'between' ? 'running' : ''}`} hidden={!active}>
       <Suspense fallback={null}>
         <Tutorial shown={active} runs={save.runs} />
       </Suspense>
@@ -733,6 +823,11 @@ export function FactoryView({ active }: { active: boolean }) {
               onSpeed={setSpeed}
               onStop={stopRun}
               onAutoWeek={() => setSave((s) => ({ ...s, autoWeek: !s.autoWeek }))}
+              productDue={dueProduct?.name}
+              onProducts={() => {
+                openDock('products');
+                document.querySelector('.workbench')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+              }}
               shopOpen={dock === 'shop'}
               onShop={() => {
                 openDock(dock === 'shop' ? 'report' : 'shop');
@@ -742,6 +837,11 @@ export function FactoryView({ active }: { active: boolean }) {
               onSound={toggleSound}
             />
             {/* Everything from here down keeps its height while the weeks run, so nothing moves under the cursor. */}
+            {cheer && (
+              <div className="cheer" key={cheer.n} role="status">
+                {cheer.text}
+              </div>
+            )}
             <div className="events-row">
               <Events events={run.events} />
               {table && (
@@ -754,7 +854,7 @@ export function FactoryView({ active }: { active: boolean }) {
               )}
               {holiday && hasHR && <span className="holiday-note">🙅 Company holiday: HR keeps the casino shut. {money(HOLIDAY_CASH)} holiday cash instead.</span>}
             </div>
-            <Suspense fallback={<div className="stage3d loading" style={{ height: stageHeight(drawn.length, phone) }}>Loading the line…</div>}>
+            <Suspense fallback={<div className="stage3d loading" style={{ height: stageHeight(drawn.length, phone, drawn.filter((s) => s.area === 'FAB').length) }}>Loading the line…</div>}>
             <Stage3D
               state={{ route: drawn, built: weekRoute, lot: phase === 'running' ? (anim?.lot ?? null) : null, beat: anim?.beat ?? -1, tickMs }}
               colours={AREA_COLOR}
@@ -782,24 +882,8 @@ export function FactoryView({ active }: { active: boolean }) {
                 ) : null
               }
               issues={issues}
-              station={(id) => {
-                const h = health.get(id);
-                return h ? (
-                  <>
-                    <StationCard id={id} h={h} bank={save.bank} onRepair={() => maintain('repair', id)} onService={() => maintain('service', id)} />
-                    <button
-                      className="s3-open"
-                      onClick={() => {
-                        openDock('line');
-                        setFocus({ id, n: Date.now() });
-                        document.querySelector('.workbench')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-                      }}
-                    >
-                      🔎 Everything about this machine
-                    </button>
-                  </>
-                ) : null;
-              }}
+              weeks={<WeeksSurvived weeks={run.lotsDone} best={save.bestWeeks} />}
+              station={stationPopup}
               preview={
                 <>
                   <Suspense fallback={<div style={{ width: 190, height: 125 }} />}>
@@ -814,14 +898,15 @@ export function FactoryView({ active }: { active: boolean }) {
               </button>
             </Stage3D>
             </Suspense>
-            {/* The workbench: six tabs that never appear, disappear or change size. Every pane stays mounted, so switching is instant and nothing is lost. */}
+            {/* The workbench: five tabs that never appear, disappear or change size. Every pane stays mounted, so switching is instant and nothing is lost. */}
             <div className="workbench">
               <div className="dock-tabs" role="tablist" aria-label="Workbench">
                 {DOCK_TABS.map(([id, label]) => (
-                  <button key={id} role="tab" data-tour={`dock-${id}`} aria-selected={dock === id} className={dock === id ? 'on' : ''} onClick={() => openDock(id)}>
+                  <button key={id} role="tab" data-tour={`dock-${id}`} aria-selected={dock === id} className={`${dock === id ? 'on' : ''} ${id === 'line' ? 'nudge' : ''} ${id === 'report' && offer.length > 0 && dock !== 'report' && !save.autoWeek ? 'blink' : ''}`} onClick={() => openDock(id)}>
                     {label}
                     {id === 'report' && (reportNew || (offer.length > 0 && dock !== 'report')) && <span className="deal-dot" title={offer.length > 0 ? 'Pick an upgrade' : 'A new weekly report'} />}
                     {id === 'line' && Object.keys(issues).length > 0 && <span className="deal-dot warn" title="A station needs attention" />}
+                    {id === 'products' && dueProduct && <span className="deal-dot" title={`You can unlock ${dueProduct.name}`} />}
                   </button>
                 ))}
                 <span className="dock-bank">
@@ -869,8 +954,26 @@ export function FactoryView({ active }: { active: boolean }) {
               />
               </Suspense>
             </div>
-            <div className="dock-pane" hidden={dock !== 'live'}>
-              <Line run={run} anim={anim} totals={totals} />
+            <div className="dock-pane live-pane" hidden={dock !== 'live'}>
+              {/* The test readings and the run's upgrades, then every station: one place to watch the line. */}
+              <div className="below">
+                <TestBench run={run} anim={anim} />
+                <div className="kaizen-held">
+                  <h3>Upgrades this run</h3>
+                  {run.kaizens.length === 0 ? (
+                    <p className="muted">You pick one every {KAIZEN_EVERY} weeks, in the weekly report.</p>
+                  ) : (
+                    <ul>
+                      {run.kaizens.map((k) => (
+                        <li key={k} title={KAIZEN[k].text}>
+                          {KAIZEN[k].icon} {KAIZEN[k].name}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+              <Line run={run} anim={anim} totals={totals} station={stationPopup} />
             </div>
             <div className="dock-pane report-slot" hidden={dock !== 'report'}>
               {lastLot ? (
@@ -882,31 +985,18 @@ export function FactoryView({ active }: { active: boolean }) {
                 </div>
               )}
             </div>
-            <div className="dock-pane below" hidden={dock !== 'bench'}>
-              <TestBench run={run} anim={anim} />
-              <div className="kaizen-held">
-                <h3>Upgrades this run</h3>
-                {run.kaizens.length === 0 ? (
-                  <p className="muted">You pick one every {KAIZEN_EVERY} weeks, in the weekly report.</p>
-                ) : (
-                  <ul>
-                    {run.kaizens.map((k) => (
-                      <li key={k} title={KAIZEN[k].text}>
-                        {KAIZEN[k].icon} {KAIZEN[k].name}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </div>
-            <div className="dock-pane run-shop" hidden={dock !== 'spec'}>
-              <BuildSpec run={run} save={save} shop={shop} />
-            </div>
             <div className="dock-pane run-shop" hidden={dock !== 'shop'}>
               <h3>
                 🛒 Shop <span className="muted small">· what you buy now is on the line from next week</span>
               </h3>
               <Shop save={save} shop={shop} midRun table={table} want={shopWant} />
+            </div>
+            <div className="dock-pane run-shop" hidden={dock !== 'products'}>
+              <h3>
+                📦 Products <span className="muted small">· unlock or switch any time: a switch is on the line from next week</span>
+              </h3>
+              <Products save={save} shop={shop} midRun />
+              <BuildSpec run={run} save={save} shop={shop} />
             </div>
               </div>
             </div>
@@ -918,6 +1008,7 @@ export function FactoryView({ active }: { active: boolean }) {
         lines={term}
         live={run && anim && phase === 'running' ? weekLines(anim.lot, anim.beat, anim.route, true) : []}
         busy={phase === 'running' && !paused}
+        status={termText?.termStatus(phase === 'between' ? null : lastLot, phase === 'between' ? null : (run?.line ?? null), save.bank) ?? ''}
       />
     </section>
   );
@@ -926,13 +1017,20 @@ export function FactoryView({ active }: { active: boolean }) {
 // ---- the floor terminal -------------------------------------------------------
 
 const TERM_KEEP = 400;
+/** Typed commands and their excuses kept above the prompt. */
+const TERM_CHAT = 24;
+const loadExcuses = fresh(() => import('./excuses.ts'));
+// The terminal's words (the run banner, the weekly digest, the status line) load right after the first screen.
+const loadTermText = fresh(() => import('./termText.ts'));
 
 type TermLine =
   | { kind: 'cmd'; text: string }
   | { kind: 'sys'; text: string }
   | { kind: 'set'; lot: LotResult; set: SetResult; time: string }
   | { kind: 'step'; time: string; station: string; serial: string; text: string; level: 'ok' | 'warn' | 'fail' }
-  | { kind: 'close'; lot: LotResult };
+  | { kind: 'close'; lot: LotResult }
+  /** A tagged line of the digest (termText.ts): the SECS/GEM exchange, quality, costs, alarms. */
+  | ({ kind: 'info' } & InfoLine);
 
 /** How many of the line's latest beats the terminal prints station steps for (older ones have scrolled away). */
 const STEP_BEATS = 10;
@@ -1081,6 +1179,22 @@ const TERM_SHOW = 260;
  * and shop purchases.
  */
 const TERMINAL_KEY = 'gammon-gauntlet-terminal';
+const TERMINAL_H_KEY = 'gammon-gauntlet-terminal-h';
+/** The size button's steps, px of log: small (the default), medium, large. */
+const TERM_SIZES = [104, 260, 480] as const;
+/** A stored or dragged height made safe: a number, between a few lines and most of the window. */
+const termHeight = (raw: string | null): number => {
+  const h = Number(raw);
+  const max = typeof window === 'undefined' ? 480 : Math.max(160, Math.round(window.innerHeight * 0.7));
+  return Number.isFinite(h) && h > 0 ? Math.round(Math.max(60, Math.min(max, h))) : TERM_SIZES[0];
+};
+function readStored(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
 function readTerminal(): string | null {
   try {
     return localStorage.getItem(TERMINAL_KEY);
@@ -1089,7 +1203,24 @@ function readTerminal(): string | null {
   }
 }
 
-function Terminal({ lines, live, busy }: { lines: TermLine[]; live: TermLine[]; busy: boolean }) {
+function Terminal({ lines, live, busy, status }: { lines: TermLine[]; live: TermLine[]; busy: boolean; status: string }) {
+  // What is being typed, and what was typed before (the up and down arrows walk through it).
+  const [typing, setTyping] = useState('');
+  const past = useRef<string[]>([]);
+  const at = useRef(0);
+  // What was typed and what it got back: kept right above the prompt, under the line's own output, so a reply is
+  // never buried by the week going by. Nothing typed is ever run: it is answered with an excuse (excuses.ts, loaded
+  // the first time something is typed).
+  const [chat, setChat] = useState<{ cmd: boolean; text: string }[]>([]);
+  const say = (cmd: boolean, text: string) => setChat((c) => [...c, { cmd, text }].slice(-TERM_CHAT));
+  const onCommand = (text: string) => {
+    say(true, text);
+    const n = past.current.length;
+    void loadExcuses().then(
+      (m) => say(false, m.excuseFor(text, n)),
+      () => say(false, 'The excuse generator failed to load. Even our excuses have excuses.'),
+    );
+  };
   // Shut until asked for, and as it was left: open, it lies over the bottom of the workbench (F-026).
   const [open, setOpenState] = useState(() => terminalStartsOpen(readTerminal()));
   const setOpen = (f: (o: boolean) => boolean) =>
@@ -1106,17 +1237,55 @@ function Terminal({ lines, live, busy }: { lines: TermLine[]; live: TermLine[]; 
   const all = [...lines, ...live].slice(-TERM_SHOW);
   // Follow the output, unless the operator has scrolled up to read.
   const stick = useRef(true);
-  useEffect(() => {
+  // Before the browser paints, not after: an effect scrolled one frame late, so every new line showed for a frame
+  // above the fold and then jumped (the terminal flickered while a week ran).
+  useLayoutEffect(() => {
     const el = box.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   });
+  // How tall the log is: dragged by the grip on its top edge, or stepped with the size button; kept between visits.
+  const [height, setHeightState] = useState(() => termHeight(readStored(TERMINAL_H_KEY)));
+  const setHeight = (h: number) => {
+    const next = termHeight(String(h));
+    setHeightState(next);
+    try {
+      localStorage.setItem(TERMINAL_H_KEY, String(next));
+    } catch {
+      // No storage: the default height next time.
+    }
+  };
+  const drag = useRef<{ y: number; h: number } | null>(null);
   return (
     <div className={`terminal dock ${open ? '' : 'shut'}`} aria-label="Line terminal">
+      {open && (
+        <div
+          className="t-grip"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Drag to resize the terminal"
+          title="Drag to resize the terminal"
+          onPointerDown={(e) => {
+            drag.current = { y: e.clientY, h: height };
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={(e) => drag.current && setHeightState(termHeight(String(drag.current.h + drag.current.y - e.clientY)))}
+          onPointerUp={(e) => {
+            if (drag.current) setHeight(drag.current.h + drag.current.y - e.clientY);
+            drag.current = null;
+          }}
+        />
+      )}
       <div className="t-bar">
         <span className="t-dots" aria-hidden>
           <i /> <i /> <i />
         </span>
         <span>line01@gammon-plant: ~/mes {busy ? '· running' : '· idle'}</span>
+        <span className="t-status">{status}</span>
+        {open && (
+          <button className="t-toggle" onClick={() => setHeight(TERM_SIZES.find((h) => h > height + 4) ?? TERM_SIZES[0])} title="Make the terminal taller (it goes round: small, medium, large)">
+            ⤢ size
+          </button>
+        )}
         <button className="t-toggle" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
           {open ? '▾ hide' : '▴ show log'}
         </button>
@@ -1124,6 +1293,7 @@ function Terminal({ lines, live, busy }: { lines: TermLine[]; live: TermLine[]; 
       {open && (
         <ol
           ref={box}
+          style={{ height }}
           onScroll={(e) => {
             const el = e.currentTarget;
             stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
@@ -1141,6 +1311,11 @@ function Terminal({ lines, live, busy }: { lines: TermLine[]; live: TermLine[]; 
                 <span className="t-serial">{l.serial}</span>
                 <span>{l.text}</span>
               </li>
+            ) : l.kind === 'info' ? (
+              <li key={i} className={`t-step ${l.level}`}>
+                <span className="t-station">{l.tag}</span>
+                <span>{l.text}</span>
+              </li>
             ) : (
               <li key={i} className={l.kind === 'cmd' ? 't-cmd' : 't-sys'}>
                 {l.kind === 'cmd' ? '$ ' : '# '}
@@ -1148,8 +1323,43 @@ function Terminal({ lines, live, busy }: { lines: TermLine[]; live: TermLine[]; 
               </li>
             ),
           )}
+          {chat.map((c, i) => (
+            <li key={`c${i}`} className={c.cmd ? 't-cmd' : 't-sys t-excuse'}>
+              {c.cmd ? '$ ' : '# '}
+              {c.text}
+            </li>
+          ))}
           <li className="t-cmd t-prompt">
-            $ <span className={busy ? 'cursor on' : 'cursor'}>▋</span>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const text = typing.trim().slice(0, 120);
+                if (!text) return;
+                past.current = [...past.current.slice(-30), text];
+                at.current = past.current.length;
+                setTyping('');
+                stick.current = true;
+                onCommand(text);
+              }}
+            >
+              ${' '}
+              <input
+                className="t-input"
+                value={typing}
+                onChange={(e) => setTyping(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+                  e.preventDefault();
+                  at.current = Math.max(0, Math.min(past.current.length, at.current + (e.key === 'ArrowUp' ? -1 : 1)));
+                  setTyping(past.current[at.current] ?? '');
+                }}
+                maxLength={120}
+                spellCheck={false}
+                autoComplete="off"
+                aria-label="Terminal command"
+                placeholder="type a command (try: help)"
+              />
+            </form>
           </li>
         </ol>
       )}
@@ -1178,6 +1388,9 @@ function Hud(p: {
   onAutoWeek: () => void;
   shopOpen: boolean;
   onShop: () => void;
+  /** The next product, when the bank can unlock it now. */
+  productDue?: string;
+  onProducts: () => void;
   sound: boolean;
   onSound: () => void;
 }) {
@@ -1187,8 +1400,13 @@ function Hud(p: {
   const level = rolling >= line.shutdownPct ? 'bad' : rolling >= line.warnPct ? 'warn' : 'ok';
   return (
     <div className="hud">
-      <Stat label="Building" value={`${line.product.icon} ${line.product.name}`} small />
-      <Stat label="Week" value={String(Math.max(1, p.run.lotsDone))} />
+      <button className="stat stat-btn" data-tour="hud-product" onClick={p.onProducts} title="Unlock or switch products: a switch is on the line from next week">
+        <span className="stat-label">Building ▾</span>
+        <span className="stat-value smaller">
+          {line.product.icon} {line.product.name}
+          {p.productDue && <span className="deal-dot" title={`You can unlock ${p.productDue}`} />}
+        </span>
+      </button>
       <Stat label="Material" value={`${line.material.icon} ${line.material.name}`} small />
       <Stat label="Operators / needed" value={staffShort(line.staff, p.run.plant.crew)} small />
       <Stat label="Sets shipped" value={String(p.totals.good + p.totals.reworked)} />
@@ -1217,7 +1435,7 @@ function Hud(p: {
         </div>
         <button onClick={p.onPause}>{p.paused ? '▶ Resume' : '⏸ Pause'}</button>
         <button className={p.shopOpen ? 'on' : ''} data-tour="shop-btn" onClick={p.onShop} title="Buy tools, stations, staff and materials, and change the build spec, while the line runs">
-          🛒 Shop &amp; build spec
+          🛒 Shop
         </button>
         <button onClick={p.onSound} aria-pressed={!p.sound} title="Mute or unmute all game sound (M)">
           {p.sound ? '🔊 Mute' : '🔇 Muted'}
@@ -1234,6 +1452,80 @@ function Hud(p: {
           </label>
         )}
       </div>
+    </div>
+  );
+}
+
+/** A number that counts up to its value when it appears (at once for a reader who asked for less motion). */
+function CountUp({ to }: { to: number }) {
+  const still = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (still) return;
+    let frame = 0;
+    const t0 = performance.now();
+    const ms = Math.min(1800, 600 + to * 45);
+    const tick = (t: number) => {
+      const k = Math.min(1, (t - t0) / ms);
+      // Fast, then slowing into the last few weeks.
+      setN(Math.round(to * (1 - (1 - k) ** 3)));
+      if (k < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [to, still]);
+  return <>{still ? to : n}</>;
+}
+
+/** The run's header: weeks survived, the number the run is played for, with the record (or the next rank) to chase. */
+function WeeksSurvived({ weeks, best }: { weeks: number; best: number }) {
+  const s = survival(weeks, best);
+  return (
+    <div className={`weeks ${s.record ? 'record' : ''}`} data-tour="weeks" title={`${s.rank.icon} ${s.rank.name}. ${s.goal}`}>
+      <span className="stat-label">Weeks survived</span>
+      {/* A new key each week: the number pops as it grows. */}
+      <span className="weeks-n" key={weeks}>
+        {weeks}
+      </span>
+      <span className="weeks-goal">
+        {s.record ? `🔥 New record (was ${best})` : s.goal}
+      </span>
+      <span className="weeks-bar" aria-hidden>
+        <span style={{ width: `${Math.round(s.progress * 100)}%` }} />
+      </span>
+      <span className="weeks-rank">
+        {s.rank.icon} {s.rank.name}
+      </span>
+    </div>
+  );
+}
+
+/** The end of a run: how long the factory survived, big, against the record and the runs before. */
+function SurvivedHero({ v, earlier }: { v: Verdict; earlier: readonly number[] }) {
+  const runs = [...earlier, v.weeks];
+  const top = Math.max(1, ...runs);
+  return (
+    <div className={`surv ${v.record ? 'record' : ''}`}>
+      <div className="surv-count">
+        <span className="surv-n">
+          <CountUp to={v.weeks} />
+        </span>
+        <span className="surv-unit">weeks survived</span>
+      </div>
+      <div className="surv-words">
+        <b className="surv-line">{v.record ? `🔥 ${v.line}` : v.line}</b>
+        <span>
+          {v.rank.icon} {v.rank.name} · #{v.place} of your last {v.of} run{v.of === 1 ? '' : 's'}
+        </span>
+        <span className="surv-hook">{v.hook}</span>
+      </div>
+      {runs.length > 1 && (
+        <div className="surv-chart" role="img" aria-label={`Weeks survived in your last ${runs.length} runs: ${runs.join(', ')}`}>
+          {runs.map((w, i) => (
+            <span key={i} className={i === runs.length - 1 ? 'now' : ''} style={{ height: `${Math.max(6, Math.round((100 * w) / top))}%` }} title={`${w} weeks`} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -1293,7 +1585,27 @@ function stationStats(line: LineSettings, st: Station, lotNo: number): [string, 
   return rows;
 }
 
-function Line({ run, anim, totals }: { run: FactoryRun; anim: Anim | null; totals: Totals }) {
+function Line({ run, anim, totals, station }: { run: FactoryRun; anim: Anim | null; totals: Totals; station?: (id: StationId) => ReactNode }) {
+  // A station's card, as on the 3D line: hover a tile (or tap it), and the card's buttons work while the pointer is on it.
+  const [card, setCard] = useState<{ id: StationId; x: number; y: number; over: boolean } | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  // The card closes a moment after the pointer leaves, not at once: on the bottom row it hangs below the grid, and the
+  // pointer crosses a gap (outside the grid's box) on its way to the card's buttons (F-053).
+  const grace = useMemo(() => hoverGrace(() => setCard(null)), []);
+  const stay = grace.stay;
+  const closeSoon = grace.leave;
+  useEffect(() => stay, [stay]);
+  const show = (id: StationId, el: HTMLElement) => {
+    stay();
+    const wrap = wrapRef.current;
+    if (!wrap || !station) return;
+    const w = wrap.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const view = el.closest('.dock-body')?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
+    // Over the tile when there is more room above it in the panel, else under it.
+    const over = r.top - view.top > view.bottom - r.bottom;
+    setCard({ id, x: r.left + r.width / 2 - w.left, y: (over ? r.top : r.bottom) - w.top, over });
+  };
   const line = run.line;
   const route = line.route;
   const lotNo = anim?.lot.lotNo ?? run.lotsDone + 1;
@@ -1315,7 +1627,26 @@ function Line({ run, anim, totals }: { run: FactoryRun; anim: Anim | null; total
   });
 
   return (
-    <div className="line-wrap">
+    <div
+      className="line-wrap"
+      ref={wrapRef}
+      onMouseLeave={closeSoon}
+      onClick={(e) => {
+        if (!(e.target as HTMLElement).closest('.line > li, .s3-card')) setCard(null);
+      }}
+    >
+      {card && station && (
+        <div
+          className={`s3-card line-card ${card.over ? 'card-over' : 'card-under'}`}
+          style={{ left: `clamp(150px, ${card.x}px, calc(100% - 150px))`, top: card.y }}
+          role="dialog"
+          aria-label="Station status"
+          onMouseEnter={stay}
+          onMouseLeave={closeSoon}
+        >
+          {station(card.id)}
+        </div>
+      )}
       <ol className={`line ${dense ? 'dense' : ''}`} style={{ '--cols': route.length } as CSSProperties}>
         {route.map((st, i) => {
           const set = at.get(i) ?? null;
@@ -1328,9 +1659,11 @@ function Line({ run, anim, totals }: { run: FactoryRun; anim: Anim | null; total
           return (
             <li
               key={st.id}
-              className={`station ${st.kind} ${hit ? 'hit' : ''} ${failed ? 'caught' : ''}`}
+              className={`station ${st.kind} ${hit ? 'hit' : ''} ${failed ? 'caught' : ''} ${card?.id === st.id ? 'picked' : ''}`}
               style={{ '--area': AREA_COLOR[st.area] } as CSSProperties}
-              title={`${st.name} (${AREA_LABEL[st.area]}): ${st.does}`}
+              title={station ? undefined : `${st.name} (${AREA_LABEL[st.area]}): ${st.does}`}
+              onMouseEnter={(e) => show(st.id, e.currentTarget)}
+              onClick={(e) => show(st.id, e.currentTarget)}
             >
               <div className="station-head">
                 <span className="station-icon" aria-hidden>
@@ -1755,8 +2088,10 @@ interface ShopActions {
   option: (id: OptionId) => void;
   /** Goes to a station's machine in the line builder's inspector (where its Mk upgrade is). */
   showMachine: (id: StationId) => void;
-  /** Opens the Products tab (between runs only: there is none during a run). */
+  /** Opens the Products tab. */
   showProducts?: () => void;
+  /** A shortcut (shortcut.ts): goes to where a station, a machine's Mk, a product or a robot is bought. */
+  go: (g: Go) => void;
 }
 
 type ShopTab = 'giga' | 'workshops' | 'improvements' | 'tests' | 'aids' | 'materials' | 'parts' | 'staff' | 'robots' | 'roulette';
@@ -1802,6 +2137,7 @@ function partsProps(save: Save, shop: ShopActions): PartsProps {
     onBuy2: (kind, id) => shop.buy(kind, id),
     onChooseRival: (station, rival) => shop.chooseRival(station, rival),
     onShowProducts: shop.showProducts,
+    onGo: shop.go,
     seen: save.seenModules,
     onSeen: (id) => shop.seen(id),
   };
@@ -1825,6 +2161,7 @@ function dealName(save: Save, d: Deal): string {
     case 'rival': return RIVAL[d.id]?.name ?? d.id;
     case 'tune': return d.id;
     case 'boss': return BOSS_LEVELS[Number(d.id) - 1]?.name ?? 'A boss';
+    case 'brew': return `Beerbot brew: ${BREWS[Number(d.id) - 1]?.name ?? d.id}`;
   }
 }
 
@@ -1835,7 +2172,11 @@ function dealName(save: Save, d: Deal): string {
 function BuyButton({ save, shop, kind, id, none = 'Maxed' }: { save: Save; shop: ShopActions; kind: Purchase['kind']; id: string; none?: string }) {
   const o = ownedOf(save);
   const price = priceOf(o, kind, id, save.deals);
-  if (price === null) return <button disabled>{none}</button>;
+  if (price === null) {
+    // Locked by something the plant can get: the greyed button is a shortcut to it.
+    const lock = whyLocked(o, kind, id);
+    return lock ? <Locked lock={lock} onGo={shop.go} /> : <button disabled>{none}</button>;
+  }
   const deal = save.deals.find((d) => d.kind === kind && d.id === id);
   return (
     <span className="buy">
@@ -1852,7 +2193,7 @@ function BuyButton({ save, shop, kind, id, none = 'Maxed' }: { save: Save; shop:
 }
 
 /** The tabs of the workbench between runs. */
-type YardTab = 'review' | 'line' | 'shop' | 'spec' | 'products' | 'scores';
+type YardTab = 'review' | 'line' | 'shop' | 'products' | 'scores';
 
 function Between({ save, summary, onStart, shop: runShop, restarting, onAutoRestart }: {
   save: Save; summary: Summary | null; onStart: () => void; shop: ShopActions;
@@ -1863,14 +2204,25 @@ function Between({ save, summary, onStart, shop: runShop, restarting, onAutoRest
   const [introOpen, setIntroOpen] = useState(false);
   // A machine asked for (a locked choice's 🔧): this screen's line builder opens at it.
   const [focus, setFocus] = useState<{ id: StationId; n: number; machine?: boolean } | null>(null);
+  const [shopWant, setShopWant] = useState<{ tab: ShopTab; n: number } | null>(null);
   const shop: ShopActions = {
     ...runShop,
     showMachine(id) {
-      setTab('line');
-      setFocus((f) => ({ id, n: (f?.n ?? 0) + 1, machine: true }));
+      shop.go({ to: 'machine', id });
     },
     showProducts() {
       setTab('products');
+    },
+    go(g) {
+      if (g.to === 'station' || g.to === 'machine') {
+        setTab('line');
+        setFocus((f) => ({ id: g.id, n: (f?.n ?? 0) + 1, machine: g.to === 'machine' }));
+      } else if (g.to === 'product') setTab('products');
+      else {
+        setTab('shop');
+        setShopWant((w) => ({ tab: 'robots', n: (w?.n ?? 0) + 1 }));
+      }
+      flashTarget(g);
     },
   };
   const plant = plantOf(save);
@@ -1883,8 +2235,7 @@ function Between({ save, summary, onStart, shop: runShop, restarting, onAutoRest
     ...(summary ? ([['review', '📋 Run review']] as [YardTab, string][]) : []),
     ['line', '🏭 Build the line'],
     ['shop', '🛒 Shop'],
-    ['spec', '🎛️ Build spec'],
-    ['products', '📦 Products'],
+    ['products', '📦 Product & build spec'],
     ['scores', '🏆 Leaderboard & coverage'],
   ];
   return (
@@ -1892,6 +2243,7 @@ function Between({ save, summary, onStart, shop: runShop, restarting, onAutoRest
       {summary ? (
         <div className={`summary ${summary.reason === 'QUALITY_HOLD' ? 'hold' : ''}`}>
           <h2>{summary.reason === 'QUALITY_HOLD' ? '🛑 Quality hold: factory shut down' : 'Run stopped'}</h2>
+          <SurvivedHero v={summary.verdict} earlier={summary.earlier} />
           <p>
             {PRODUCT[summary.product].icon} {PRODUCT[summary.product].name}: {summary.lots} weeks, <b>{summary.shipped} sets shipped</b>,{' '}
             {money(summary.capital)} earned
@@ -1949,6 +2301,11 @@ function Between({ save, summary, onStart, shop: runShop, restarting, onAutoRest
           Next run: {product.icon} <b>{product.name}</b> · {route.length} stations · {money(product.margin)} a set ·{' '}
           {save.workers}/{staffNeeded(plant)} staff
         </span>
+        {save.bestWeeks > 0 && (
+          <span className="best-weeks" title="The longest your factory has survived. Beat it.">
+            🏆 Record: <b>{save.bestWeeks} weeks</b>
+          </span>
+        )}
         <PlayerName />
         {(save.crew.shareholder ?? 0) > 0 ? (
           <label className="toggle auto-restart" title="When a run ends, the next one starts by itself: the operators the line needs are hired and another shareholder is bought if the bank covers it">
@@ -1968,7 +2325,7 @@ function Between({ save, summary, onStart, shop: runShop, restarting, onAutoRest
       <div className="workbench">
         <div className="dock-tabs" role="tablist" aria-label="Workbench">
           {tabs.map(([id, label]) => (
-            <button key={id} role="tab" data-tour={`tab-${id}`} aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
+            <button key={id} role="tab" data-tour={`tab-${id}`} aria-selected={tab === id} className={`${tab === id ? 'on' : ''} ${id === 'line' ? 'nudge' : ''}`} onClick={() => setTab(id)}>
               {label}
               {id === 'shop' && save.deals.length > 0 && <span className="deal-dot" title="Something is on sale" />}
             </button>
@@ -1980,7 +2337,7 @@ function Between({ save, summary, onStart, shop: runShop, restarting, onAutoRest
         <div className="dock-body">
       {summary && (
         <div className={`dock-pane summary ${summary.reason === 'QUALITY_HOLD' ? 'hold' : ''}`} hidden={tab !== 'review'}>
-          <Review r={summary.review} reason={summary.reason} lost={summary.lost} save={save} shop={shop} />
+          <Review r={summary.review} reason={summary.reason} lost={summary.lost} save={save} shop={shop} v={summary.verdict} />
         </div>
       )}
       <div className="dock-pane" hidden={tab !== 'line'}>
@@ -2002,9 +2359,6 @@ function Between({ save, summary, onStart, shop: runShop, restarting, onAutoRest
       />
       </Suspense>
       </div>
-      <div className="dock-pane" hidden={tab !== 'spec'}>
-      <BuildSpec run={null} save={save} shop={shop} />
-      </div>
       <div className="dock-pane yard-shop" hidden={tab !== 'shop'}>
       {save.deals.length > 0 && (
         <div className="deals">
@@ -2016,10 +2370,14 @@ function Between({ save, summary, onStart, shop: runShop, restarting, onAutoRest
           ))}
         </div>
       )}
-      <Shop save={save} shop={shop} />
+      <Shop save={save} shop={shop} want={shopWant} />
       </div>
-      <div className="dock-pane" hidden={tab !== 'products'}>
+      <div className="dock-pane product-spec" hidden={tab !== 'products'}>
+      <h3>
+        📦 Products <span className="muted small">· what the next run builds</span>
+      </h3>
       <Products save={save} shop={shop} />
+      <BuildSpec run={null} save={save} shop={shop} />
       </div>
       <div className="dock-pane" hidden={tab !== 'scores'}>
       <BoardTable />
@@ -2093,15 +2451,19 @@ function CauseList({ causes }: { causes: Cause[] }) {
 }
 
 /** The run review: the grade and bonus, the books, why the plant shut down, and what each failure cost with its fix. */
-function Review({ r, reason, lost, save, shop }: { r: RunReview; reason: 'QUALITY_HOLD' | 'STOPPED'; lost: { staff: number; stock: string[] }; save: Save; shop: ShopActions }) {
+function Review({ r, reason, lost, save, shop, v }: { r: RunReview; reason: 'QUALITY_HOLD' | 'STOPPED'; lost: { staff: number; stock: string[] }; save: Save; shop: ShopActions; v: Verdict }) {
   // Worked out from what the plant owns now: an item leaves the list once it is bought.
   const advice = recommend(r, ownedOf(save), save.bank);
   return (
     <div className="review">
       <div className="review-top">
-        <div className={`grade g-${r.grade}`} aria-label={`Grade ${r.grade}`}>
-          <span>{r.grade}</span>
-          <small>{r.score}/100</small>
+        {/* The number the run was played for, first on the card. (Not a `.grade`: the card has one, the stamp. F-054) */}
+        <div className="grades">
+          <div className={`weeks-badge ${v.record ? 'record' : ''}`} aria-label={`${v.weeks} weeks survived`}>
+            <span>{v.weeks}</span>
+            <small>{v.weeks === 1 ? 'week' : 'weeks'}</small>
+          </div>
+          <small className="weeks-note">{v.record ? '🔥 new record' : `#${v.place} of ${v.of} runs`}</small>
         </div>
         <div className="review-pay">
           <h3>
@@ -2125,6 +2487,10 @@ function Review({ r, reason, lost, save, shop }: { r: RunReview; reason: 'QUALIT
             ))}
           </ul>
         </div>
+        {/* The grade, stamped on the card: in the room between the bonus and the books. */}
+        <Suspense fallback={<div className="stamp-slot" />}>
+          <GradeStamp grade={r.grade} score={r.score} run={save.runs} />
+        </Suspense>
         <dl className="review-books">
           <dt>Sets started</dt>
           <dd>{r.started.toLocaleString()}</dd>
@@ -2296,7 +2662,33 @@ function Shop({ save, shop, midRun = false, table = null, want = null }: { save:
   );
 }
 
-function Products({ save, shop }: { save: Save; shop: ShopActions }) {
+/** Under a product the bank can't cover yet: how far off it is, so a greyed button never looks broken. */
+function ShortBy({ save, id }: { save: Save; id: ProductId }) {
+  const price = priceOf(ownedOf(save), 'product', id, save.deals);
+  if (price === null || price <= save.bank) return null;
+  const pct = Math.min(100, Math.round((save.bank / price) * 100));
+  return (
+    <li className="short-by">
+      <span className="small">
+        Bank {money(save.bank)} · <b>{money(price - save.bank)} more</b> to unlock
+      </span>
+      <span className="short-bar" aria-hidden>
+        <span style={{ width: `${pct}%` }} />
+      </span>
+      <span className="muted small">Runs pay into the bank when they end; spending mid-run comes out of it too.</span>
+    </li>
+  );
+}
+
+/** The next product to unlock, when the bank covers it now (deals applied). */
+function productDue(save: Save) {
+  const next = PRODUCTS.find((p) => !save.products.includes(p.id));
+  if (!next) return null;
+  const price = priceOf(ownedOf(save), 'product', next.id, save.deals);
+  return price !== null && price <= save.bank ? next : null;
+}
+
+function Products({ save, shop, midRun }: { save: Save; shop: ShopActions; midRun?: boolean }) {
   return (
     <ol className="products">
       {PRODUCTS.map((p) => {
@@ -2305,7 +2697,7 @@ function Products({ save, shop }: { save: Save; shop: ShopActions }) {
         const chosen = save.product === p.id;
         const stations = routeFor(p.id, []).length;
         return (
-          <li key={p.id} className={`product ${chosen ? 'chosen' : ''} ${owned ? 'owned' : prevOwned ? 'next' : 'locked'}`}>
+          <li key={p.id} data-at={`product:${p.id}`} className={`product ${chosen ? 'chosen' : ''} ${owned ? 'owned' : prevOwned ? 'next' : 'locked'}`}>
             <span className="product-icon" aria-hidden>
               {p.icon}
             </span>
@@ -2316,16 +2708,17 @@ function Products({ save, shop }: { save: Save; shop: ShopActions }) {
             </span>
             {owned ? (
               <button className={chosen ? 'on' : ''} disabled={chosen} onClick={() => shop.choose(p.id)}>
-                {chosen ? 'Building this' : 'Build this'}
+                {chosen ? 'Building this' : midRun ? 'Switch to this' : 'Build this'}
               </button>
             ) : prevOwned ? (
               <ul className="shop">
                 <li>
                   <BuyButton save={save} shop={shop} kind="product" id={p.id} />
                 </li>
+                <ShortBy save={save} id={p.id} />
               </ul>
             ) : (
-              <button disabled>🔒 Unlock {PRODUCTS[p.tier - 1].name} first</button>
+              <Locked lock={whyLocked(ownedOf(save), 'product', p.id)!} onGo={shop.go} />
             )}
           </li>
         );
@@ -2679,21 +3072,11 @@ function BuildSpec({ run, save, shop }: { run: FactoryRun | null; save: Save; sh
       </h3>
       <p className="spec-sum">
         About <b>{now.lotSize} sets a week</b> · sells for <b>{money(now.margin)}</b> · parts &amp; materials <b>{money2(now.materialCost)}</b> ·
-        clears <b>{money2(clears(now))}</b> a set · wages {money(now.wages)} a week{' '}
-        <button className="link" onClick={() => setOpen((o) => !o)}>
-          {open ? 'hide the cost of a set' : 'show the cost of a set'}
-        </button>
+        clears <b>{money2(clears(now))}</b> a set · wages {money(now.wages)} a week
       </p>
-      {open && (
-        <ul className="costs">
-          {now.costs.map((c) => (
-            <li key={c.station ?? 'stock'}>
-              <span>{c.name}</span>
-              <b>{money2(c.cost)}</b>
-            </li>
-          ))}
-        </ul>
-      )}
+      <Suspense fallback={<section className="bom"><button className="bom-head">▸ 📑 Bill of materials</button></section>}>
+        <BillOfMaterials line={now} plant={plant} week={{ material, spec, events }} history={run?.history ?? NO_LOTS} open={open} onToggle={() => setOpen((o) => !o)} />
+      </Suspense>
       <div className="spec-row">
         <span className="spec-slot">Board</span>
         <div className="spec-opts">
@@ -2953,9 +3336,7 @@ function BossRow({ save, shop }: { save: Save; shop: ShopActions }) {
           {BOSS_LEVELS.map((b) => {
             if (b.tier > top) {
               return (
-                <span key={b.level} className="muted small boss-lock" title={`Opens when the plant is tooled for ${PRODUCTS.find((p) => p.tier === b.tier)?.name}`}>
-                  🔒 {b.name}: {b.runs} runs
-                </span>
+                <Locked key={b.level} className="mini" lock={{ ...whyLocked(ownedOf(save), 'boss', String(b.level))!, label: `${b.name}: ${b.runs} runs` }} onGo={shop.go} />
               );
             }
             const price = priceOf(ownedOf(save), 'boss', String(b.level), save.deals);
@@ -3094,10 +3475,49 @@ function Roulette({ table }: { table: Table }) {
   );
 }
 
+/** Under the beerbot: what it pours, the overtime, next week's odds of a tipsy week or a hangover day, and the next brew. */
+function BeerTap({ save, shop }: { save: Save; shop: ShopActions }) {
+  const beer = beerOf(plantOf(save));
+  const next = BREWS[beer.brew.tier];
+  const price = next ? priceOf(ownedOf(save), 'brew', String(next.tier), save.deals) : null;
+  const hr = (save.crew.hr ?? 0) > 0;
+  return (
+    <div className="beer-tap small">
+      <span>
+        {beer.brew.icon} Pouring <b>{beer.brew.name}</b>: +{(beer.brew.overtime * 100).toFixed(1)}% sets a week each in overtime, wages +{(beer.brew.wage * 100).toFixed(1)}% each.
+      </span>
+      {beer.bots > 0 && (
+        <span>
+          {beer.poured} pouring{hr && beer.bots > beer.poured ? ` (HR allows one: ${beer.bots - beer.poured} parked in the store room)` : ''} · overtime +
+          {((beer.brew.overtime * beer.poured) * 100).toFixed(0)}% sets ·{' '}
+          <span className={beer.chance > 0.25 ? 'beer-risk bad' : beer.chance > 0 ? 'beer-risk warn' : 'beer-risk'}>
+            {beer.chance > 0 ? `${Math.round(beer.chance * 100)}% chance a week of a tipsy week or a hangover day` : `no hangovers up to ${BEER_SAFE} beerbots`}
+          </span>
+        </span>
+      )}
+      {hr && <span className="muted">🙅 Your HR manager allows one beerbot on the line.</span>}
+      {next && (
+        <span className="beer-next">
+          Next brew: {next.icon} <b>{next.name}</b> ({next.text}) +{(next.overtime * 100).toFixed(1)}% each, risk ×{next.risk}{' '}
+          {price === null ? (
+            <Locked className="mini" lock={whyLocked(ownedOf(save), 'brew', String(next.tier))!} onGo={shop.go} />
+          ) : (
+            <button className="mini" disabled={price > save.bank} onClick={() => shop.buy('brew', String(next.tier))}>
+              {money(price)}
+            </button>
+          )}
+        </span>
+      )}
+    </div>
+  );
+}
+
 function Robots({ save, shop }: { save: Save; shop: ShopActions }) {
   const top = Math.max(...save.products.map((p) => PRODUCT[p].tier));
   const list = ROBOTS.filter((r) => r.tier <= top);
   const upkeep = ROBOTS.reduce((sum, r) => sum + (save.robots[r.id] ?? 0) * r.upkeep, 0);
+  const plant = plantOf(save);
+  const cap = (id: RobotId) => beerCap(plant, id);
   return (
     <div className="staff">
       <p>
@@ -3107,17 +3527,18 @@ function Robots({ save, shop }: { save: Save; shop: ShopActions }) {
         {list.map((r) => {
           const n = save.robots[r.id] ?? 0;
           return (
-            <li key={r.id} className="upgrade">
+            <li key={r.id} data-at={`robot:${r.id}`} className="upgrade">
               <span className="upgrade-icon" aria-hidden>
                 {r.icon}
               </span>
               <div className="upgrade-text">
                 <b>
-                  {r.name} <span className="count">{n}</span> <span className="muted small">of {r.max}</span>
+                  {r.name} <span className="count">{n}</span> <span className="muted small">of {cap(r.id)}</span>
                 </b>
                 <span className="small">{r.text}</span>
                 <span className="muted small">Upkeep {money(r.upkeep)} a week each.</span>
-                <Pips n={n} of={r.max} />
+                <Pips n={n} of={cap(r.id)} />
+                {r.id === 'beerbot' && <BeerTap save={save} shop={shop} />}
               </div>
               <BuyButton save={save} shop={shop} kind="robot" id={r.id} none="Fleet full" />
             </li>

@@ -1,0 +1,194 @@
+/* The grade: an inspector's rubber stamp, slammed on the report card (GradeStamp.tsx). Loaded with the report card. */
+
+/* Its place on the card: the room between the bonus and the books, the stamp in the middle of it. */
+.stamp-slot {
+  position: relative;
+  flex: 1 1 300px;
+  display: grid;
+  place-items: center;
+  min-height: 290px;
+}
+/* While the inspector hovers, the card's line about the grade and its bonus is out of focus: no spoilers. */
+.review.stamping .review-pay > h3,
+.review.stamping .review-pay > p {
+  filter: blur(7px);
+}
+.review-pay > h3,
+.review-pay > p {
+  transition: filter 0.3s;
+}
+.stamp-wait {
+  position: absolute;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--muted);
+  animation: stamp-aim 0.5s ease-in-out infinite alternate;
+}
+.stamp-wait i {
+  font-style: normal;
+  animation: stamp-dot 0.9s infinite;
+}
+.stamp-wait i:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.stamp-wait i:nth-child(3) {
+  animation-delay: 0.4s;
+}
+@keyframes stamp-aim {
+  to {
+    transform: translateY(-6px) scale(1.04);
+  }
+}
+@keyframes stamp-dot {
+  50% {
+    opacity: 0.15;
+  }
+}
+
+.stamp {
+  --ink: var(--bad);
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 10px 26px 12px;
+  border: 5px solid var(--ink);
+  border-radius: 14px;
+  outline: 2px solid var(--ink);
+  outline-offset: 4px;
+  color: var(--ink);
+  /* Stencil where the machine has it; a condensed poster face everywhere else. */
+  font-family: Stencil, 'Stencil Std', Impact, Haettenschweiler, 'Arial Narrow Bold', 'Arial Black', sans-serif;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  transform: rotate(-7deg);
+  filter: url(#stamp-ink);
+}
+/* In the page but unseen until it lands. */
+.stamp-slot.hover .stamp {
+  opacity: 0;
+}
+/* The landing, once for each slam (S++ twice, GOD three times). */
+.stamp-slot.down .stamp {
+  animation: stamp-slam 0.26s cubic-bezier(0.2, 1.5, 0.4, 1) var(--slams, 1);
+}
+@keyframes stamp-slam {
+  from {
+    transform: rotate(-24deg) scale(3.4);
+    opacity: 0.2;
+  }
+  60% {
+    transform: rotate(-5deg) scale(0.9);
+    opacity: 1;
+  }
+}
+.stamp.g-S {
+  --ink: #c98a12;
+}
+.stamp.g-A {
+  --ink: var(--good);
+}
+.stamp.g-B {
+  --ink: #3a7bd5;
+}
+.stamp.g-C {
+  --ink: var(--warn);
+}
+/* The better the rating, the more the ink glows; the top ones pulse, and GOD runs through every colour. */
+.p3 .stamp,
+.p4 .stamp {
+  box-shadow: 0 0 26px color-mix(in srgb, var(--ink) 45%, transparent);
+}
+.p5 .stamp,
+.p6 .stamp,
+.p7 .stamp {
+  box-shadow: 0 0 44px color-mix(in srgb, var(--ink) 70%, transparent);
+}
+.down.p5 .stamp,
+.down.p6 .stamp {
+  animation:
+    stamp-slam 0.26s cubic-bezier(0.2, 1.5, 0.4, 1) var(--slams, 1),
+    stamp-pulse 1.2s ease-in-out 0.8s infinite alternate;
+}
+.down .stamp.god {
+  animation:
+    stamp-slam 0.26s cubic-bezier(0.2, 1.5, 0.4, 1) 3,
+    stamp-pulse 0.7s ease-in-out 0.9s infinite alternate,
+    stamp-god 3s linear 0.9s infinite;
+}
+@keyframes stamp-pulse {
+  to {
+    transform: rotate(-7deg) scale(1.06);
+  }
+}
+@keyframes stamp-god {
+  to {
+    filter: url(#stamp-ink) hue-rotate(360deg);
+  }
+}
+.stamp-ring {
+  font-size: 0.62rem;
+  white-space: nowrap;
+}
+.stamp-label {
+  font-size: 1.1rem;
+}
+.stamp .grade {
+  width: auto;
+  height: auto;
+  border: 0;
+  transform: none;
+  color: inherit;
+  font-weight: 400;
+}
+.stamp .grade span {
+  font-size: 7rem;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.stamp .grade small {
+  font-size: 1.5rem;
+  letter-spacing: 0.06em;
+}
+.stamp-word {
+  margin-top: 2px;
+  padding: 1px 12px;
+  border-block: 3px solid var(--ink);
+  font-size: 1.25rem;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+/* Sparks off the impact: each flies its own way (stamp.ts sparkAt). */
+.sparks {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  pointer-events: none;
+}
+.sparks i {
+  position: absolute;
+  width: var(--z);
+  height: var(--z);
+  border-radius: 1px;
+  background: hsl(var(--h) 95% 60%);
+  box-shadow: 0 0 8px hsl(var(--h) 95% 60%);
+  opacity: 0;
+  transform: rotate(45deg);
+  animation: spark 0.9s ease-out var(--t) 1 both;
+}
+/* The top ratings keep throwing them. */
+.sparks.shower i {
+  animation-iteration-count: infinite;
+  animation-duration: 1.4s;
+}
+@keyframes spark {
+  from {
+    opacity: 1;
+    transform: translate(0, 0) rotate(45deg) scale(1.4);
+  }
+  to {
+    opacity: 0;
+    transform: translate(var(--x), calc(var(--y) + 30px)) rotate(225deg) scale(0.2);
+  }
+}

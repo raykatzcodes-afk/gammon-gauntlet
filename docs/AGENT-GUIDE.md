@@ -60,7 +60,7 @@ npm install                 # once
 npm test                    # vitest: ~430 tests, about 20 s. Must stay green.
 npm run typecheck           # tsc -b
 npm run lint                # eslint, zero warnings allowed in CI
-npm run build && node ci/check-bundle.ts     # production build + size budgets (gzip: JS 170 kB on first load, 220 kB later, CSS 14 kB)
+npm run build && node ci/check-bundle.ts     # production build + size budgets (gzip: JS 175 kB on first load, 220 kB later; CSS 15 kB on first load, 3 kB later)
 node ci/check-unit-areas.ts                  # every test group must be listed in .gitlab-ci.yml (see 6)
 TEST_DATABASE_URL=mysql://root:pw@127.0.0.1:3399/scratch npm test   # also the MariaDB tests (wipes that database)
 ```
@@ -87,7 +87,7 @@ Stable selectors (checked 2026-12-20):
 | Stop run | `button` with text `Stop run` |
 | Start next week (auto-continue off) | `button.s3-next` |
 | Upgrade cards after a week | `.week-upgrade .kaizen-card` |
-| Workbench tabs | `[role=tab]`, by text: `Weekly report`, `Build the line`, `Stations live`, `Shop`, `Build spec`; between runs also `Run review`, `Products`, `Leaderboard & coverage` |
+| Workbench tabs | `[role=tab]`, by text, in this order: `Build the line` (lit yellow), `Live stations & tester` (what a run opens on), `Shop`, `Product & build spec` (the products, then the build spec under them), `Weekly report` (its tab gets the class `blink` while an upgrade card waits; no tab is ever switched for the player); between runs also `Run review`, `Leaderboard & coverage`. The run's header `.stat-btn` ("Building ▾") opens Products; Build spec's `.bom-head` opens the bill of materials. `.s3-weeks .weeks-n` is the weeks survived, at the top of the 3D stage, `.surv .surv-n` on the end screen (it counts up for about a second: wait before reading it). The report card's `.review .grade` is in the page at once with the rating and score (`A 71/100`; above S the stamp's own `S+`, `S++`, `GOD`), though the stamp is only seen after 2 to 4 seconds of suspense (`.stamp-slot.down`). The terminal's `.t-input` takes typed text and only ever answers with a joke (it is not a command line). A `.shortcut` button (`data-go="station:CMM"`, `product:smart`...) is a locked buy button that navigates instead of buying: what it points at carries `data-at` with the same value (rules in `src/factory/shortcut.ts`) |
 | Tutorial | `.tour-card` (buttons `Skip tutorial`, `Skip this step`, `Next`, `Finish`), `.tour-btn` in the header restarts it; the cards find their targets by `[data-tour="..."]` (`go`, `stop`, `tab-line`, `dock-shop`, `drawer-parts`, `mes-tab`...) |
 | Line builder: slots on the line | `.belt [data-slot="<STATION_ID>"]` (`.tile.installed`, `.tile.socket`) |
 | Parts bin drawers and filters | `[data-tour="drawer-parts"]` opens Parts; `.bin-filter button` (All, Steps, Tests, Aids, Can place; categories in Parts) |
@@ -125,7 +125,7 @@ it with Playwright's `devices['iPhone 13']` and `locator.tap()`.
 
 | Path | What |
 |---|---|
-| `src/factory/` | The game's rules, no UI: `sim.ts` (a run, a week, the shutdown), `content.ts` (every station, material, card, robot, boss...), `progress.ts` (the shop), `rivals.ts` (rival stations, upgrade paths), `modules.ts` (the 185 parts, traits, combos, power) |
+| `src/factory/` | The game's rules, no UI: `sim.ts` (a run, a week, the shutdown), `content.ts` (every station, material, card, robot, boss...), `progress.ts` (the shop), `rivals.ts` (rival stations, upgrade paths), `modules.ts` (the 189 parts, traits, combos, power) |
 | `src/ui/FactoryView.tsx` | The game screen (large file). `FloorPlan.tsx` the line builder, `StationShop.tsx` a station's rivals, upgrades and parts, `Parts.tsx` the parts drawer and a part's card, `Stage3D.tsx` the 3D line with its staff and robots |
 | `src/ui/tutorial.ts`, `Tutorial.tsx` | The tutorial: its 20 steps (what each points at and waits for) and the cards over the page |
 | `src/ui/DashboardView.tsx`, `Analytics.tsx`, `analyticsData.ts` | The MES dashboard and its ten analytics pages |
@@ -143,7 +143,7 @@ it with Playwright's `devices['iPhone 13']` and `locator.tap()`.
   `it.fails(...)`. Before committing, check the test fails **on its assertion**, not on a crash or typo.
 - **A new test file or `describe` block** must be listed in the unit matrix of `.gitlab-ci.yml` (an area with
   `FILTER='.'` owns its whole file). `node ci/check-unit-areas.ts` says what is missing.
-- **Migrations are never edited once on `main`.** Add `server/db/migrations/011_....sql`. Avoid reserved words as
+- **Migrations are never edited once on `main`.** Add `server/db/migrations/012_....sql`. Avoid reserved words as
   column names or aliases (`load`, `escaped`, ...): `server/db/schema.test.ts` checks.
 - **No file may end in a blank line or have trailing spaces** (CI's git hygiene step; `ci/checks.test.ts` F-023).
 - **Gameplay changes must keep the golden replays** (`src/factory/replay.test.ts`) or regenerate them on purpose.

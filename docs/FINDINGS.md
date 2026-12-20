@@ -83,6 +83,9 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-049 | Playtest bot | Since the tutorial (PR #20) a fresh browser opens on its welcome card, over a dark backdrop that takes the clicks: `tools/playtest.ts` could no longer press Go ("locator.click: Timeout 5000ms exceeded", the button found but covered). Found 2026-12-20 while updating the agent guide | Fixed (on `docs/homepage-guide`) | `tools/playtestCore.test.ts` F-049 |
 | F-050 | Playtest bot | On a fresh save ($0) the shop's only enabled buttons are machine chips ("🔧 Kiln drying Mk II →") that open the line builder. The bot counted one as its cheapest purchase, lost the shop, then waited 30 s on each of 9 shop tabs it could no longer see: Go came 4.5 min late and a 2-minute bot run finished 0 runs | Fixed (on `docs/homepage-guide`) | `tools/playtestCore.test.ts` F-050 |
 | F-051 | Game UI | In a station's card, the right-hand upgrade path stood 28 px past the edge of the card and was cut off ("Station wears 35% faster" clipped) at every window width. Found 2026-12-20 while taking the README screenshots | Fixed (on `docs/homepage-guide`) | `tools/styles.test.ts` F-051 |
+| F-052 | Game | Products could only be unlocked or switched between runs: a player in a run could not find the Smart LED set, and between runs its $15,000 button was greyed with no reason given. The sim also kept a run's product for the whole run. Reported by the player 2026-12-20 | Fixed (on `feature/wafer-fab`) | `src/factory/overhaul.test.ts` F-052 |
+| F-053 | Game UI | In Live stations & tester, the card of a tile on the bottom row closed as the pointer moved from the tile to the card's Repair / Service buttons: the card hangs below the grid, and the gap between them is outside the grid's box. Reported by the player 2026-12-20 with a screenshot | Fixed (on `feature/wafer-fab`) | `src/ui/terminal.test.ts` F-053 |
+| F-054 | Playtest bot | The weeks-survived badge on the report card was given the class `grade` and stood before the grade, so the playtest bot (`.review .grade`, the first one) would have read "6 weeks" as the run's grade. Found 2026-12-20 while restyling the grade, before a bot run used it | Fixed (on `feature/wafer-fab`) | `tools/styles.test.ts` F-054 |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -898,3 +901,48 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
 - **Tests:** `tools/styles.test.ts` F-051 reads the stylesheet: no bare `1fr` in `.ss-tree li`'s columns, and
   `.ss-path .fx` wraps. Before the fix it failed on its assertion (`expected '34px 1fr 1fr' not to match /\b1fr\b/`).
 - **Seen live:** no detector (a layout overflow is not in the running log).
+
+### F-052: products could not be unlocked or switched mid-run
+- **Seen:** 2026-12-20, the player asked where the Smart LED set was: "I can't unlock it". The 📦 Products tab was only
+  in the between-runs workbench, and its $15,000 button was simply greyed while the bank held less, with nothing
+  saying how much more was needed. During a run there was no way to reach it at all.
+- **Defects pinned:** `MID_RUN` (`src/factory/progress.ts`) left out `product`, and `FactoryRun.refit` kept the
+  product the run started with, so even a product switched in the save stayed off the line until the next run.
+- **Fix:** products can be bought mid-run; a refit takes the new product (giga projects still stay as the run began),
+  so it is on the line from the next week and each lot's `LOT_DETAIL` names the product it made. The workbench has a
+  📦 Products tab during the run, the header's "Building" opens it (with a dot when the next product is affordable),
+  and an unaffordable product shows the bank, how much more is needed and a progress bar. Checked in the browser:
+  unlocked Smart LED mid-run with a $20,000 bank (bank $5,000 after, the header showed 💡 Smart LED set), switched
+  back to Classic, no page errors.
+- **Tests:** `src/factory/overhaul.test.ts` F-052: `MID_RUN` has `product`, and after a mid-run refit to `smart` the
+  next week is built as `smart`, sends its route and its lot detail says `smart`. Before the fix it failed on its
+  assertion (`expected 'classic' to be 'smart'`).
+- **Seen live:** no detector (a missing button is not in the running log); the MES has the product per lot.
+
+### F-053: a bottom-row station card closed before its buttons could be reached
+- **Seen:** 2026-12-20, the player's screenshot of Live stations & tester on the classic line (two rows of tiles):
+  hovering a tile of the bottom row opened its card under the tile, and moving the pointer down to Repair made the
+  card vanish. Tiles of the top row worked.
+- **Defect pinned:** the card closed on `mouseleave` of the grid (`.line-wrap`) and of the card, at once. The card
+  hangs 14 px from its tile; for the last row it lies below the grid's own box, so the pointer in that gap is outside
+  both and the card closed before the pointer arrived.
+- **Fix:** `src/ui/hoverGrace.ts`: leaving starts a 350 ms countdown, and arriving on the card or a tile stops it.
+  Checked in the browser on the bottom row: the card stays while the pointer crosses to it, and its Service button
+  takes the click.
+- **Tests:** `src/ui/terminal.test.ts` F-053 (two): the card is not closed during the grace period and stays open
+  when the pointer arrives in time; a pointer that leaves closes it once. Before the fix (a grace of 0 ms) the first
+  failed on its assertion (`expected "vi.fn()" to not be called at all, but actually been called 1 times`), and the second on `expected "vi.fn()" to be called 1 times, but got 2 times`.
+- **Seen live:** no detector (pointer movement is not in the running log).
+
+### F-054: the weeks badge would have been read as the grade
+- **Seen:** 2026-12-20, reading `tools/playtest.ts` before restyling the report card's grade: it takes the grade from
+  `page.locator('.review .grade').first()`. The weeks-survived badge added the same day carried `class="grade
+  weeks-grade"` and came first in the card, so the bot's summary would have said grade "6 weeks" for every run. No
+  bot run happened between the two changes; nothing wrong was recorded.
+- **Defect pinned:** two elements with the class `grade` inside `.review`, the first not a grade.
+- **Fix:** the badge is `.weeks-badge`; the card's only `.grade` is inside the grade stamp and holds the letter and
+  the score, nothing else, and is in the page from the start (unseen during the stamp's suspense).
+- **Tests:** `tools/styles.test.ts` F-054 reads the report card's source: one `grade` element in `Review` and the
+  stamp (`src/ui/GradeStamp.tsx`), with the run's grade class on it, and the weeks badge is not one. Before the fix it failed on its assertion
+  (`expected 2 to be 1`).
+- **Seen live:** no detector (the playtest bot's summary is where it would have shown).

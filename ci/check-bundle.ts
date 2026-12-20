@@ -25,13 +25,18 @@ const DIST = join(import.meta.dirname, '..', 'dist');
 // 160 since 2026-12-19 (later): the catalogue became 183 parts that modify stations, with traits and combos (155.1).
 // Their screens (Parts.tsx) load later with the line builder. The next trim: split the parts' texts from their numbers.
 // 170 since 2026-12-19 (station rework): 41 more stations, 41 rival stations and every station's upgrade paths (164.0).
-const JS_KB = Number(process.env.BUNDLE_JS_KB ?? 170);
+// 175 since 2026-12-20 (wafer fab): 14 fab stations, chip faults and the tree layout of the line (171.2).
+const JS_KB = Number(process.env.BUNDLE_JS_KB ?? 175);
 const LAZY_KB = Number(process.env.BUNDLE_LAZY_KB ?? 220);
 // 9 kB until the line builder (belt, parts bin, inspector, workbench tabs) added about 1 kB of styles on 2026-12-18;
 // 12 since 2026-12-19 (the analytics pages and the leaderboard took it to 11.1).
 // 13 since the phone layout and the holiday dialog (12.3); 12.4 with the staff on the line.
 // 14: the station inspector's rivals, upgrade paths and parts (2026-12-19).
-const CSS_KB = Number(process.env.BUNDLE_CSS_KB ?? 14);
+// 15 since 2026-12-20: weeks survived (the header's counter, the cheer, the end screen), the bill of materials and the
+// wide-window layout (14.7); unused rules were removed first (the old cost list, the modal, the material cards).
+const CSS_KB = Number(process.env.BUNDLE_CSS_KB ?? 15);
+// Stylesheets that come with a lazy chunk (since 2026-12-20: the grade stamp's, 1.1 kB), counted apart like lazy JS.
+const LAZY_CSS_KB = Number(process.env.BUNDLE_LAZY_CSS_KB ?? 3);
 const errors: string[] = [];
 
 if (!existsSync(join(DIST, 'index.html'))) throw new Error('dist/index.html missing: run npm run build first');
@@ -42,7 +47,6 @@ for (const [, ref] of html.matchAll(/(?:src|href)="\/?([^"#?]+)"/g)) {
 }
 
 const assets = readdirSync(join(DIST, 'assets'));
-const gz = (ext: string) => assets.filter((f) => f.endsWith(ext)).reduce((s, f) => s + gzipSync(readFileSync(join(DIST, 'assets', f))).length, 0) / 1024;
 // The first load is what index.html names, plus whatever those files import statically.
 const size = (f: string) => gzipSync(readFileSync(join(DIST, 'assets', f))).length / 1024;
 const first = new Set<string>();
@@ -57,14 +61,22 @@ for (const [, ref] of html.matchAll(/(?:src|href)="\/?assets\/([^"#?]+\.js)"/g))
 const allJs = assets.filter((f) => f.endsWith('.js'));
 const js = [...first].reduce((s, f) => s + size(f), 0);
 const lazy = allJs.filter((f) => !first.has(f)).reduce((s, f) => s + size(f), 0);
-const css = gz('.css');
+// CSS the same way: what index.html links is the first load; a lazy chunk's own stylesheet (the grade stamp's) comes
+// with that chunk.
+const firstCss = new Set([...html.matchAll(/href="\/?assets\/([^"#?]+\.css)"/g)].map((m) => m[1]));
+const allCss = assets.filter((f) => f.endsWith('.css'));
+const css = allCss.filter((f) => firstCss.has(f)).reduce((s, f) => s + size(f), 0);
+const lazyCss = allCss.filter((f) => !firstCss.has(f)).reduce((s, f) => s + size(f), 0);
 if (first.size === 0) errors.push('index.html names no script in dist/assets');
 console.log(`JS  ${js.toFixed(1)} kB gzip on first load (budget ${JS_KB})`);
 console.log(`JS  ${lazy.toFixed(1)} kB gzip loaded later (budget ${LAZY_KB})`);
-console.log(`CSS ${css.toFixed(1)} kB gzip (budget ${CSS_KB})`);
+console.log(`CSS ${css.toFixed(1)} kB gzip on first load (budget ${CSS_KB})`);
+console.log(`CSS ${lazyCss.toFixed(1)} kB gzip loaded later (budget ${LAZY_CSS_KB})`);
 if (js > JS_KB) errors.push(`first-load JS ${js.toFixed(1)} kB gzip is over the ${JS_KB} kB budget`);
 if (lazy > LAZY_KB) errors.push(`lazily loaded JS ${lazy.toFixed(1)} kB gzip is over the ${LAZY_KB} kB budget`);
 if (css > CSS_KB) errors.push(`CSS ${css.toFixed(1)} kB gzip is over the ${CSS_KB} kB budget`);
+if (lazyCss > LAZY_CSS_KB) errors.push(`lazily loaded CSS ${lazyCss.toFixed(1)} kB gzip is over the ${LAZY_CSS_KB} kB budget`);
+if (firstCss.size === 0) errors.push('index.html links no stylesheet in dist/assets');
 if (assets.some((f) => f.endsWith('.map'))) errors.push('source maps in dist/ would ship in the image');
 
 if (errors.length) {

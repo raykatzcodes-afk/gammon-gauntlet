@@ -69,8 +69,8 @@ export const TOUR: readonly TourStep[] = [
   {
     id: 'report',
     title: 'The weekly report',
-    text: 'At the end of each week the line stops here: what you made and earned, and under "What went wrong, and where" the station each lost set came from. That is where to spend next.',
-    target: '.report-slot',
+    text: 'At the end of each week the line stops and its report is in this tab: what you made and earned, and under "What went wrong, and where" the station each lost set came from. That is where to spend next.',
+    target: '[data-tour="dock-report"]',
     wait: 'Week 1 is running. At the end of it, the line stops for a report.',
     ready: (q) => q('.s3-next'),
     skip: ended,
@@ -87,8 +87,9 @@ export const TOUR: readonly TourStep[] = [
   {
     id: 'upgrade',
     title: 'Pick an upgrade',
-    text: 'Pick one of these cards. It lasts until this run ends, so pick the one that fixes what the report says goes wrong.',
-    target: '.week-upgrade',
+    text: 'The line waits for you to pick an upgrade card: they are in the Weekly report tab, which blinks. Pick one. It lasts until this run ends, so pick the one that fixes what the report says goes wrong.',
+    // The cards when the weekly report is open; else its tab, which blinks while a card waits.
+    target: '.dock-pane:not([hidden]) .week-upgrade, [data-tour="dock-report"].blink',
     wait: 'Every 2 weeks the line offers you an upgrade card. Play on.',
     ready: (q) => q('.week-upgrade'),
     doneWhenGone: true,
@@ -166,8 +167,8 @@ export const TOUR: readonly TourStep[] = [
   },
   {
     id: 'products',
-    title: 'Products',
-    text: 'Tool up for a smarter product (LED boards, GPS trackers...) for a bigger margin a set. Each new product unlocks more stations and parts.',
+    title: 'Product & build spec',
+    text: 'Tool up for a smarter product (LED boards, GPS trackers...) for a bigger margin a set. Each new product unlocks more stations and parts. Under the products is the build spec: the board material and the parts each set is made of, with its bill of materials.',
     target: tab('products'),
     ready: between,
   },

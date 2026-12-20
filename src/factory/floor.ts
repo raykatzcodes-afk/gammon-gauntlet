@@ -4,7 +4,7 @@
 // No UI here: FloorPlan.tsx draws it, the tests check it.
 
 import {
-  AREA_LABEL, CLASS_LABEL, EVENT, KAIZEN, KAIZENS, MATERIAL, PRODUCT, STATION, STATIONS, UPGRADES, WORKSHOP, fitsTier,
+  AREA_LABEL, FAB_CHAIN, CLASS_LABEL, EVENT, KAIZEN, KAIZENS, MATERIAL, PRODUCT, STATION, STATIONS, UPGRADES, WORKSHOP, fitsTier,
   type DefectClass, type Kaizen, type KaizenId, type MaterialId, type ProductId, type Station, type StationId,
 } from './content.ts';
 import type { LineModule, ModuleFx } from './modules.ts';
@@ -76,6 +76,8 @@ export interface Facts {
   kind: 'Process step' | 'Test station' | 'Process aid';
   /** What it is for, in a sentence. */
   role: string;
+  /** A wafer-fab step: its place in the chain and how much of the fab is on the line. */
+  fab: { step: number; of: number; built: number; after: string | null; whole: boolean } | null;
   /** process: the chance a set picks up a defect here in week 1. test: the chance it fails a good set. */
   base: number | null;
   /** process: what can go wrong here. */
@@ -153,9 +155,12 @@ export function stationFacts(id: StationId, line: readonly StationId[] = []): Fa
     }
   }
 
+  const step = FAB_CHAIN.indexOf(id);
+  const built = FAB_CHAIN.filter((x) => onLine.has(x)).length;
   return {
     kind,
     role,
+    fab: step < 0 ? null : { step: step + 1, of: FAB_CHAIN.length, built, after: st.after ? STATION[st.after].name : null, whole: built === FAB_CHAIN.length },
     base: st.kind === 'aid' ? null : st.baseDefect,
     makes: st.kind === 'process' ? st.defects.map((d) => ({ code: d.code, label: d.label, cls: d.cls ? CLASS_LABEL[d.cls] : null })) : [],
     catches: Object.entries(st.covers ?? {})
@@ -227,6 +232,7 @@ export function moduleEffects(x: ModuleFx & Partial<Pick<LineModule, 'group'>>):
   if (x.staff) out.push({ text: `${signed(x.staff)} ${Math.abs(x.staff) === 1 ? 'operator' : 'operators'} needed`, good: x.staff < 0 });
   if (x.rampMult) out.push({ text: `Defects climb ${pctSigned(x.rampMult)}% ${x.rampMult < 1 ? 'slower' : 'faster'}`.replace(/[−+](\d+)% slower/, '$1% slower').replace(/[−+](\d+)% faster/, '$1% faster'), good: x.rampMult < 1 });
   for (const e of x.shield ?? []) out.push({ text: `No ${EVENT[e].name.toLowerCase()}`, good: true });
+  if (x.beerRisk) out.push({ text: `Beerbots' hangover odds ${pctSigned(x.beerRisk)}%`, good: x.beerRisk < 1 });
   if (x.power && x.power < 0) out.push({ text: `Supplies ${-x.power} ⚡`, good: true });
   if (x.power && x.power > 0) out.push({ text: `Draws ${x.power} ⚡`, good: false });
   if (x.upkeep) out.push({ text: `$${Math.round(x.upkeep).toLocaleString()} a week to run`, good: false });

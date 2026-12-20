@@ -3,7 +3,7 @@
 
 import {
   CLASS_LABEL, DEALS, GIGA, GIGAS, MATERIAL, MATERIALS, RESTOCK, MAX_LEVEL, MAX_MK, OPTION, OPTIONS, PRODUCT, PRODUCTS, SHOP_STATIONS, SLOTS, STAFF, STATION,
-  BOSS_LEVELS, ROBOT, ROBOTS, ROLE, ROLES, UPGRADE, UPGRADES, WORKSHOP, WORKSHOP_OF, WORKSHOPS, hireCost, improvementCap, robotCost, roleCap, roleHireCost,
+  BEER_MAX, BOSS_LEVELS, BREWS, ROBOT, ROBOTS, ROLE, ROLES, UPGRADE, UPGRADES, WORKSHOP, WORKSHOP_OF, WORKSHOPS, hireCost, improvementCap, robotCost, roleCap, roleHireCost,
   routeFor, upgradeCost, RUN_OPEN, USE_TIER, type Station,
   type Boss, type DefectClass, type GigaId, type RobotId, type RoleId, type Levels, type MaterialId, type OptionId, type ProductId, type StationId, type UpgradeId, type WorkshopId,
 } from './content.ts';
@@ -37,6 +37,8 @@ export interface Owned {
   known?: readonly string[];
   /** Runs finished (line modules unlock with them). */
   runs?: number;
+  /** Stations bought and taken off the line (a stored fab step still opens the next). */
+  stored?: readonly StationId[];
 }
 
 export const NEW_FACTORY: Owned = {
@@ -136,10 +138,12 @@ export type Purchase =
   | { kind: 'rival'; id: RivalId; cost: number }
   | { kind: 'tune'; id: string; cost: number }
   | { kind: 'boss'; id: string; cost: number }
+  /** The beerbots' brew, a tier up (id: the tier, '2' to '4'). */
+  | { kind: 'brew'; id: string; cost: number }
   | { kind: 'hire'; id: 'worker'; cost: number };
 
-/** What can be bought while a run is going (it takes effect next week). Products and giga projects wait for the shutdown. */
-export const MID_RUN: readonly Purchase['kind'][] = ['level', 'station', 'mk', 'material', 'option', 'hire', 'crew', 'robot', 'module', 'slot', 'rival', 'tune', 'boss'];
+/** What can be bought while a run is going (it takes effect next week). Giga projects wait for the shutdown; products don't (F-052). */
+export const MID_RUN: readonly Purchase['kind'][] = ['level', 'station', 'mk', 'material', 'option', 'hire', 'crew', 'robot', 'module', 'slot', 'rival', 'tune', 'boss', 'product', 'brew'];
 
 /**
  * Who starts the next run by itself when one ends: a shareholder (for ever) or else a boss with runs left, which
@@ -181,7 +185,9 @@ const topTier = (o: Owned) => Math.max(...o.products.map((p) => PRODUCT[p].tier)
  * product (USE_TIER) also opens after RUN_OPEN finished runs.
  */
 export const stationOpen = (o: Owned, s: Station) =>
-  s.tier <= topTier(o) || (USE_TIER[s.id] <= topTier(o) && (o.runs ?? 0) >= RUN_OPEN[s.tier]);
+  (s.tier <= topTier(o) || (USE_TIER[s.id] <= topTier(o) && (o.runs ?? 0) >= RUN_OPEN[s.tier])) && stepBefore(o, s);
+/** A wafer-fab step opens once the step before it is bought (on the line or in storage). */
+export const stepBefore = (o: Owned, s: Station) => !s.after || o.plant.installed.includes(s.after) || (o.stored ?? []).includes(s.after);
 /** A rival is for sale once its step's product is built, enough runs are finished, and its step is on the line or in the shop. */
 export const rivalOpen = (o: Owned, x: Rival) => STATION[x.of].tier <= topTier(o) && (o.runs ?? 0) >= x.runs;
 /** Rivals for sale or owned, and how many more unlock later (and when the next does). */
@@ -355,6 +361,9 @@ export function bestPlace(o: Owned, id: ModuleId, now = weekValue(o.plant)): str
 /** Fitted parts that do nothing, and why. */
 export const idleParts = (plant: Plant) => placedOf(plant).filter((p) => !p.active);
 
+/** How many of a robot the plant may have: beerbots stop at one with an HR manager, BEER_MAX without. */
+export const beerCap = (plant: Plant, id: RobotId) => (id === 'beerbot' ? ((plant.crew?.hr ?? 0) > 0 ? 1 : BEER_MAX) : ROBOT[id].max);
+
 /** List price of an item, or null when it cannot be bought right now (owned, maxed, locked). */
 export function listPrice(o: Owned, kind: Purchase['kind'], id: string): number | null {
   const { plant } = o;
@@ -422,7 +431,12 @@ export function listPrice(o: Owned, kind: Purchase['kind'], id: string): number 
       const r = ROBOT[id as RobotId];
       if (!r || r.tier > topTier(o)) return null;
       const have = plant.robots?.[r.id] ?? 0;
-      return have >= r.max ? null : robotCost(r.id, have);
+      return have >= beerCap(plant, r.id) ? null : robotCost(r.id, have);
+    }
+    case 'brew': {
+      // The next tier only, for a plant that has a beerbot to pour it.
+      const b = BREWS[Number(id) - 1];
+      return !b || b.tier !== (plant.brew ?? 1) + 1 || !(plant.robots?.beerbot ?? 0) ? null : b.price;
     }
     case 'module': {
       const x = MODULE[id];
@@ -478,6 +492,7 @@ function catalogue(o: Owned): Purchase[] {
   for (const x of MODULES) add('module', x.id);
   for (const x of RIVALS) add('rival', x.id);
   for (const b of BOSS_LEVELS) add('boss', String(b.level));
+  for (const b of BREWS) add('brew', String(b.tier));
   for (const st of routeFor(o.plant.product, o.plant.installed)) {
     const cur = o.plant.tune?.[st.id] ?? '';
     if (cur.length < 3) for (const c of ['a', 'b']) add('tune', `${st.id}:${cur.length + 1}${c}`);
@@ -535,7 +550,8 @@ export function nextPurchase(owned: Owned, bank: number): Purchase | null {
     if (p.kind === 'mk' && WORKSHOP[p.id].tier > tier) continue;
     if (p.kind === 'giga' && GIGA[p.id].tier > tier) continue;
     // HR and shareholders are the player's calls (no casino; auto-restart), not the headless lines'.
-    if (p.kind === 'boss' || (p.kind === 'crew' && (p.id === 'hr' || p.id === 'shareholder'))) continue;
+    // Beerbots too: their hangovers are a gamble a headless line does not take.
+    if (p.kind === 'boss' || p.kind === 'brew' || (p.kind === 'robot' && p.id === 'beerbot') || (p.kind === 'crew' && (p.id === 'hr' || p.id === 'shareholder'))) continue;
     // People and robots cost money every week: a line takes one on only while its payroll stays under a fifth of what a week clears.
     if (p.kind === 'crew' || p.kind === 'robot') {
       const after = lineFor(applyPurchase(owned, p).plant, []);
@@ -582,6 +598,7 @@ export function describe(p: Purchase, after: Owned): string {
     case 'slot': return `capacity for part #${slotsOf(after.plant)}`;
     case 'rival': return `rival station ${RIVAL[p.id].name} in place of ${STATION[RIVAL[p.id].of].name}`;
     case 'boss': return `${BOSS_LEVELS[Number(p.id) - 1].name.toLowerCase()} (auto-restart for ${BOSS_LEVELS[Number(p.id) - 1].runs} runs)`;
+    case 'brew': return `beerbot brew ${BREWS[Number(p.id) - 1].name}`;
     case 'tune': {
       const t = parseTune(p.id)!;
       const l = treeFor(STATION[t.station])[t.level - 1];
@@ -629,6 +646,8 @@ export function applyPurchase(owned: Owned, p: Purchase): Owned {
       const x = RIVAL[p.id];
       return { ...owned, plant: { ...plant, rivals: [...(plant.rivals ?? []), p.id], chosen: { ...plant.chosen, [x.of]: p.id } } };
     }
+    case 'brew':
+      return { ...owned, plant: { ...plant, brew: Number(p.id) } };
     case 'boss': {
       const b = BOSS_LEVELS[Number(p.id) - 1];
       return { ...owned, plant: { ...plant, boss: { level: b.level, runs: b.runs } } };

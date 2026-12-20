@@ -110,7 +110,8 @@ describe('weekly events', () => {
         for (const w of later) expect(w.events.some((e) => e.id === l.news!.id)).toBe(true);
       });
     }
-    expect(seen.size).toBeGreaterThanOrEqual(EVENTS.length - 1);
+    // (The beerbots' events have a roll of their own: beer.test.ts.)
+    expect(seen.size).toBeGreaterThanOrEqual(EVENTS.filter((e) => !e.beer).length - 1);
   });
 
   it('a supplier going down forces a different material until it is back', () => {

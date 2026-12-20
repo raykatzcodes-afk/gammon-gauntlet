@@ -12,13 +12,15 @@
 //   on a touch screen                           no dragging: tap, and the inspector (scrolled to) has the buttons
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode, type RefObject } from 'react';
-import { AREA_LABEL, DEFECT_LABEL, MATERIALS, MAX_MK, OPTIONS, PRODUCT, SHOP_STATIONS, type Area, type MaterialId, type ProductId, type Station, type StationId } from '../factory/content.ts';
+import { AREA_LABEL, DEFECT_LABEL, FAB_FEEDS, STATION, MATERIALS, MAX_MK, OPTIONS, PRODUCT, PRODUCTS, SHOP_STATIONS, type Area, type MaterialId, type ProductId, type Station, type StationId } from '../factory/content.ts';
 import { floorSlots, moduleEffects, stationFacts, type FloorSlot } from '../factory/floor.ts';
 import { isTouch, useNarrow } from './narrow.ts';
 import { placedOf, powerOf, rivalAt, type StationHealth } from '../factory/sim.ts';
 import { MODULE, PLANT_ROW, type ModuleId } from '../factory/modules.ts';
 import { fitBlock, fittedCount, partsOf, placesFor, slotsOf, stationOpen, weekFigures, type Supplier } from '../factory/progress.ts';
 import { StationShop } from './StationShop.tsx';
+import { whyLocked } from '../factory/shortcut.ts';
+import { Locked } from './Locked.tsx';
 import { PartBin, PartInspector, Pips, PlantTile, SocketsBox, type PartFilter, type PartsProps } from './Parts.tsx';
 
 const ROMAN = ['', 'I', 'II', 'III'];
@@ -58,6 +60,8 @@ const kindMark = (st: Station) => (st.kind === 'process' && st.price !== undefin
 
 export function FloorPlan(p: FloorPlanProps) {
   const owned = p.parts?.owned;
+  /** A wafer-fab step whose step before it is not bought yet: the station it waits for. */
+  const waitsFor = (st: Station) => (st.after && !p.installed.includes(st.after) && !p.stored.includes(st.after) ? STATION[st.after] : undefined);
   // Tests and aids of a higher tier that finished runs have opened for this product.
   const opened = useMemo(
     () => (owned ? SHOP_STATIONS.filter((s) => s.tier > PRODUCT[p.product].tier && stationOpen(owned, s)).map((s) => s.id) : []),
@@ -172,6 +176,8 @@ export function FloorPlan(p: FloorPlanProps) {
   const [seenFocus, setSeenFocus] = useState<number | undefined>(undefined);
   if (focusId && focusN !== seenFocus) {
     setSeenFocus(focusN);
+    // The station's card, not the part that was in hand (a part's "It fits" shortcut comes through here).
+    setPart(null);
     setPicked(focusId);
   }
   useEffect(() => {
@@ -279,7 +285,7 @@ export function FloorPlan(p: FloorPlanProps) {
             ].join(' ');
             return (
               <div key={st.id} className={`slot ${firstOfArea ? 'area-start' : ''}`} style={{ '--area': p.colours[st.area] } as CSSProperties} role="listitem">
-                <span className="area-tag">{firstOfArea ? AREA_LABEL[st.area] : '\u00a0'}</span>
+                <span className="area-tag">{firstOfArea ? (st.area === 'FAB' ? `${AREA_LABEL.FAB} → ${STATION[FAB_FEEDS].name.toLowerCase()}` : AREA_LABEL[st.area]) : '\u00a0'}</span>
                 <button
                   type="button"
                   className={cls}
@@ -308,7 +314,9 @@ export function FloorPlan(p: FloorPlanProps) {
                   </span>
                   <span className="tile-name">{(plant && rivalAt(plant, st.id)?.name) || st.name}</span>
                   <span className="tile-foot">
-                    {s.state === 'socket' ? (
+                    {s.state === 'socket' && waitsFor(st) ? (
+                      <span className="price short" title={`Opens once ${waitsFor(st)!.name} is bought`}>🔒 locked</span>
+                    ) : s.state === 'socket' ? (
                       <span className={(cost(s) ?? Infinity) <= p.bank ? 'price' : 'price short'}>{money(cost(s) ?? st.price ?? 0)}</span>
                     ) : s.state === 'stored' ? (
                       <span className="price">stored</span>
@@ -410,7 +418,7 @@ export function FloorPlan(p: FloorPlanProps) {
                   onDragEnd={endDrag}
                   onClick={() => select(st.id)}
                   onDoubleClick={() => place(st.id)}
-                  title={ok ? `Drag onto the line, or double-click, to ${s.state === 'stored' ? 'put it back' : 'install it'}` : `You need ${money((c ?? 0) - p.bank)} more`}
+                  title={ok ? `Drag onto the line, or double-click, to ${s.state === 'stored' ? 'put it back' : 'install it'}` : waitsFor(st) ? `Opens once ${waitsFor(st)!.name} is bought` : `You need ${money((c ?? 0) - p.bank)} more`}
                 >
                   <span className="bc-icon" aria-hidden>
                     {st.icon}
@@ -421,7 +429,7 @@ export function FloorPlan(p: FloorPlanProps) {
                       {kindMark(st)} · {AREA_LABEL[st.area]}
                     </span>
                   </span>
-                  <span className={`bc-price ${ok ? '' : 'short'}`}>{s.state === 'stored' ? 'stored' : money(c ?? st.price ?? 0)}</span>
+                  <span className={`bc-price ${ok ? '' : 'short'}`}>{s.state === 'stored' ? 'stored' : waitsFor(st) ? '🔒 locked' : money(c ?? st.price ?? 0)}</span>
                 </button>
               );
             })
@@ -517,6 +525,8 @@ function Inspector({ boxRef, machineAsked, slot, line, p, canPlace, cost, onPlac
   const h = p.health?.get(st.id);
   const mk = p.mk[st.id] ?? 1;
   const mkPrice = f.machine && mk < MAX_MK ? p.price('mk', st.id) : null;
+  const stationLock = slot.state === 'socket' && p.parts ? whyLocked(p.parts.owned, 'station', st.id) : null;
+  const mkLock = f.machine && mk < MAX_MK && mkPrice === null && p.parts ? whyLocked(p.parts.owned, 'mk', st.id) : null;
   // What the next Mk of this machine lets the plant use.
   const unlocks = [
     ...MATERIALS.filter((m) => m.needs.some((n) => n.workshop === st.id && n.mk === mk + 1)).map((m) => `${m.icon} ${m.name}`),
@@ -561,13 +571,25 @@ function Inspector({ boxRef, machineAsked, slot, line, p, canPlace, cost, onPlac
           </p>
         )}
         <p className="muted small">{f.role}</p>
+        {f.fab && (
+          <p className={`fab-note ${f.fab.whole ? 'whole' : ''}`}>
+            💿 <b>Wafer fab, step {f.fab.step} of {f.fab.of}.</b>{' '}
+            {f.fab.whole
+              ? 'The whole fab is on the line: the plant makes its own chips. Every set sells for 60% more and its parts cost 40% less.'
+              : `${f.fab.built} of ${f.fab.of} steps on the line. With all ${f.fab.of}, the plant makes its own chips: every set sells for 60% more and its parts cost 40% less.`}
+          </p>
+        )}
 
         <div className="ins-actions">
-          {slot.state === 'socket' && (
-            <button type="button" className="primary" disabled={!canPlace} onClick={onPlace}>
-              Install · {money(cost ?? st.price ?? 0)}
-            </button>
-          )}
+          {slot.state === 'socket' &&
+            (stationLock ? (
+              // Waits for something the plant can get (the fab step before it, a product's tooling): a shortcut to it.
+              <Locked className="primary" lock={stationLock} onGo={p.parts?.onGo} />
+            ) : (
+              <button type="button" className="primary" disabled={!canPlace} onClick={onPlace}>
+                Install · {money(cost ?? st.price ?? 0)}
+              </button>
+            ))}
           {slot.state === 'stored' && (
             <button type="button" className="primary" onClick={onPlace}>
               Put back on the line · free
@@ -579,7 +601,7 @@ function Inspector({ boxRef, machineAsked, slot, line, p, canPlace, cost, onPlac
             </button>
           )}
           {slot.state === 'standard' && <span className="muted small">Comes with the product: it cannot leave the line.</span>}
-          {slot.state === 'socket' && !canPlace && <span className="short small">You need {money((cost ?? 0) - p.bank)} more.</span>}
+          {slot.state === 'socket' && !canPlace && cost !== null && <span className="short small">You need {money(cost - p.bank)} more.</span>}
         </div>
         {worth && (
           <section className="ins-worth small" title="This line in week 10 of a run, with and without it: sets, parts, wages, and the returns its catches save. Rough: it leaves out events.">
@@ -661,7 +683,9 @@ function Inspector({ boxRef, machineAsked, slot, line, p, canPlace, cost, onPlac
               ))}
             </ol>
             {mk < MAX_MK && unlocks.length > 0 && <p className="small">Mk {ROMAN[mk + 1]} unlocks: <b>{unlocks.join(', ')}</b></p>}
-            {mk < MAX_MK ? (
+            {mkLock ? (
+              <Locked className="primary" lock={mkLock} onGo={p.parts?.onGo} />
+            ) : mk < MAX_MK ? (
               <button type="button" className="primary" disabled={mkPrice === null || mkPrice > p.bank} onClick={() => p.onBuy('mk', st.id)}>
                 Upgrade to Mk {ROMAN[mk + 1]} · {mkPrice === null ? '—' : money(mkPrice)}
                 {mkPrice !== null && mkPrice > p.bank && ` (${money(mkPrice - p.bank)} short)`}
@@ -700,9 +724,21 @@ function Inspector({ boxRef, machineAsked, slot, line, p, canPlace, cost, onPlac
               <ul className="ins-catch">
                 {f.caughtBy.slice(0, 8).map((c) => (
                   <li key={`${c.station.id}-${c.cls}`}>
-                    <button type="button" className="linkish" onClick={() => onSelect(c.station.id)} disabled={PRODUCT[p.product].tier < c.station.tier}>
-                      {c.station.icon} {c.station.name}
-                    </button>
+                    {PRODUCT[p.product].tier < c.station.tier && p.parts?.onGo ? (
+                      // A test of a later product: the shortcut goes to that product.
+                      <button
+                        type="button"
+                        className="linkish shortcut"
+                        title={`Comes with the ${PRODUCTS.find((q) => q.tier === c.station.tier)?.name}. Click to go to Products.`}
+                        onClick={() => p.parts!.onGo!({ to: 'product', id: PRODUCTS.find((q) => q.tier === c.station.tier)!.id })}
+                      >
+                        {c.station.icon} {c.station.name} →
+                      </button>
+                    ) : (
+                      <button type="button" className="linkish" onClick={() => onSelect(c.station.id)} disabled={PRODUCT[p.product].tier < c.station.tier}>
+                        {c.station.icon} {c.station.name}
+                      </button>
+                    )}
                     <span className="muted">{c.pct}%</span>
                     <span className={c.onLine ? 'yes' : 'no'}>{c.onLine ? '✓ on the line' : PRODUCT[p.product].tier < c.station.tier ? 'later product' : 'not built'}</span>
                   </li>
