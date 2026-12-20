@@ -272,5 +272,6 @@ describe('shop', () => {
       expect(levelsLeft + stationsLeft + productsLeft + mkLeft + materialsLeft + optionsLeft + gigaLeft + modulesLeft, `line ${line}`).toBeGreaterThan(0);
       expect(PRODUCT[o.plant.product].tier, `line ${line}`).toBeGreaterThanOrEqual(2);
     }
-  }, 60_000);
+    // About 21 s on a desktop; shared CI runners are 2-3x slower and vary, so 60 s was hit at random (F-045).
+  }, 180_000);
 });

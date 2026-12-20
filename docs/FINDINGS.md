@@ -731,7 +731,9 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
   answers for a run until the plant changes. The golden replays are unchanged. One line over 50 runs: 17.2 s → 7.4 s;
   `F-003`: 47 s → 21 s.
 - **Tests:** `F-045: a service keeps the line it was built from` (`src/factory/overhaul.test.ts`), checked to fail on
-  its assertion without the fix. A timing test would be flaky on shared runners; F-003's own 60 s limit is the budget.
+  its assertion without the fix. A timing test would be flaky on shared runners.
+- **Seen again:** 2026-12-20 02:55 UTC, PR #18 (run 50572706108): `F-003` at 60,112 ms, while the same commit's other
+  run passed. At 21 s on a desktop and 2-3x that on a shared runner, 60 s was too tight; its limit is now 180 s.
 - **Seen live:** no detector; the swarm's soak shows a slow week as a slow week, not as this.
 
 ### F-044: the parts analytics came back as NaN from MariaDB
