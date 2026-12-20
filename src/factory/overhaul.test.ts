@@ -154,7 +154,7 @@ describe('staff classes and robots', () => {
 
   it('everyone is paid every week, and robots only cost upkeep', () => {
     const l = lineFor(plant({ workers: 4, crew: { engineer: 1, manager: 1 }, robots: { roomba: 3 } }), []);
-    expect(l.payroll).toEqual({ operators: 4 * 12, crew: 20 + 24, robots: 3 * 2 });
+    expect(l.payroll).toEqual({ operators: 4 * 12, crew: 20 + 24, robots: 3 * 2, modules: 0 });
     expect(l.wages).toBe(48 + 44 + 6);
   });
 
@@ -224,6 +224,17 @@ describe('station health, service and repair', () => {
     for (let i = 0; i < 12 && !run.over; i++) run.nextLot(i);
     return run;
   };
+
+  it('F-045: a service keeps the line it was built from (wear is not an input of lineFor), with the new service record', () => {
+    const run = worn();
+    const line = run.line;
+    const rate = stationHealth(run, 'CNC')!.rate;
+    expect(run.service('CNC')).not.toBeNull();
+    // The same route array: the line was not rebuilt (the servicers' round did that after every service).
+    expect(run.line.route).toBe(line.route);
+    expect(run.line.serviced?.CNC).toBeGreaterThan(0);
+    expect(stationHealth(run, 'CNC')!.rate).toBeLessThan(rate);
+  });
 
   it('a station wears week by week; a service takes half the wear off and costs more the more worn it is', () => {
     const run = worn();

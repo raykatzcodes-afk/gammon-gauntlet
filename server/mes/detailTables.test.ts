@@ -15,7 +15,7 @@ import { eventReport, parseEventReport } from '../secs/gem.ts';
 import { decode, encode } from '../secs/secs2.ts';
 import { MemoryStore } from './memoryStore.ts';
 import { openTestStore } from './testDatabase.ts';
-import { insertSql, ROWSET_NAMES, ROWSETS, rowsOf, runQuery, sortRows, sqlOf, TABLE_NAMES, TABLES, type Rowsets } from './detailTables.ts';
+import { cleanRow, insertSql, ROWSET_NAMES, ROWSETS, rowsOf, runQuery, sortRows, sqlOf, TABLE_NAMES, TABLES, type Rowsets } from './detailTables.ts';
 import type { Store } from './store.ts';
 
 const T = Date.UTC(2026, 11, 18, 12);
@@ -26,7 +26,16 @@ function season(): RunEvent[] {
   const plants = [
     { product: 'classic', levels: {}, installed: [] },
     { product: 'smart', levels: { cnc: 2 }, installed: ['SPI', 'AOI'], crew: { servicer: 2 }, robots: { roomba: 1 }, mk: { CNC: 2 } },
-    { product: 'classic', levels: { quality: 1 }, installed: ['MOIST'], materials: ['bamboo'] },
+    {
+      product: 'classic', levels: { quality: 1 }, installed: ['MOIST'], materials: ['bamboo'],
+      // Parts: the software stack in the plant row (a host, an MES on it, an ERP on that: the full stack), a laser marker
+      // on the painting step under a cleanroom (clean patterning), and enough power-hungry parts to brown the line out.
+      parts: [
+        ['secs_gem_host', 'PLANT'], ['homegrown_mes', 'PLANT'], ['sapling_erp', 'PLANT'], ['hepa_room', 'PLANT'], ['chiller_loop', 'PLANT'],
+        ['compressed_air', 'PLANT'], ['laser_marker', 'PAINT'], ['wide_belt', 'SAND'],
+      ].map(([id, at], i) => ({ uid: `${id}#1`, id, trait: i === 6 ? 'calibrated' : 'standard', at })),
+      slots: 8,
+    },
   ] as const;
   plants.forEach((plant, i) => {
     const run = new FactoryRun({ runId: `season-${i + 1}`, seed: 40 + i, plant: plant as never, rng: makeRng(40 + i), source: 'web' });
@@ -68,6 +77,17 @@ function suite(name: string, make: () => Promise<Store>) {
       expect(count('purchases')).toBe(3);
       expect(count('maintenance_actions')).toBe(3);
       expect(count('lot_options')).toBe(weeks.length * 6);
+      // Only the third run had parts: eight a week, all working; its weeks drew 10 power against 6, a brownout.
+      const third = weeks.filter((e) => e.runId === 'season-3');
+      expect(count('lot_modules')).toBe(third.length * 8);
+      expect(once.rows.byModule.filter((r) => Number(r.active) === 1)).toHaveLength(8);
+      expect(once.rows.byModuleCat.map((r) => r.cat).sort()).toEqual(['fab', 'litho', 'software', 'tool']);
+      expect(once.rows.byPartStation.map((r) => r.station).sort()).toEqual(['PAINT', 'PLANT', 'PLANT', 'SAND']);
+      expect(once.rows.byTrait.map((r) => r.trait).sort()).toEqual(['calibrated', 'standard']);
+      expect(once.rows.byCombo.map((r) => r.combo).sort()).toEqual(['clean_patterning', 'full_stack']);
+      expect(count('lot_combos')).toBe(third.length * 2);
+      expect(once.rows.byBrownout).toEqual(expect.arrayContaining([expect.objectContaining({ brownout: 1, n: third.length, runs: 1 }), expect.objectContaining({ brownout: 0, runs: 2 })]));
+      expect(Number(once.rows.totals[0].pay_modules)).toBeGreaterThan(0);
       expect(count('lot_stations')).toBeGreaterThan(weeks.length * 10);
       expect(count('plant_items')).toBeGreaterThan(5);
 
@@ -125,15 +145,27 @@ describe.skipIf(!url)('both stores (set TEST_DATABASE_URL)', () => {
 });
 
 describe('the detail tables', () => {
-  // Every migration: the detail tables began in 007, and later ones add more (009: holidays and the casino).
+  // Every migration: the detail tables began in 007, and later ones add more (009: holidays and the casino; 010: the line modules).
   const dir = join(import.meta.dirname, '..', 'db', 'migrations');
   const migration = readdirSync(dir).filter((f) => f.endsWith('.sql')).sort().map((f) => readFileSync(join(dir, f), 'utf8')).join('\n');
+
+  it('F-044: every text column an analytics query groups by comes back from MariaDB as text, not NaN', () => {
+    // The MariaDB rows go through cleanRow, which makes a number of every column it does not know as text.
+    const text = new Set([...migration.matchAll(/^\s{2}([a-z_0-9]+)\s+(?:VARCHAR|CHAR|ENUM|TEXT)\b/gm)].map((m) => m[1]));
+    for (const [name, q] of Object.entries(ROWSETS)) {
+      for (const k of q.keys) if (typeof k === 'string' && text.has(k)) expect(cleanRow({ [k]: 'x' })[k], `${name}.${k}`).toBe('x');
+    }
+  });
 
   it('the migration has every table with every column the store writes, and its key', () => {
     for (const t of TABLE_NAMES) {
       const m = new RegExp(`CREATE TABLE ${t} \\(([\\s\\S]*?)\\) ENGINE`).exec(migration);
       expect(m, t).not.toBeNull();
       const cols = [...m![1].matchAll(/^\s{2}([a-z_0-9]+)\s+[A-Z]/gm)].map((x) => x[1]);
+      // Later migrations add columns: ALTER TABLE t ADD COLUMN c ... AFTER b (010: the line modules).
+      for (const alter of migration.matchAll(new RegExp(`ALTER TABLE ${t}\\b([\\s\\S]*?);`, 'g'))) {
+        for (const [, c, after] of alter[1].matchAll(/ADD COLUMN ([a-z_0-9]+)[^,;]*?AFTER ([a-z_0-9]+)/g)) cols.splice(cols.indexOf(after) + 1, 0, c);
+      }
       expect(cols, t).toEqual([...TABLES[t].cols]);
       expect(m![1], t).toContain(`PRIMARY KEY (${TABLES[t].pk.join(', ')})`);
       expect(insertSql(t)).toContain(`INSERT IGNORE INTO ${t} (`);

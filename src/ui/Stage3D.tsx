@@ -10,13 +10,20 @@
 
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { stationUnder } from './stagePick.ts';
 import type { Area, MaterialId, Station } from '../factory/content.ts';
 import type { LotResult, SetResult } from '../factory/sim.ts';
 import { soundOn, useSound } from './sound.ts';
 import { hasWebGL } from './webgl.ts';
 import { gridFor, phoneCols, SET_STAGES, slotsAlong, stageHeight, stagesAlong } from './stageSize.ts';
 import { usePhone } from './narrow.ts';
-import { dayOf, managersAt, operatorsAt, servicersOn, STAFF_ICON, staffPlan, type StaffMarker, type Staffing } from './staffPlan.ts';
+import { dayOf, servicersOn, type Staffing } from './staffPlan.ts';
+import {
+  crewOnFloor, flyStep, newWalker, orbitAt, ORBITS, railStep, robotsOnFloor, robotSpot, sendTo, standSpot, stepWalker,
+  type OnFloor, type RobotOnFloor, type Walker,
+} from './crewMotion.ts';
+import { animate, makeRobot, ROBOT_SPEED, type RobotModel } from './robots3d.ts';
+import { makeFigure, pose, type Figure } from './figures3d.ts';
 import { DAY_NAMES } from '../factory/content.ts';
 
 /** The band a phone's stage gets above the line for the servicers' day (styles.css: .stage3d.narrow.crew). */
@@ -410,7 +417,7 @@ class LineScene {
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.ShadowMaterial({ opacity: 0.22 }));
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
-    this.scene.add(floor, this.stationsGroup, this.crate);
+    this.scene.add(floor, this.stationsGroup, this.crate, this.crewGroup);
 
     // The sets are built when a week starts: they take their forms from that week's material (see setForms).
 
@@ -465,6 +472,7 @@ class LineScene {
     if (key === this.routeKey) return;
     this.routeKey = key;
     this.route = route;
+    this.crewPlaced = false;
     this.stationsGroup.clear();
     this.stations = [];
     const n = route.length;
@@ -583,16 +591,26 @@ class LineScene {
     this.layoutLabels();
   }
 
-  // ---- the staff on the line (staffPlan.ts) ----
+  // ---- the staff on the line: figures that walk to their stations and work them (staffPlan.ts, crewMotion.ts) ----
   private staffLayer: HTMLElement | null = null;
   private staffing: Staffing | null = null;
   private staffShown = true;
-  /** The servicers' and managers' places last drawn, so the page is only touched when someone moves. */
-  private movingKey = '';
-  /** The week's jobs and its last day, kept after the week ends so the servicers stay where they finished. */
+  /** The day panel last drawn, so the page is only touched when it changes. */
+  private panelKey = '';
+  /** The week's jobs, kept after the week ends so the servicers stay where they finished. */
   private lastJobs: LotResult['maintenance'] = [];
+  private crewGroup = new THREE.Group();
+  /** Everyone on the floor, by their key: the figure, where it is walking, what they do, the hover tag over them. */
+  private people = new Map<string, { fig: Figure; walker: Walker; info: OnFloor; tag: HTMLElement; seed: number; tx: number; ty: number }>();
+  /** The line was laid out again: everyone is put straight at their place, not walked across the new floor. */
+  private crewPlaced = false;
+  /** Every robot on the floor, by its key: its model, how it is getting about, what it does, its hover tag. */
+  private bots = new Map<
+    string,
+    { model: RobotModel; walker: Walker; rail: number; blend: number; info: RobotOnFloor; tag: HTMLElement; seed: number; tx: number; ty: number }
+  >();
 
-  /** Where the staff markers go (a layer over the line, like the labels). */
+  /** Where the people's hover tags and the servicers' day panel go (a layer over the line, like the labels). */
   setStaffLayer(el: HTMLElement | null) {
     this.staffLayer = el;
     this.layoutStaff();
@@ -605,46 +623,137 @@ class LineScene {
     this.layoutStaff();
   }
 
-  /** The screen point beside a station of the drawn line (its back corner), where the people at it stand. */
-  private staffPoint(i: number) {
-    return this.toScreen(this.path[i + 1].clone().add(new THREE.Vector3(-0.2, 0.55, -0.45)));
+  private clearPeople() {
+    for (const p of this.people.values()) {
+      this.crewGroup.remove(p.fig.root);
+      p.tag.remove();
+    }
+    this.people.clear();
+    for (const b of this.bots.values()) {
+      this.crewGroup.remove(b.model.root);
+      b.tag.remove();
+    }
+    this.bots.clear();
   }
 
-  /** A marker: the role's icon, the line about them as its tooltip. `n` of `of` at one station are set side by side. */
-  private staffEl(m: StaffMarker, n: number, of: number, extra = ''): HTMLElement {
-    const p = this.staffPoint(m.at);
-    const el = document.createElement('span');
-    el.className = `s3-person ${m.role} ${extra}`.trim();
-    el.style.left = `${p.x + (n - (of - 1) / 2) * 15}px`;
-    el.style.top = `${p.y}px`;
-    el.title = m.label;
-    el.setAttribute('aria-label', m.label);
-    el.textContent = STAFF_ICON[m.role];
-    return el;
+  /** A place along the drawn line: `s` = 0 at the first station, n - 1 at the last. */
+  private pathAt(s: number): { x: number; z: number; heading: number } {
+    const n = this.path.length - 2;
+    const c = Math.max(0, Math.min(n - 1, s));
+    const i = Math.min(n - 2, Math.floor(c));
+    const a = this.path[i + 1], b = this.path[Math.max(i + 2, 1)] ?? a;
+    const f = n < 2 ? 0 : c - i;
+    return { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f, heading: Math.atan2(b.x - a.x, b.z - a.z) };
   }
 
-  /** The people who stay put all week; the moving ones are drawn each frame (drawMoving). */
+  /** The robots: each gets about its own way (crewMotion.ts robotsOnFloor) and works its station (robots3d.ts). */
+  private drawRobots(now: number, dt: number, layer: HTMLElement, busy: Set<number>, floor: { minX: number; maxX: number }, place: boolean) {
+    const fleet = this.staffing?.robots ?? {};
+    const t = now / 1000;
+    const list = robotsOnFloor(this.route, fleet, busy, this.calm ? 0 : now);
+    const nth = new Map<string, number>();
+    const seen = new Set<string>();
+    for (const info of list) {
+      seen.add(info.key);
+      const group = `${info.mode}|${info.at}`;
+      const k = nth.get(group) ?? 0;
+      nth.set(group, k + 1);
+      const m = this.path[info.at + 1];
+      const machine = { x: m.x, z: m.z };
+      const spot = robotSpot(machine, info.mode, k);
+      let b = this.bots.get(info.key);
+      if (!b) {
+        const model = makeRobot(info.kind);
+        this.crewGroup.add(model.root);
+        const tag = document.createElement('span');
+        layer.append(tag);
+        b = { model, walker: newWalker(spot), rail: info.at, blend: 0, info, tag, seed: this.bots.size + 0.37 * info.n, tx: NaN, ty: NaN };
+        this.bots.set(info.key, b);
+      }
+      b.info = info;
+      const pace = ROBOT_SPEED[info.kind];
+      let x = spot.x, z = spot.z, heading = 0, moving = false;
+      if (info.mode === 'ground') {
+        b.walker = place ? newWalker(spot) : stepWalker(sendTo(b.walker, spot, floor), dt, pace, pace * 2.5);
+        moving = b.walker.moving;
+        ({ x, z, heading } = b.walker);
+        if (ORBITS.has(info.kind)) {
+          // At its machine it goes round it (cleaning, sniffing, inspecting), easing in and out of the circle.
+          const want = !moving && info.busy ? 1 : 0;
+          b.blend += Math.sign(want - b.blend) * Math.min(Math.abs(want - b.blend), dt * 1.5);
+          if (this.calm) b.blend = want;
+          const o = orbitAt(machine, this.calm ? 0 : t, b.seed);
+          x += (o.x - x) * b.blend;
+          z += (o.z - z) * b.blend;
+          if (b.blend > 0.5) {
+            const a = t * 0.9 + b.seed * 2.1;
+            heading = Math.atan2(-Math.sin(a), Math.cos(a));
+          }
+          if (b.blend > 0.05 && !this.calm) {
+            moving = true;
+            b.walker.gait += dt * 0.9 * 0.9 * 7.5;
+          }
+        }
+      } else if (info.mode === 'fly') {
+        b.walker = place ? newWalker(spot) : flyStep(b.walker, spot, dt, pace);
+        moving = b.walker.moving;
+        ({ x, z, heading } = b.walker);
+      } else if (info.mode === 'rail') {
+        const r = place ? { s: info.at, moving: false } : railStep(b.rail, info.at, dt, pace);
+        b.rail = r.s;
+        moving = r.moving;
+        const at = this.pathAt(r.s);
+        ({ x, z } = at);
+        // Square to the belt: the crane's beam goes across it.
+        heading = at.heading;
+        b.walker = { ...b.walker, x, z, gait: b.walker.gait + (moving ? dt * pace * 7.5 : 0) };
+      } else {
+        heading = Math.atan2(machine.x - spot.x, machine.z - spot.z);
+      }
+      const root = b.model.root;
+      root.position.set(x, 0, z);
+      root.rotation.y = heading;
+      animate(b.model, { t, seed: b.seed, moving, busy: info.busy, gait: b.walker.gait, calm: this.calm });
+      if (b.model.spark) {
+        const colour = info.kind === 'agv' || info.kind === 'oht' ? GOLD : info.kind === 'snake' ? GREEN : AMBER;
+        this.burst(new THREE.Vector3(m.x, 0.5, m.z), colour, 4, 0.45);
+      }
+      const high = info.mode === 'fly' ? (info.kind === 'blimp' ? 2.9 : 1.9) : info.mode === 'rail' ? 2.2 : info.kind === 'android' ? 1.0 : 0.55;
+      const at = this.toScreen(new THREE.Vector3(x, high, z));
+      if (!(Math.abs(at.x - b.tx) <= 0.5 && Math.abs(at.y - b.ty) <= 0.5)) {
+        b.tx = at.x;
+        b.ty = at.y;
+        b.tag.style.left = `${at.x}px`;
+        b.tag.style.top = `${at.y}px`;
+      }
+      if (b.tag.title !== info.label) {
+        b.tag.className = `s3-person robot ${info.kind}`;
+        b.tag.title = info.label;
+        b.tag.setAttribute('aria-label', info.label);
+      }
+    }
+    for (const [key, b] of this.bots) {
+      if (seen.has(key)) continue;
+      this.crewGroup.remove(b.model.root);
+      b.tag.remove();
+      this.bots.delete(key);
+    }
+  }
+
+  /** The layer's parts: the tags over the figures, then the servicers' day. The figures themselves are in the scene. */
   private layoutStaff() {
     const layer = this.staffLayer;
     if (!layer) return;
+    this.clearPeople();
     layer.replaceChildren();
-    this.movingKey = '';
+    this.panelKey = '';
     if (!this.staffShown || !this.staffing || !this.route.length || this.path.length < 2) return;
-    const fixed = document.createElement('div');
-    fixed.className = 's3-staff-fixed';
-    // Operators go with the sets (drawMoving); the others stay at their stations all week.
-    const plan = staffPlan(this.route, this.staffing).filter((m) => m.role !== 'operator');
-    const at = new Map<number, StaffMarker[]>();
-    for (const m of plan) at.set(m.at, [...(at.get(m.at) ?? []), m]);
-    for (const list of at.values()) list.forEach((m, i) => fixed.append(this.staffEl(m, i, list.length)));
-    const moving = document.createElement('div');
-    moving.className = 's3-staff-moving';
-    // The servicers' week in words: the days, today lit, and each one's job today.
+    const tags = document.createElement('div');
+    tags.className = 's3-staff-moving';
     const panel = document.createElement('div');
     panel.className = 's3-crew-day';
     if (!(this.staffing.crew.servicer ?? 0)) panel.hidden = true;
-    layer.append(fixed, moving, panel);
-    this.drawMoving(performance.now());
+    layer.append(tags, panel);
   }
 
   /** The stations (route indexes) with a set on them right now. */
@@ -661,97 +770,90 @@ class LineScene {
     return busy;
   }
 
-  /** Operators (with the sets on their stretch), servicers (one machine a day) and managers (walking the line). */
-  private drawMoving(now: number) {
-    const layer = this.staffLayer?.querySelector<HTMLElement>('.s3-staff-moving');
+  /**
+   * Everyone on the floor this frame: each walks (by the aisles) to the station the plan gives them, faces it and
+   * works it, the operators going from set to set on their stretch, the servicers to the day's machine, the managers
+   * round the line.
+   */
+  private drawCrew(now: number, dt: number) {
     const s = this.staffing;
-    if (!layer || !s || !this.staffShown) return;
+    const layer = this.staffLayer?.querySelector<HTMLElement>('.s3-staff-moving');
+    this.crewGroup.visible = !!s && this.staffShown;
+    if (!layer || !s || !this.staffShown || this.path.length < 2) return;
     const lot = this.lot;
     if (lot) this.lastJobs = lot.maintenance;
     const total = lot ? lot.sets.length + this.built.length : 1;
     // A week on the line runs Monday to Friday; between weeks the servicers stand where Friday left them.
     const day = lot ? dayOf(Math.max(0, this.shown) / total) : 4;
-    const servicers = servicersOn(this.route, s.crew.servicer ?? 0, this.lastJobs, day);
-    const managers = managersAt(this.route, s.crew.manager ?? 0, this.calm ? 0 : now);
-    const operators = operatorsAt(
-      staffPlan(this.route, s).filter((m) => m.role === 'operator'),
-      lot ? this.busyStations() : new Set(),
-      this.calm ? 0 : now,
-    );
-    const key = JSON.stringify([servicers.map((v) => [v.at, v.tag]), managers.map((m) => m.at), operators.map((o) => [o.at, o.working]), !!lot]);
-    if (key === this.movingKey) return;
-    this.movingKey = key;
-    this.drawDayPanel(servicers, day, !!lot);
-    // Each person keeps their element, so moving is a jump across the line, not a new marker.
-    const els = [...layer.children] as HTMLElement[];
-    const want = servicers.length + managers.length + operators.length;
-    while (els.length < want) {
-      const el = document.createElement('span');
-      layer.append(el);
-      els.push(el);
+    const clock = this.calm ? 0 : now;
+    const busy = lot ? this.busyStations() : new Set<number>();
+    const crew = crewOnFloor({ route: this.route, staffing: s, busy, jobs: this.lastJobs, day, now: clock, weekOn: !!lot });
+    this.drawDayPanel(servicersOn(this.route, s.crew.servicer ?? 0, this.lastJobs, day), day, !!lot);
+
+    const xs = this.path.map((p) => p.x);
+    const floor = { minX: Math.min(...xs), maxX: Math.max(...xs) };
+    const place = !this.crewPlaced || this.calm;
+    this.crewPlaced = true;
+    this.drawRobots(now, dt, layer, busy, floor, place);
+    // People at one station stand side by side, in a fixed order (by job, then number), so nobody swaps places.
+    const nth = new Map<number, number>();
+    const seen = new Set<string>();
+    for (const info of crew) {
+      seen.add(info.key);
+      const k = nth.get(info.at) ?? 0;
+      nth.set(info.at, k + 1);
+      const m = this.path[info.at + 1];
+      const spot = standSpot({ x: m.x, z: m.z }, k);
+      let p = this.people.get(info.key);
+      if (!p) {
+        const fig = makeFigure(info.role);
+        this.crewGroup.add(fig.root);
+        const tag = document.createElement('span');
+        layer.append(tag);
+        p = { fig, walker: newWalker(spot), info, tag, seed: this.people.size, tx: NaN, ty: NaN };
+        this.people.set(info.key, p);
+      }
+      p.info = info;
+      p.walker = place ? newWalker(spot) : stepWalker(sendTo(p.walker, spot, floor), dt);
+      const w = p.walker;
+      p.fig.root.position.set(w.x, 0, w.z);
+      p.fig.root.rotation.y = w.heading;
+      // Still walking, or turning to the machine: they work once they face it.
+      const facing = Math.abs(w.heading) < 0.35;
+      pose(p.fig, info.task, info.busy && !w.moving && facing, w.moving, w.gait, now / 1000, p.seed, this.calm);
+      if (p.fig.struck) this.burst(new THREE.Vector3(m.x, 0.45, m.z - 0.4), AMBER, 5, 0.5);
+      // The tag at the top of their head: the hover area hangs down over them, a servicer's number sits on top.
+      const at = this.toScreen(new THREE.Vector3(w.x, 1.0, w.z));
+      // Written as "not near", so the first frame (no place yet: NaN) moves the tag too.
+      if (!(Math.abs(at.x - p.tx) <= 0.5 && Math.abs(at.y - p.ty) <= 0.5)) {
+        p.tx = at.x;
+        p.ty = at.y;
+        p.tag.style.left = `${at.x}px`;
+        p.tag.style.top = `${at.y}px`;
+      }
+      const cls = `s3-person ${info.role}${info.role === 'servicer' ? ` ${info.task}${lot ? '' : ' resting'}` : ''}${w.moving ? ' moving' : ''}`;
+      if (p.tag.className !== cls) p.tag.className = cls;
+      if (p.tag.title !== info.label) {
+        p.tag.title = info.label;
+        p.tag.setAttribute('aria-label', info.label);
+        p.tag.textContent = info.badge ? String(info.badge) : '';
+      }
     }
-    while (els.length > want) els.pop()!.remove();
-    servicers.forEach((v, i) => {
-      const el = els[i];
-      const p = this.staffPoint(v.at);
-      const moved = el.dataset.at !== String(v.at);
-      el.className = `s3-person servicer ${v.kind}${lot ? '' : ' resting'}`;
-      el.style.left = `${p.x + 9}px`;
-      el.style.top = `${p.y - 16}px`;
-      el.title = v.label;
-      el.setAttribute('aria-label', v.label);
-      el.dataset.at = String(v.at);
-      el.innerHTML = '';
-      el.append(STAFF_ICON.servicer);
-      // Numbered, so each can be followed from machine to machine and found in the panel.
-      const badge = document.createElement('span');
-      badge.className = 's3-badge';
-      badge.textContent = String(v.servicer + 1);
-      el.append(badge);
-      // A hop each time they go to the next machine.
-      if (moved && !this.calm) {
-        el.classList.remove('hop');
-        void el.offsetWidth;
-        el.classList.add('hop');
-      }
-    });
-    managers.forEach((m, j) => {
-      const el = els[servicers.length + j];
-      const p = this.staffPoint(m.at);
-      el.className = 's3-person manager walking';
-      el.style.left = `${p.x - 12}px`;
-      el.style.top = `${p.y - 14}px`;
-      el.title = m.label;
-      el.setAttribute('aria-label', m.label);
-      el.textContent = STAFF_ICON.manager;
-    });
-    // Operators side by side where two share a station.
-    const sharing = new Map<number, number>();
-    operators.forEach((o, j) => {
-      const el = els[servicers.length + managers.length + j];
-      const p = this.staffPoint(o.at);
-      const nth = sharing.get(o.at) ?? 0;
-      sharing.set(o.at, nth + 1);
-      const moved = el.dataset.at !== String(o.at);
-      el.className = `s3-person operator walking${o.working ? ' working' : ' waiting'}`;
-      el.style.left = `${p.x - 4 + nth * 16}px`;
-      el.style.top = `${p.y + 2}px`;
-      el.title = o.working ? `${o.label} (working at ${this.route[o.at].name})` : `${o.label} (waiting for sets)`;
-      el.setAttribute('aria-label', el.title);
-      el.dataset.at = String(o.at);
-      el.textContent = STAFF_ICON.operator;
-      if (moved && !this.calm && o.working) {
-        el.classList.remove('hop');
-        void el.offsetWidth;
-        el.classList.add('hop');
-      }
-    });
+    for (const [key, p] of this.people) {
+      if (seen.has(key)) continue;
+      this.crewGroup.remove(p.fig.root);
+      p.tag.remove();
+      this.people.delete(key);
+    }
   }
 
   /** The panel at the top of the stage: Mon to Fri with today lit, then each servicer's job today. */
   private drawDayPanel(servicers: ReturnType<typeof servicersOn>, day: number, weekOn: boolean) {
     const panel = this.staffLayer?.querySelector<HTMLElement>('.s3-crew-day');
     if (!panel) return;
+    const key = JSON.stringify([servicers.map((v) => v.tag), day, weekOn]);
+    if (key === this.panelKey) return;
+    this.panelKey = key;
     panel.hidden = servicers.length === 0;
     panel.replaceChildren();
     const days = document.createElement('div');
@@ -808,7 +910,8 @@ class LineScene {
       this.labels.append(el);
     });
     this.paintIssues();
-    this.layoutStaff();
+    // The people's layer is made once the line exists; after that the tags follow the figures every frame.
+    if (!this.staffLayer?.firstChild) this.layoutStaff();
     const crate = this.toScreen(this.path[this.path.length - 1].clone().add(new THREE.Vector3(0, 0, 0.9)));
     const el = document.createElement('span');
     el.className = 's3-label crate';
@@ -818,8 +921,23 @@ class LineScene {
     this.labels.append(el);
   }
 
-  /** Called when the pointer or the keyboard lands on a station's label, or leaves it. */
+  /** Called when the pointer or the keyboard lands on a station's label or its machine, or leaves it. */
   onHover: ((id: string | null, x: number, y: number) => void) | null = null;
+  private ray = new THREE.Raycaster();
+
+  /**
+   * The station whose machine is under a point of the page (the pointer, or a tap), with where its card hangs:
+   * the same place as its label's, so the card opens the same from the machine as from the name (F-042).
+   */
+  stationAt(clientX: number, clientY: number): { id: string; x: number; y: number } | null {
+    const r = this.canvas.getBoundingClientRect();
+    const groups = this.stations.map((s) => s.group);
+    const i = stationUnder(this.camera, groups, clientX - r.left, clientY - r.top, r.width, r.height, this.ray);
+    const st = this.route[i];
+    if (!st) return null;
+    const at = this.toScreen(this.path[i + 1].clone().add(new THREE.Vector3(0.1, 0, 0.95)));
+    return { id: st.id, x: at.x, y: at.y };
+  }
   private issues: Issues = {};
 
   /** Marks the stations in trouble: on their labels, and with a glow on their blocks. */
@@ -1120,8 +1238,8 @@ class LineScene {
       this.camera.position.x += (Math.random() - 0.5) * this.shake;
       this.camera.position.y += (Math.random() - 0.5) * this.shake;
     }
+    this.drawCrew(now, dt);
     this.renderer.render(this.scene, this.camera);
-    this.drawMoving(now);
   }
 
   private pDirty = false;
@@ -1132,6 +1250,9 @@ class LineScene {
   }
 
   dispose() {
+    // The figures share their shapes and paints across scenes (figures3d.ts): not disposed with this one.
+    this.clearPeople();
+    this.scene.remove(this.crewGroup);
     this.renderer.dispose();
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -1191,7 +1312,7 @@ export function Stage3D(p: {
   state.current = p.state;
   const [sound, toggle] = useSound();
   const [failed] = useState(() => !hasWebGL());
-  // The station card: opens when a label is pointed at, and stays until another station is pointed at,
+  // The station card: opens when a label or a machine is pointed at, and stays until another station is pointed at,
   // the pointer leaves the stage, or Escape is pressed. (Nothing closes it under the pointer after a repair.)
   const [card, setCard] = useState<{ id: string; x: number; y: number } | null>(null);
   const phone = usePhone();
@@ -1220,8 +1341,19 @@ export function Stage3D(p: {
     s.onHover = (id, x, y) => {
       // Label positions are inside the labels' box, which on a phone starts below the stage's top bar.
       const box = labels.current;
-      if (id !== null) setCard({ id, x: x + (box?.offsetLeft ?? 0), y: y + (box?.offsetTop ?? 0) });
+      // The same station again keeps the card as it is (no re-render on every move over its machine).
+      if (id !== null) setCard((c) => (c?.id === id ? c : { id, x: x + (box?.offsetLeft ?? 0), y: y + (box?.offsetTop ?? 0) }));
     };
+    // The machines answer the pointer like their labels: pointing at a fixture opens its card, which then stays
+    // put while the pointer crosses to it, so its Repair and Service buttons can be clicked (F-042).
+    const el = canvas.current;
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
+      const hit = s.stationAt(e.clientX, e.clientY);
+      el.style.cursor = hit ? 'pointer' : '';
+      if (hit) s.onHover?.(hit.id, hit.x, hit.y);
+    };
+    el.addEventListener('pointermove', onMove);
     let raf = 0;
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
@@ -1232,6 +1364,7 @@ export function Stage3D(p: {
     const ro = new ResizeObserver(() => s.resize());
     ro.observe(canvas.current);
     return () => {
+      el.removeEventListener('pointermove', onMove);
       cancelAnimationFrame(raf);
       ro.disconnect();
       s.dispose();
@@ -1267,7 +1400,11 @@ export function Stage3D(p: {
       onMouseLeave={() => setCard(null)}
       // A finger has no hover to leave: a tap anywhere but on a station or its card closes the card.
       onClick={(e) => {
-        if (!(e.target as HTMLElement).closest('.s3-label, .s3-card')) setCard(null);
+        if ((e.target as HTMLElement).closest('.s3-label, .s3-card')) return;
+        // A tap on a machine opens its card (a finger has no hover); anywhere else closes it.
+        const hit = e.target === canvas.current ? scene.current?.stationAt(e.clientX, e.clientY) : null;
+        if (hit) scene.current?.onHover?.(hit.id, hit.x, hit.y);
+        else setCard(null);
       }}
     >
       {card && p.station && (

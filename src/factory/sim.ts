@@ -31,6 +31,11 @@ import {
   type Station, type StationId, type WorkshopId,
 } from './content.ts';
 import { pick, type Rng } from './rng.ts';
+import {
+  BASE_POWER, BROWNOUT, combosOf, fitsStation, MODULE, PLANT_ROW, PLANT_SOCKETS, withTrait,
+  type ComboHit, type LineModule, type ModuleFx, type ModuleId, type TraitId,
+} from './modules.ts';
+import { RIVAL, TAKT_CAP, tuneFx, type RivalId } from './rivals.ts';
 import type { RunEvent } from '../telemetry/events.ts';
 import { lotDetail, plantItems, plantReported, specOf } from '../telemetry/detail.ts';
 
@@ -53,6 +58,26 @@ export interface Plant {
   crew?: Crew;
   /** Robots owned, by kind. */
   robots?: Fleet;
+  /** Parts owned (modules.ts): each copy with its trait, and where it is fitted (a station, the plant row, or the shelf). */
+  parts?: readonly OwnedPart[];
+  /** How many parts the line can carry in all (missing = START_SLOTS). */
+  slots?: number;
+  /** Rival stations bought (rivals.ts). */
+  rivals?: readonly RivalId[];
+  /** The rival standing in each step, by the step's id (missing = the standard station). */
+  chosen?: Partial<Record<StationId, RivalId>>;
+  /** Upgrade paths bought, by station: one letter a level ('ab' = level 1 path a, level 2 path b). */
+  tune?: Partial<Record<StationId, string>>;
+}
+
+/** A copy of a part the plant owns. */
+export interface OwnedPart {
+  /** `${id}#${n}`: n counts the copies of that part ever bought. */
+  uid: string;
+  id: ModuleId;
+  trait: TraitId;
+  /** A station, PLANT_ROW, or missing: on the shelf. */
+  at?: string;
 }
 
 function copyPlant(p: Plant): Plant {
@@ -60,11 +85,129 @@ function copyPlant(p: Plant): Plant {
     product: p.product, levels: { ...p.levels }, installed: [...p.installed], mk: { ...p.mk }, workers: p.workers,
     materials: p.materials ? [...p.materials] : undefined, giga: p.giga ? [...p.giga] : undefined,
     options: p.options ? [...p.options] : undefined, crew: { ...p.crew }, robots: { ...p.robots },
+    parts: p.parts ? p.parts.map((x) => ({ ...x })) : undefined, slots: p.slots,
+    rivals: p.rivals ? [...p.rivals] : undefined, chosen: p.chosen ? { ...p.chosen } : undefined, tune: p.tune ? { ...p.tune } : undefined,
   };
 }
 
 const gigasOf = (plant: Plant): Giga[] => (plant.giga ?? []).map((g) => GIGA[g]);
 const gigaProd = (plant: Plant, f: (g: Giga) => number | undefined) => gigasOf(plant).reduce((p, g) => p * (f(g) ?? 1), 1);
+
+/** A fitted part: where it is, its effects (its trait applied), and whether it works, with the reason when it does not. */
+export interface Placed {
+  part: OwnedPart;
+  module: LineModule;
+  fx: ModuleFx;
+  at: string;
+  active: boolean;
+  /** Why it does nothing ('' when it works). */
+  why: string;
+}
+
+/** Sockets at a place: the plant row has PLANT_SOCKETS; a machine one per Mk tier, a test two, any other station one. */
+export function socketsAt(plant: Plant, at: string): number {
+  if (at === PLANT_ROW) return PLANT_SOCKETS;
+  const st = STATION[at];
+  if (!st) return 0;
+  if (WORKSHOPS.some((w) => w.id === at)) return mkOf(plant, at as WorkshopId);
+  return st.kind === 'test' ? 2 : 1;
+}
+
+/**
+ * Every fitted part, and which of them work. A station part works on a station of the route that it fits; a part
+ * that needs a layer of the software stack (an MES needs a SECS/GEM host, an ERP an MES) works only when that layer
+ * is in the plant row and working itself.
+ */
+export function placedOf(plant: Plant, route: readonly Station[] = routeFor(plant.product, plant.installed)): Placed[] {
+  const onRoute = new Set(route.map((s) => s.id));
+  const fitted = (plant.parts ?? []).filter((p) => p.at && MODULE[p.id]);
+  const plantRow = fitted.filter((p) => p.at === PLANT_ROW).map((p) => MODULE[p.id]);
+  const works = (x: LineModule, seen = 0): boolean => {
+    if (!x.needs) return true;
+    const under = plantRow.find((y) => y.group === x.needs);
+    return !!under && seen < 4 && works(under, seen + 1);
+  };
+  return fitted.map((part) => {
+    const module = MODULE[part.id];
+    const at = part.at!;
+    let why = '';
+    if (module.scope === 'plant' && at !== PLANT_ROW) why = 'belongs in the plant row';
+    else if (module.scope === 'station' && at === PLANT_ROW) why = 'belongs on a station';
+    else if (module.scope === 'station' && !onRoute.has(at as StationId)) why = 'its station is not on this week\'s line';
+    else if (module.scope === 'station' && !fitsStation(module, STATION[at])) why = 'does not fit this station';
+    else if (!works(module)) why = `needs ${GROUP_NAME[module.needs!]} working in the plant row`;
+    return { part, module, fx: withTrait(module, part.trait), at, active: why === '', why };
+  });
+}
+const GROUP_NAME = { erp: 'an ERP', mes: 'an MES', host: 'a SECS/GEM host', bi: 'a BI tool' } as const;
+
+/** The combos the working parts make on this route. */
+export const combosFor = (placed: readonly Placed[], route: readonly Station[]): ComboHit[] =>
+  combosOf(placed.filter((p) => p.active).map((p) => ({ uid: p.part.uid, module: p.module, trait: p.part.trait, at: p.at })), route);
+
+/**
+ * The parts placed on a route, the working ones, their combos and the station mods, worked out once for a plant and
+ * a route. lineFor asks for them four times (itself, powerOf, moduleFx and staffNeed): on a line of 100+ stations
+ * that was most of a run's time (F-045). Kept for the last (plant, route) pair only, by identity; routeFor makes a
+ * new route each call, so the answer never outlives the lineFor that asked.
+ */
+let partsMemo: { plant: Plant; route: readonly Station[]; v: { placed: Placed[]; working: Placed[]; combos: ComboHit[]; mods: StationMod[] } } | null = null;
+function partsOn(plant: Plant, route: readonly Station[]) {
+  if (partsMemo && partsMemo.plant === plant && partsMemo.route === route) return partsMemo.v;
+  const placed = placedOf(plant, route);
+  const v = { placed, working: placed.filter((p) => p.active), combos: combosFor(placed, route), mods: stationMods(plant, route) };
+  partsMemo = { plant, route, v };
+  return v;
+}
+
+/** Power the working parts draw and what the plant can supply, in ⚡. Over the supply, the line browns out. */
+export function powerOf(plant: Plant, route?: readonly Station[]): { supply: number; draw: number; over: number } {
+  const r = route ?? routeFor(plant.product, plant.installed);
+  const { working, combos, mods } = partsOn(plant, r);
+  const fx = [...working.map((p) => p.fx), ...combos.map((c) => c.fx), ...mods.map((m) => m.fx)];
+  const supply = BASE_POWER + fx.reduce((s, x) => s + ((x.power ?? 0) < 0 ? -x.power! : 0), 0);
+  const draw = fx.reduce((s, x) => s + Math.max(0, x.power ?? 0), 0);
+  return { supply, draw, over: Math.max(0, draw - supply) };
+}
+
+/** A rival standing in a step, or an upgrade path bought for it: what it does to that station. */
+export interface StationMod {
+  at: StationId;
+  src: 'rival' | 'tune' | 'station';
+  id: string;
+  fx: ModuleFx;
+}
+
+/** The rival in a step (owned and meant for it), if any. */
+export const rivalAt = (plant: Plant, id: StationId) => {
+  const r = plant.chosen?.[id];
+  return r && RIVAL[r]?.of === id && (plant.rivals ?? []).includes(r) ? RIVAL[r] : undefined;
+};
+
+/** The rivals standing in the route's steps and the upgrade paths bought for its stations. */
+export function stationMods(plant: Plant, route: readonly Station[]): StationMod[] {
+  const out: StationMod[] = [];
+  for (const st of route) {
+    if (st.fx) out.push({ at: st.id, src: 'station', id: st.id, fx: st.fx });
+    const r = rivalAt(plant, st.id);
+    if (r) out.push({ at: st.id, src: 'rival', id: r.id, fx: r });
+    const t = plant.tune?.[st.id];
+    tuneFx(st, t).forEach((fx, i) => out.push({ at: st.id, src: 'tune', id: `${st.id}:${i + 1}${t![i]}`, fx }));
+  }
+  return out;
+}
+
+/** The line-wide effects of the working parts and their combos, and of every robot that has some (once per robot owned). */
+const moduleFx = (plant: Plant, route?: readonly Station[]): ModuleFx[] => {
+  const r = route ?? routeFor(plant.product, plant.installed);
+  const { working, combos, mods } = partsOn(plant, r);
+  return [
+    ...working.map((p) => p.fx),
+    ...combos.map((c) => c.fx),
+    ...mods.map((m) => m.fx),
+    ...ROBOTS.flatMap((rb) => (rb.fx ? Array.from({ length: plant.robots?.[rb.id] ?? 0 }, () => rb.fx as ModuleFx) : [])),
+  ];
+};
 
 export const CLASSIC_PLANT: Plant = { product: 'classic', levels: {}, installed: [] };
 
@@ -113,7 +256,8 @@ export function staffNeed(route: readonly Station[], plant: Plant): number {
   const raw = route.reduce((s, st) => s + (st.kind === 'process' ? STAFF.perProcess : st.kind === 'test' ? STAFF.perTest : STAFF.perAid), 0);
   const steps = mkSteps(route, plant);
   // Each cobot arm takes over one operator's station.
-  return Math.max(1, Math.ceil(raw * Math.max(0.4, 1 - STAFF.mkSaving * steps) * gigaProd(plant, (g) => g.staffMult)) - (plant.robots?.cobot ?? 0));
+  const modules = moduleFx(plant, route).reduce((s, x) => s + (x.staff ?? 0), 0);
+  return Math.max(1, Math.ceil(raw * Math.max(0.4, 1 - STAFF.mkSaving * steps) * gigaProd(plant, (g) => g.staffMult)) - (plant.robots?.cobot ?? 0) + modules);
 }
 
 /** One line of a set's cost: the board stock or the parts used at a station. */
@@ -161,11 +305,23 @@ export interface Line {
   /** Operators: needed by the line, on the payroll, and in this week (flu keeps some at home). */
   staff: { need: number; workers: number; onSite: number };
   /** Wages of everyone, and robot upkeep, inside `wages`. */
-  payroll: { operators: number; crew: number; robots: number };
+  payroll: { operators: number; crew: number; robots: number; modules: number };
+  /** The parts fitted (where, which work), the combos they make, their power and the brownout past the plant's supply. */
+  modules: {
+    fitted: { uid: string; id: ModuleId; trait: TraitId; at: string; active: boolean; why: string }[];
+    combos: { id: string; name: string; icon: string; uids: string[] }[];
+    power: { supply: number; draw: number; over: number };
+  };
+  /** Factor on how fast each station's defects climb (its parts' wear). */
+  wear: Record<StationId, number>;
+  /** Added to a test station's catch chance, every class it tests (its parts). */
+  stationDetect: Record<StationId, number>;
+  /** Added to a test station's catch chance for single classes, even ones it did not test (its metrology parts). */
+  stationClass: Record<StationId, Partial<Record<DefectClass, number>>>;
   /** Weeks of wear taken off a station by servicing it (see FactoryRun.service). */
   serviced?: Partial<Record<StationId, number>>;
   /** Where this week's sets per week come from, as factors on the base lot. */
-  throughput: { base: number; material: number; automation: number; staffing: number; events: number; giga: number };
+  throughput: { base: number; material: number; automation: number; staffing: number; events: number; giga: number; modules: number };
 }
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
@@ -174,7 +330,50 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
   const lv = (id: keyof Levels) => plant.levels[id] ?? 0;
   const product = PRODUCT[plant.product];
   const route = routeFor(plant.product, plant.installed, week.material);
-  const cards = kaizens.map((k) => KAIZEN[k]);
+  // Upgrade cards and the working parts' line-wide effects act the same way on the line.
+  const { placed, working, combos, mods } = partsOn(plant, route);
+  const power = powerOf(plant, route);
+  const lineFx = moduleFx(plant, route);
+  const cards: Pick<ModuleFx, 'cut' | 'detect' | 'classDetect' | 'rework' | 'marginMult' | 'returnMult' | 'lotSize' | 'shutdown'>[] = [
+    ...kaizens.map((k) => KAIZEN[k]),
+    ...lineFx,
+  ];
+  const fxp = (f: (x: ModuleFx) => number | undefined) => lineFx.reduce((p, x) => p * (f(x) ?? 1), 1);
+  // What the parts on each station do to it, and the combos' share.
+  const localDefects: Record<string, number> = {};
+  const localFalse: Record<string, number> = {};
+  const stationDetect: Record<StationId, number> = {};
+  const stationClass: Record<StationId, Partial<Record<DefectClass, number>>> = {};
+  const wear: Record<StationId, number> = {};
+  const localParts: Record<string, number> = {};
+  const times = (rec: Record<string, number>, k: string, v: number | undefined) => {
+    if (v !== undefined) rec[k] = (rec[k] ?? 1) * v;
+  };
+  // The rivals and upgrade paths (mods, above) act on their station the same way a part on it does.
+  // Faster stations: the line gains TAKT_CAP sets a week from them at most (it runs at its slowest step's pace).
+  const taktOver = Math.max(0, mods.reduce((n, md) => n + Math.max(0, md.fx.lotSize ?? 0), 0) - TAKT_CAP);
+  const aidPow: Record<string, number> = {};
+  for (const md of mods) times(aidPow, md.at, md.fx.aidMult);
+  for (const p of [...working, ...mods.map((md) => ({ at: md.at as string, fx: md.fx }))]) {
+    if (p.at === PLANT_ROW) continue;
+    times(localDefects, p.at, p.fx.defects);
+    times(localFalse, p.at, p.fx.falseFails);
+    times(wear, p.at, p.fx.wear);
+    times(localParts, p.at, p.fx.partsCost);
+    if (p.fx.catch) stationDetect[p.at] = (stationDetect[p.at] ?? 0) + p.fx.catch;
+    for (const c of p.fx.catchClasses?.classes ?? []) {
+      const rec = (stationClass[p.at] ??= {});
+      rec[c] = (rec[c] ?? 0) + p.fx.catchClasses!.add;
+    }
+  }
+  for (const c of combos) {
+    for (const l of c.local) {
+      times(localDefects, l.station, l.defects);
+      times(localFalse, l.station, l.falseFails);
+      if (l.catch) stationDetect[l.station] = (stationDetect[l.station] ?? 0) + l.catch;
+    }
+  }
+  const brownout = { lot: BROWNOUT.lot ** power.over, defects: BROWNOUT.defects ** power.over };
   const onRoute = new Set(route.map((s) => s.id));
   const material = MATERIAL[week.material];
   const evs = week.events.map((e) => ({ ...e, def: EVENT[e.id] }));
@@ -197,24 +396,25 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
 
   const aidsOn = route.filter((a) => a.aids);
   const m: Record<StationId, number> = {};
+  // The cards' and line effects' cuts, flat: most effects have none, and this loop runs for every station (F-045).
+  const cuts = cards.flatMap((k) => k.cut ?? []);
   for (const s of route) {
     let x = 1;
     for (const u of UPGRADES) {
       if (u.cut && (u.cut.stations?.includes(s.id) || u.cut.areas?.includes(s.area))) x *= u.cut.mult ** lv(u.id);
     }
     if (s.kind === 'test') x *= 0.7 ** lv('firmware');
-    for (const a of aidsOn) if (a.aids!.stations.includes(s.id)) x *= a.aids!.mult;
-    for (const k of cards) {
-      for (const c of k.cut ?? []) {
-        const hit = c.stations?.includes(s.id) || c.areas?.includes(s.area) || (c.all && s.kind === 'process') || (c.tests && s.kind === 'test');
-        if (hit) x *= c.mult;
-      }
+    for (const a of aidsOn) if (a.aids!.stations.includes(s.id)) x *= a.aids!.mult ** (aidPow[a.id] ?? 1);
+    for (const c of cuts) {
+      const hit = c.stations?.includes(s.id) || c.areas?.includes(s.area) || (c.all && s.kind === 'process') || (c.tests && s.kind === 'test');
+      if (hit) x *= c.mult;
     }
     const ws = WORKSHOPS.find((w) => w.id === s.id);
     if (ws) x *= MK_DEFECTS ** (mkOf(plant, ws.id) - 1);
     if (s.area === 'WOOD' && s.kind === 'process' && !pickAt.has(s.id)) x *= material.boardDefects;
     x *= pickAt.get(s.id)?.defects ?? 1;
-    if (s.kind === 'process') x *= staff.defects * processCut;
+    if (s.kind === 'process') x *= staff.defects * processCut * brownout.defects * (localDefects[s.id] ?? 1);
+    if (s.kind === 'test') x *= localFalse[s.id] ?? 1;
     if (s.id === 'SAND' || s.id === 'PAINT' || s.id === 'FINISH') x *= dustCut;
     for (const e of evs) {
       if (e.def.allDefects && s.kind === 'process') x *= e.def.allDefects;
@@ -248,15 +448,19 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
       allCost *
       evs.reduce((p, e) => p * (e.def.target === 'part' && e.station === s.id ? (e.def.costMult ?? 1) : 1), 1) *
       gigaProd(plant, (g) => (g.partCut && (g.partCut.all || g.partCut.stations?.includes(s.id)) ? g.partCut.mult : undefined)) *
-      0.98 ** n(bots.mule);
+      0.98 ** n(bots.mule) *
+      fxp((x) => x.partsMult) *
+      (localParts[s.id] ?? 1);
     costs.push({ station: s.id, name: pick ? `${pick.name} (${SLOTS.find((sl) => sl.id === pick.slot)!.name.toLowerCase()})` : (s.parts ?? s.name), cost: base * mult });
   }
   costs.sort((a, b) => b.cost - a.cost);
-  const wageScale = (1 + product.tier / 2) * gigaProd(plant, (g) => g.wageMult) * evProd((d) => d.wagesMult);
+  const wageScale = (1 + product.tier / 2) * gigaProd(plant, (g) => g.wageMult) * evProd((d) => d.wagesMult) * fxp((x) => x.wageMult);
   const payroll = {
     operators: Math.round(workers * STAFF.wage * wageScale),
     crew: Math.round(ROLES.reduce((sum, r) => sum + n(crew[r.id]) * r.wage, 0) * wageScale),
     robots: ROBOTS.reduce((sum, r) => sum + n(bots[r.id]) * r.upkeep, 0),
+    // Every fitted part costs its upkeep, working or not (a part on the shelf costs nothing).
+    modules: Math.round(placed.reduce((sum, p) => sum + (p.fx.upkeep ?? 0), 0) + mods.reduce((sum, md) => sum + (md.fx.upkeep ?? 0), 0)),
   };
   const perSet = costs.reduce((sum, c) => sum + c.cost, 0);
 
@@ -284,20 +488,28 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
     lotSize: Math.max(
       2,
       Math.round(
-        (BASE.lotSize + lv('lean') + sum((k) => k.lotSize)) * material.throughput * specThroughput * automation * staff.throughput *
+        (BASE.lotSize + lv('lean') + sum((k) => k.lotSize) - taktOver) * material.throughput * specThroughput * automation * staff.throughput *
           managerGain * botThroughput *
-          evProd((d) => d.lotMult) * gigaProd(plant, (g) => g.lotMult),
+          evProd((d) => d.lotMult) * gigaProd(plant, (g) => g.lotMult) * fxp((x) => x.lotMult) * brownout.lot,
       ),
     ),
     shutdownPct: BASE.shutdownPct + sum((k) => k.shutdown),
     warnPct: BASE.warnPct,
-    ramp: BASE.ramp * 0.96 ** lv('quality'),
+    ramp: BASE.ramp * 0.96 ** lv('quality') * fxp((x) => x.rampMult),
     material,
     materialCost: Math.round(perSet * 100) / 100,
     costs,
-    wages: payroll.operators + payroll.crew + payroll.robots,
+    wages: payroll.operators + payroll.crew + payroll.robots + payroll.modules,
     staff: { need, workers, onSite },
     payroll,
+    modules: {
+      fitted: placed.map((p) => ({ uid: p.part.uid, id: p.module.id, trait: p.part.trait, at: p.at, active: p.active, why: p.why })),
+      combos: combos.map((c) => ({ id: c.id, name: c.name, icon: c.icon, uids: c.uids })),
+      power,
+    },
+    wear,
+    stationDetect,
+    stationClass,
     throughput: {
       base: BASE.lotSize + lv('lean') + sum((k) => k.lotSize),
       material: material.throughput * specThroughput,
@@ -305,6 +517,7 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
       staffing: staff.throughput * managerGain * botThroughput,
       events: evProd((d) => d.lotMult),
       giga: gigaProd(plant, (g) => g.lotMult),
+      modules: fxp((x) => x.lotMult) * brownout.lot,
     },
   };
 }
@@ -323,14 +536,18 @@ export function defectRate(line: Line, station: StationId, lotNo: number): numbe
   if (mult === undefined) return 0;
   // A serviced station is as worn as it was that many weeks earlier.
   const worn = Math.max(1, lotNo - (line.serviced?.[station] ?? 0));
-  return Math.min(0.6, STATION[station].baseDefect * mult * pressure(line, worn));
+  // Its parts can make it wear faster or slower than the line.
+  const climb = (1 + line.ramp * (line.wear?.[station] ?? 1)) ** (worn - 1);
+  return Math.min(0.6, STATION[station].baseDefect * mult * climb);
 }
 
 /** Chance a test station catches a defect of this class (0 when it does not test for it). */
 export function detectChance(line: Line, station: StationId, cls: DefectClass): number {
   const base = STATION[station].covers?.[cls];
-  if (base === undefined) return 0;
-  return clamp(base + line.detectBoost + (line.classBoost[cls] ?? 0), 0, BASE.maxDetect);
+  // A metrology part can teach a test a class it did not test before; only what the part adds counts then.
+  const taught = line.stationClass?.[station]?.[cls] ?? 0;
+  if (base === undefined) return taught > 0 ? clamp(taught, 0, BASE.maxDetect) : 0;
+  return clamp(base + line.detectBoost + (line.classBoost[cls] ?? 0) + (line.stationDetect?.[station] ?? 0) + taught, 0, BASE.maxDetect);
 }
 
 /** Chance that a defect of this class is caught by some test station after `from` on the route. */
@@ -506,9 +723,19 @@ export class FactoryRun {
   }
   /** What a week on this material and spec is worth: sets made times what each one clears. */
   private worth(material: MaterialId, spec: Spec): number {
+    // The same question comes every week (best material, best options): building a line of 100+ stations with
+    // its parts is the dear part of a run, so an answer is kept until the plant changes (F-045).
+    // (An event's weeks left is not an input of lineFor, so it is not in the key.)
+    const evs = this.going.map((e) => `${e.id}:${e.material ?? ''}:${e.station ?? ''}`).join();
+    const key = `${material}|${JSON.stringify(spec)}|${evs}|${this.picked.length}`;
+    const known = this.worthCache.get(key);
+    if (known !== undefined) return known;
     const l = lineFor(this.plant, this.picked, { material, spec, events: this.going });
-    return l.lotSize * (l.margin - l.materialCost);
+    const v = l.lotSize * (l.margin - l.materialCost);
+    this.worthCache.set(key, v);
+    return v;
   }
+  private worthCache = new Map<string, number>();
   /** For each slot, the usable option that earns the most next week (each judged on its own). */
   bestSpec(): Spec {
     const spec: Spec = { ...this.spec };
@@ -532,6 +759,7 @@ export class FactoryRun {
    */
   refit(plant: Plant): void {
     this.plant = { ...copyPlant(plant), product: this.plant.product, giga: this.plant.giga };
+    this.worthCache.clear();
     if (!canUse(this.plant, this.current)) this.current = this.bestMaterial();
     for (const sl of SLOTS) if (!canUseOption(this.plant, this.optionOf(sl.id))) delete this.spec[sl.id];
     this.lineCache = null;
@@ -620,7 +848,9 @@ export class FactoryRun {
   }
   private applyService(station: StationId): void {
     this.servicedWeeks = { ...this.servicedWeeks, [station]: (this.servicedWeeks[station] ?? 0) + this.serviceGain(station) };
-    this.lineCache = null;
+    // Wear is not an input of lineFor: the line stays, with the new service record (F-045: the servicers' round
+    // rebuilt the whole line after each service, up to five times a servicer a week).
+    if (this.lineCache) this.lineCache = { ...this.lineCache, serviced: this.servicedWeeks };
   }
   /** Services a station: up to half its wear is gone from next week. Returns what it cost, or null. */
   service(station: StationId): number | null {
@@ -777,8 +1007,11 @@ export class FactoryRun {
     const process = route.filter((s) => s.kind === 'process');
     const parts = route.filter((s) => (s.cost ?? 0) > 0);
     const electronics = process.filter((s) => ELECTRONICS_AREAS.includes(s.area));
+    // Some line modules keep an event from starting at all (a firewall, a UPS...).
+    const shielded = new Set(moduleFx(this.plant, route).flatMap((x) => x.shield ?? []));
     const choices = EVENTS.filter((d) => {
       if (this.going.some((e) => e.id === d.id)) return false;
+      if (shielded.has(d.id)) return false;
       // A supplier only goes down when there is something to switch to.
       if (d.blocksMaterial) return usable.length >= 2;
       // Static and firmware need electronics to bite; a test gremlin needs a test station.

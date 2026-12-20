@@ -1,3 +1,4 @@
+import { MODULES } from './modules.ts';
 import { describe, expect, it } from 'vitest';
 import { FactoryRun, lineFor, defectRate, simulateRun, pressure, coverage, detectChance, type Plant } from './sim.ts';
 import { makeRng } from './rng.ts';
@@ -266,7 +267,9 @@ describe('shop', () => {
       const materialsLeft = MATERIALS.length - (o.plant.materials?.length ?? 1);
       const optionsLeft = OPTIONS.filter((op) => op.unlockCost > 0).length - (o.plant.options?.length ?? 0);
       const gigaLeft = GIGAS.length - (o.plant.giga?.length ?? 0);
-      expect(levelsLeft + stationsLeft + productsLeft + mkLeft + materialsLeft + optionsLeft + gigaLeft, `line ${line}`).toBeGreaterThan(0);
+      // F-038: line modules and tool slots are things to buy too (a line only takes a module that does not hurt its week).
+      const modulesLeft = MODULES.length - new Set((o.plant.parts ?? []).map((x) => x.id)).size;
+      expect(levelsLeft + stationsLeft + productsLeft + mkLeft + materialsLeft + optionsLeft + gigaLeft + modulesLeft, `line ${line}`).toBeGreaterThan(0);
       expect(PRODUCT[o.plant.product].tier, `line ${line}`).toBeGreaterThanOrEqual(2);
     }
   }, 60_000);

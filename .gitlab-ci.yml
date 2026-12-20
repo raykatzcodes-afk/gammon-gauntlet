@@ -264,7 +264,7 @@ unit:
   parallel:
     matrix:
       # Every test group must be in one of these (ci/check-unit-areas.ts fails the pipeline if one is not).
-      - AREA: [factory-sim, catalogue, upgrade-shop, weekly-play, build-spec, run-review, roulette, golden-replay, secs2-codec, hsms-framing, gem-reports, telemetry-validation, telemetry-client, game-log, run-watch, game-ui-text, stage-forms, lazy-chunks, stylesheet, mes-memory-store, mes-routes, mes-run-log, http-api, line-ids, hsms-host, db-connection, migration-sql, swarm-harness, trend-report, ci-checks, db-failover, db-router, db-engines, docker-stacks, factory-floor, run-detail, analytics-pages, mes-detail-tables, demo-mes, game-ui-logic, staff-on-line, owners, holiday-prompt]
+      - AREA: [factory-sim, catalogue, upgrade-shop, weekly-play, build-spec, run-review, roulette, golden-replay, secs2-codec, hsms-framing, gem-reports, telemetry-validation, telemetry-client, game-log, run-watch, game-ui-text, stage-forms, lazy-chunks, stylesheet, mes-memory-store, mes-routes, mes-run-log, http-api, line-ids, hsms-host, db-connection, migration-sql, swarm-harness, trend-report, ci-checks, db-failover, db-router, db-engines, docker-stacks, factory-floor, run-detail, analytics-pages, mes-detail-tables, demo-mes, game-ui-logic, staff-on-line, owners, holiday-prompt, crew-motion, line-parts, station-rivals, stage-pick]
   variables:
     TZ: UTC
   script:
@@ -313,6 +313,10 @@ unit:
         staff-on-line)        TESTS=src/ui/staffPlan.test.ts;     FILTER='.' ;;
         owners)               TESTS=src/factory/owners.test.ts;   FILTER='.' ;;
         holiday-prompt)       TESTS=src/ui/holiday.test.ts;       FILTER='.' ;;
+        crew-motion)          TESTS=src/ui/crewMotion.test.ts;    FILTER='.' ;;
+        line-parts)           TESTS=src/factory/modules.test.ts;  FILTER='.' ;;
+        station-rivals)       TESTS=src/factory/rivals.test.ts;   FILTER='.' ;;
+        stage-pick)           TESTS=src/ui/stagePick.test.ts;     FILTER='.' ;;
         *) echo "unknown AREA $AREA"; exit 1 ;;
       esac
     - npx vitest run "$TESTS" -t "$FILTER" --reporter=default --reporter=junit --outputFile.junit="reports/junit-$AREA.xml"

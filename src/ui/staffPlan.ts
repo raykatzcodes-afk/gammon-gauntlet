@@ -13,7 +13,7 @@
 //   HR, shareholders  not on the floor (the office and the owners): they have an
 //                icon for the rest of the game, but no marker on the line
 
-import { DAY_NAMES, ROLE, STAFF, STATION, WORK_DAYS, type Crew, type RoleId, type Station, type StationId } from '../factory/content.ts';
+import { DAY_NAMES, ROLE, STAFF, STATION, WORK_DAYS, type Crew, type Fleet, type RoleId, type Station, type StationId } from '../factory/content.ts';
 
 export type StaffRole = 'operator' | RoleId;
 
@@ -33,6 +33,8 @@ export interface Staffing {
   onSite: number;
   need: number;
   crew: Crew;
+  /** The robots the plant owns: they are on the floor too (crewMotion.ts robotsOnFloor). */
+  robots?: Fleet;
 }
 
 export const STAFF_ICON: Record<StaffRole, string> = {

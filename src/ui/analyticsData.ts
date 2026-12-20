@@ -3,6 +3,8 @@
 // sections of stat tiles and chart descriptions. No drawing here: Analytics.tsx
 // draws whatever this describes, and the tests count and check it.
 
+import { RIVAL, parseTune, treeFor } from '../factory/rivals.ts';
+import { CATEGORY, COMBOS, MODULE, TRAIT, type ModuleCategory, type TraitId } from '../factory/modules.ts';
 import {
   CLASS_LABEL, DEFECT_LABEL, EVENT, GIGA, MATERIAL, OPTION, PRODUCT, ROBOT, ROLE, SLOTS, STATION, UPGRADE,
   type DefectClass, type EventId, type GigaId, type MaterialId, type ProductId, type RobotId, type RoleId, type UpgradeId,
@@ -75,6 +77,13 @@ export const fmt: Record<Fmt, (v: number) => string> = {
 };
 
 const station = (id: string) => STATION[id]?.name ?? id;
+/** 'CNC:ab' (a plant's paths) or 'CNC:2b' (a purchase) in words. */
+const tuneName = (id: string) => {
+  const [st, t] = id.split(':');
+  const one = parseTune(id);
+  if (one) { const l = treeFor(STATION[one.station])[one.level - 1]; return `${station(st)} Lv ${one.level}: ${l[one.path].name}`; }
+  return STATION[st] && t ? `${station(st)}: ${[...t].map((c, i) => treeFor(STATION[st])[i]?.[c as 'a' | 'b']?.name ?? c).join(' › ')}` : id;
+};
 const material = (id: string) => MATERIAL[id as MaterialId]?.name ?? id;
 const product = (id: string) => PRODUCT[id as ProductId]?.name ?? id;
 const cls = (id: string) => CLASS_LABEL[id as DefectClass] ?? id;
@@ -88,10 +97,14 @@ const itemName = (kind: string, id: string): string =>
   : kind === 'giga' ? (GIGA[id as GigaId]?.name ?? id)
   : kind === 'product' ? product(id)
   : kind === 'hire' || kind === 'workers' ? 'Operator'
+  : kind === 'module' || kind === 'fitted' ? (MODULE[id]?.name ?? id)
+  : kind === 'slot' || kind === 'slots' ? 'Part capacity'
+  : kind === 'rival' ? (RIVAL[id] ? `${RIVAL[id].name} (for ${station(RIVAL[id].of)})` : id)
+  : kind === 'tune' ? tuneName(id)
   : id;
 const KIND_NAME: Record<string, string> = {
   level: 'Improvements', station: 'Stations', mk: 'Machine tiers', crew: 'Crew', robot: 'Robots', material: 'Materials', option: 'Part options',
-  giga: 'Giga projects', product: 'Products', hire: 'Operators', workers: 'Operators',
+  giga: 'Giga projects', product: 'Products', hire: 'Operators', workers: 'Operators', module: 'Parts', slot: 'Part capacity', rival: 'Rival stations', tune: 'Upgrade paths',
 };
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const OUTCOME_NAMES = ['Good first time', 'Reworked', 'Scrapped', 'Returned'];
@@ -360,9 +373,52 @@ export function buildSections(a: AnalyticsData): Section[] {
       { type: 'trend', kind: 'bars', title: 'Mid-run spending by week', sub: 'Dollars spent while the line ran, by week of the run', x: buyWeeks.map((w) => (n(w, 'week') >= 40 ? '40+' : String(n(w, 'week')))), xTitle: 'Week of the run', fmt: 'usd', series: [{ name: 'Spent', values: buyWeeks.map((w) => n(w, 'cost')) }] },
       { type: 'bars', title: 'Stations plants had installed', sub: 'Share of runs whose plant had each bought station', fmt: 'pct', whole: true, rows: owned('station') },
       { type: 'bars', title: 'Improvements plants had', sub: 'Share of runs with at least one level of each improvement', fmt: 'pct', whole: true, rows: owned('level') },
+      { type: 'bars', title: 'Rival stations bought', sub: 'Share of runs whose plant owned each rival station (standing in its step or on the shelf)', fmt: 'pct', whole: true, rows: owned('rival') },
+      { type: 'bars', title: 'Upgrade paths taken', sub: 'Share of runs with each station\u2019s upgrade paths, level by level', fmt: 'pct', whole: true, rows: owned('tune') },
       { type: 'bars', title: 'Machines above Mk I', sub: 'Share of runs whose plant had upgraded each machine', fmt: 'pct', whole: true, rows: owned('mk') },
       { type: 'bars', title: 'Materials and parts qualified', sub: 'Share of runs that had each material or part option in stock', fmt: 'pct', whole: true, rows: top([...owned('material'), ...owned('option')], 12) },
       { type: 'bars', title: 'Products built', sub: 'Share of runs on each product', fmt: 'pct', whole: true, rows: owned('product') },
+    ],
+  };
+
+  // ---- parts: what was fitted where, the copies' traits, the combos ----
+  const mods = R('byModule');
+  const atStation = R('byPartStation');
+  const traits = R('byTrait');
+  const combos = R('byCombo');
+  const placeWeeks = new Map<string, number>();
+  for (const r of atStation) placeWeeks.set(String(r.station), (placeWeeks.get(String(r.station)) ?? 0) + n(r, 'n'));
+  const cats = R('byModuleCat');
+  const brown = R('byBrownout');
+  const brownOn = brown.find((b) => n(b, 'brownout') === 1);
+  const brownOff = brown.find((b) => n(b, 'brownout') === 0);
+  const modWeeks = (id: string) => sum(mods.filter((m) => m.module === id), 'n');
+  const modIds = [...new Set(mods.map((m) => String(m.module)))];
+  const idleWeeks = sum(mods.filter((m) => n(m, 'active') === 0), 'n');
+  const slotWeeks = sum(mods, 'n');
+  const catName = (c: string) => (CATEGORY[c as ModuleCategory] ? `${CATEGORY[c as ModuleCategory].icon} ${CATEGORY[c as ModuleCategory].name}` : c);
+  const modulesSection: Section = {
+    id: 'modules', title: 'Parts', sub: 'The modifiers fitted to stations and the plant row: which, where, with what trait, the combos they made, and the power they drew.',
+    stats: [
+      { label: 'Parts fitted', value: fmt.num1(div(slotWeeks, lots)), sub: 'parts on the line, average week' },
+      { label: 'Part upkeep', value: fmt.usd(n(tot, 'pay_modules')), sub: `${fmt.usd(div(n(tot, 'pay_modules'), lots))} a week on average` },
+      { label: 'Idle part weeks', value: fmt.pct(pct(idleWeeks, slotWeeks)), sub: 'a part that did nothing: its station off the line, or a missing layer (an ERP with no MES)' },
+      { label: 'Brownout weeks', value: fmt.pct(pct(n(brownOn, 'n'), lots)), sub: `parts drew more ⚡ than the plant supplied in ${fmt.int(n(brownOn, 'n'))} weeks` },
+    ],
+    charts: [
+      { type: 'bars', title: 'Most used parts', sub: 'Weeks each part was fitted', fmt: 'int', rows: top(modIds.map((id) => ({ label: itemName('module', id), value: modWeeks(id), note: CATEGORY[MODULE[id]?.cat]?.name ?? '' })), 12) },
+      { type: 'bars', title: 'Where parts were fitted', sub: 'Part-weeks on each station, and in the plant row', fmt: 'int', rows: top([...placeWeeks].map(([at, v]) => ({ label: at === 'PLANT' ? '🏭 Plant row' : station(at), value: v })), 12) },
+      { type: 'share', title: 'Parts by category', sub: 'Part-weeks in each category', fmt: 'int', parts: cats.map((c) => ({ name: catName(String(c.cat)), value: n(c, 'n') })) },
+      { type: 'share', title: 'Traits on the line', sub: 'Part-weeks by the trait of the copy', fmt: 'int', parts: traits.map((t) => ({ name: TRAIT[t.trait as TraitId] ? `${TRAIT[t.trait as TraitId].icon} ${TRAIT[t.trait as TraitId].name}` : String(t.trait), value: n(t, 'n') })) },
+      { type: 'bars', title: 'Combos made', sub: 'Weeks each combo was on the line', fmt: 'int', rows: top(combos.map((c) => { const d = COMBOS.find((x) => x.id === c.combo); return { label: d ? `${d.icon} ${d.name}` : String(c.combo), value: n(c, 'n'), note: `${n(c, 'runs')} runs` }; })) },
+      { type: 'bars', title: 'Profit of a week by category', sub: 'Average profit of the weeks a category was fitted', fmt: 'usd', rows: top(cats.map((c) => ({ label: catName(String(c.cat)), value: Math.round(div(n(c, 'capital'), n(c, 'n'))), note: `${n(c, 'runs')} runs` }))) },
+      { type: 'bars', title: 'Failure rate by part', sub: 'Scrapped and returned sets in the weeks each part was fitted, at least 3 weeks', fmt: 'pct', rows: top(modIds.filter((id) => modWeeks(id) >= 3).map((id) => { const r = mods.filter((m) => m.module === id); return { label: itemName('module', id), value: pct(sum(r, 'failures'), sum(r, 'sets')), note: `${modWeeks(id)} weeks` }; }), 12) },
+      {
+        type: 'trend', kind: 'bars', title: 'A brownout week against a powered one', sub: 'Average sets of a week, by whether the parts drew more ⚡ than supplied', x: ['Powered', 'Brownout'], xTitle: 'Power', fmt: 'num1',
+        series: [{ name: 'Sets a week', values: [brownOff, brownOn].map((b) => r1(div(n(b, 'sets'), n(b, 'n')))) }],
+      },
+      { type: 'trend', kind: 'line', title: 'Power by week of the run', sub: 'Average ⚡ drawn and supplied', x: wx, xTitle: 'Week of the run', fmt: 'num1', series: [{ name: 'Drawn', values: perWeek('power_draw') }, { name: 'Supplied', values: perWeek('power_supply') }] },
+      { type: 'trend', kind: 'bars', title: 'Part upkeep by week of the run', sub: 'Average running cost of the parts in a week', x: wx, xTitle: 'Week of the run', fmt: 'usd', series: [{ name: 'Upkeep', values: perWeek('pay_modules') }] },
     ],
   };
 
@@ -408,7 +464,7 @@ export function buildSections(a: AnalyticsData): Section[] {
     ],
   };
 
-  return [money, quality, stationsSection, materials, people, upkeep, shop, review, data];
+  return [money, quality, stationsSection, materials, people, upkeep, shop, modulesSection, review, data];
 }
 
 /** How many figures the sections show: tiles and charts. */

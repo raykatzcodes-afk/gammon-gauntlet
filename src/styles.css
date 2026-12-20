@@ -2680,7 +2680,7 @@ button.chip.go:hover {
   grid-template-columns: minmax(0, 1fr) 340px;
   grid-template-rows: auto minmax(0, 1fr);
   gap: 10px;
-  height: 560px;
+  height: 580px;
   min-height: 0;
 }
 .between > .floor {
@@ -2745,7 +2745,7 @@ button.chip.go:hover {
 .belt {
   display: flex;
   gap: 4px;
-  height: 158px;
+  height: 174px;
   padding: 6px 8px 10px;
   overflow-x: auto;
   overflow-y: hidden;
@@ -2788,10 +2788,10 @@ button.chip.go:hover {
   flex: none;
   position: relative;
   display: grid;
-  grid-template-rows: 16px 34px 1fr 16px;
+  grid-template-rows: 16px 34px 1fr 16px 14px;
   justify-items: center;
   width: 86px;
-  height: 118px;
+  height: 134px;
   padding: 4px 4px 5px;
   border: 2px solid var(--slot-edge);
   border-top: 4px solid var(--area);
@@ -3761,79 +3761,43 @@ button.linkish {
 }
 /* ---- the people on the line (src/ui/staffPlan.ts, drawn by Stage3D) ---- */
 .s3-staff,
-.s3-staff-fixed,
 .s3-staff-moving {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
+/* The people are figures in the 3D scene (figures3d.ts); over each is a tag to point at for who they are and what
+   they are doing. Only a servicer's tag shows: their number, as in the day panel, amber (red at a repair). */
 .s3-person {
   position: absolute;
-  transform: translate(-50%, -100%);
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--panel);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.18);
-  font-size: 15px;
-  line-height: 1;
+  transform: translate(-50%, 0);
+  width: 18px;
+  height: 30px;
   pointer-events: auto;
   cursor: help;
 }
-/* Servicers stand out: an amber ring, a tag saying the day and the job, and a hop to each day's machine. */
 .s3-person.servicer {
   z-index: 3;
-  width: 28px;
-  height: 28px;
-  border: 2px solid var(--warn);
-  font-size: 17px;
-  transition: left 420ms cubic-bezier(0.3, 0, 0.3, 1), top 420ms cubic-bezier(0.3, 0, 0.3, 1);
-}
-.s3-person.servicer.repair {
-  border-color: var(--bad);
-}
-.s3-person.servicer.idle {
-  border-style: dashed;
-}
-.s3-person.servicer.resting {
-  opacity: 0.6;
-}
-.s3-person.servicer.hop {
-  animation: s3-hop 420ms ease-out;
-}
-@keyframes s3-hop {
-  0% {
-    transform: translate(-50%, -100%);
-  }
-  45% {
-    transform: translate(-50%, calc(-100% - 18px));
-  }
-  100% {
-    transform: translate(-50%, -100%);
-  }
-}
-/* The servicer's number, so each can be followed from machine to machine. */
-.s3-badge {
-  position: absolute;
-  right: -6px;
-  bottom: -5px;
-  min-width: 13px;
-  height: 13px;
-  padding: 0 2px;
+  width: auto;
+  min-width: 15px;
+  height: 15px;
+  transform: translate(-50%, calc(-100% - 2px));
+  padding: 0 3px;
   border-radius: 999px;
   background: var(--warn);
   color: #1c1a10;
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 800;
-  line-height: 13px;
+  line-height: 15px;
   text-align: center;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
 }
-.s3-person.servicer.repair .s3-badge {
+.s3-person.servicer.repair {
   background: var(--bad);
   color: #fff;
+}
+.s3-person.servicer.resting {
+  opacity: 0.6;
 }
 /* The servicers' week: Mon to Fri with today lit, and each one's job today. */
 .s3-crew-day {
@@ -3885,34 +3849,6 @@ button.linkish {
 .s3-job.idle {
   color: var(--muted);
 }
-.s3-person.manager.walking {
-  transition: left 900ms linear, top 900ms linear;
-}
-/* Operators walk to the next set on their stretch; a hop when they get there, a bob while they work. */
-.s3-person.operator.walking {
-  transition: left 500ms ease-in-out, top 500ms ease-in-out;
-}
-.s3-person.operator.working {
-  border-color: var(--good);
-}
-.s3-person.operator.waiting {
-  opacity: 0.7;
-}
-.s3-person.operator.hop {
-  animation: s3-hop 420ms ease-out;
-}
-@media (prefers-reduced-motion: reduce) {
-  .s3-person.servicer,
-  .s3-person.manager.walking,
-  .s3-person.operator.walking {
-    transition: none;
-  }
-  .s3-person.servicer.hop,
-  .s3-person.operator.hop {
-    animation: none;
-  }
-}
-
 /* The intro's short version and its button show on phones only (below). */
 .intro-lead,
 .intro-more {
@@ -4257,3 +4193,193 @@ button.linkish {
   border-radius: 0 8px 8px 0;
   background: var(--panel);
 }
+
+/* ---- parts: the modifiers on stations and in the plant row (src/ui/Parts.tsx, inside the line builder) ---- */
+.pips {
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  height: 14px;
+}
+.pip {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--cat) 30%, var(--panel-2));
+  outline: 1px solid var(--cat);
+  font-size: 9px;
+  font-style: normal;
+  line-height: 14px;
+  cursor: grab;
+}
+.pip.empty {
+  outline: 1px dashed var(--slot-edge);
+  background: none;
+  cursor: default;
+}
+.pip.idle {
+  opacity: 0.45;
+  outline-color: var(--warn);
+}
+.tile.fit {
+  border-color: var(--good);
+  animation: socket-pulse 0.7s ease-in-out infinite alternate;
+}
+.tile.plant-tile {
+  border-style: double;
+}
+button.mini {
+  padding: 0 6px;
+  font-size: 0.72rem;
+}
+.ins-worth .good {
+  color: var(--good);
+}
+.ins-worth .bad {
+  color: var(--bad);
+}
+.drawer button {
+  font-weight: 700;
+}
+.part-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 6px;
+}
+.part-filters .bin-filter {
+  flex-wrap: wrap;
+}
+.part-filters .n {
+  opacity: 0.7;
+  font-size: 0.7rem;
+}
+.part-filters .sep {
+  width: 12px;
+}
+.new-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 3px;
+  border-radius: 50%;
+  background: var(--warn);
+  vertical-align: top;
+}
+.new-tag {
+  margin-right: 4px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--warn);
+  color: #1c1a10;
+  font-size: 0.62rem;
+}
+.partgrid {
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-auto-rows: 58px;
+}
+.bc-fx {
+  display: flex;
+  gap: 3px;
+  overflow: hidden;
+}
+.bc-fx .fx {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.64rem;
+}
+.partcard .bc-price {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.trait {
+  font-size: 0.6rem;
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.mod-next {
+  margin: 4px 2px 0;
+}
+.mod-fx h4 {
+  margin: 8px 0 3px;
+  font-size: 0.78rem;
+}
+.mod-fx p,
+.part-places {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+}
+.ins-parts {
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+}
+.ins-parts li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ins-parts .mini {
+  margin-left: auto;
+  padding: 0 6px;
+}
+.mod-diff {
+  width: 100%;
+  margin-top: 10px;
+  border-collapse: collapse;
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+}
+.mod-diff td,
+.mod-diff th {
+  padding: 2px 4px;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+}
+.mod-diff td:first-child {
+  text-align: left;
+  color: var(--muted);
+}
+.mod-diff .good {
+  color: var(--good);
+}
+.mod-diff .bad {
+  color: var(--bad);
+}
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  /* 180 parts must not make the page 10,000 px long: the list scrolls in its own box, the chips slide sideways. */
+  .bin-grid.partgrid {
+    max-height: 55vh;
+  }
+  .part-filters .bin-filter {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .part-filters .bin-filter button {
+    flex: none;
+  }
+}
+/* Station inspector: which station stands here, its upgrade paths, the parts for it (StationShop.tsx). */
+.station-shop section { margin-top: 10px; }
+.station-shop h4 { margin: 0 0 4px; font-size: 0.82rem; }
+.station-shop ul, .station-shop ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.ss-rivals li, .ss-parts li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 4px 6px; border: 1px solid var(--slot-edge); border-radius: 6px; font-size: 0.76rem; }
+.ss-rivals li.on, .ss-path.on { border-color: var(--good); background: color-mix(in srgb, var(--good) 10%, transparent); }
+.ss-rivals li.locked, .ss-tree li.locked { opacity: 0.55; }
+.ss-name { font-weight: 700; }
+.ss-rivals li > .mini, .ss-rivals li > .tag, .ss-parts li > .mini { margin-left: auto; }
+.ss-tree li { display: grid; grid-template-columns: 34px 1fr 1fr; gap: 4px; align-items: stretch; }
+.ss-lvl { align-self: center; font-weight: 700; font-size: 0.74rem; color: var(--muted); }
+.ss-path { display: flex; flex-direction: column; gap: 2px; padding: 4px 6px; border: 1px solid var(--slot-edge); border-radius: 6px; font-size: 0.74rem; }
+.ss-path .mini { align-self: flex-start; }
+.chips-inline { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+.delta { font-size: 0.7rem; font-weight: 700; }
+.delta.up { color: var(--good); }
+.delta.down { color: var(--bad); }
+.tile .tune { font-size: 0.62rem; font-weight: 700; color: var(--accent, #c9a227); }
+@media (max-width: 700px) { .ss-tree li { grid-template-columns: 1fr; } }

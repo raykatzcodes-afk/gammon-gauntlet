@@ -58,5 +58,6 @@ describe('HR and shareholders', () => {
       bought++;
     }
     expect(bought).toBeGreaterThan(50);
-  });
+    // Up to 600 buys on a plant with every station (145 of them since the station rework): slow by design.
+  }, 30_000);
 });

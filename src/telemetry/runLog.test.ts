@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RunEvent } from './events.ts';
-import { entry, logDay, RunWatch } from './runLog.ts';
+import { entry, IDLE_PART_WEEKS, logDay, RunWatch } from './runLog.ts';
 
 const T = Date.UTC(2026, 11, 18, 12);
 const start = (runId: string, o: Partial<Extract<RunEvent, { type: 'RUN_STARTED' }>> = {}): RunEvent => ({
@@ -11,7 +11,26 @@ const lot = (runId: string, lotNo: number): RunEvent => ({
 });
 const end = (runId: string): RunEvent => ({ type: 'RUN_ENDED', runId, reason: 'QUALITY_HOLD', lots: 2, shipped: 20, capital: 500, kaizens: [], at: T + 60_000 });
 
+/** A week's detail with only what the F-040 detector reads: the parts and whether each worked. */
+const detail = (runId: string, lotNo: number, modules: { id: string; at: string; active: boolean }[]) =>
+  ({ type: 'LOT_DETAIL', runId, lotNo, modules: modules.map((m, i) => ({ ...m, slot: i + 1, trait: 'standard' })), at: T + lotNo }) as unknown as RunEvent;
+
 describe('run watch (running log)', () => {
+  it('F-040: flags a part that sits idle on the line for weeks, once a run', () => {
+    const w = new RunWatch();
+    w.onEvent(start('a'), T);
+    const idle = [{ id: 'carbide_bits', at: 'MACH', active: false }, { id: 'secs_gem_host', at: 'PLANT', active: true }];
+    for (let n = 1; n < IDLE_PART_WEEKS; n++) expect(w.onEvent(detail('a', n, idle), T + n).findings).toEqual([]);
+    const { findings } = w.onEvent(detail('a', IDLE_PART_WEEKS, idle), T + 10);
+    expect(findings.map((f) => f.id)).toEqual(['F-040']);
+    expect(findings[0].msg).toContain('carbide_bits@MACH');
+    expect(w.onEvent(detail('a', IDLE_PART_WEEKS + 1, idle), T + 11).findings).toEqual([]);
+    // A part idle one week and working the next starts counting again.
+    const b = new RunWatch();
+    b.onEvent(start('b'), T);
+    for (let n = 1; n <= 6; n++) expect(b.onEvent(detail('b', n, [{ id: 'sapling_erp', at: 'PLANT', active: n % 2 === 0 }]), T + n).findings).toEqual([]);
+  });
+
   it('summarises a finished run', () => {
     const w = new RunWatch();
     w.onEvent(start('a'), T);

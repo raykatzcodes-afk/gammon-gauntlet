@@ -4,9 +4,10 @@
 // No UI here: FloorPlan.tsx draws it, the tests check it.
 
 import {
-  AREA_LABEL, CLASS_LABEL, KAIZEN, KAIZENS, MATERIAL, PRODUCT, STATION, STATIONS, UPGRADES, WORKSHOP,
-  type DefectClass, type KaizenId, type MaterialId, type ProductId, type Station, type StationId,
+  AREA_LABEL, CLASS_LABEL, EVENT, KAIZEN, KAIZENS, MATERIAL, PRODUCT, STATION, STATIONS, UPGRADES, WORKSHOP, fitsTier,
+  type DefectClass, type Kaizen, type KaizenId, type MaterialId, type ProductId, type Station, type StationId,
 } from './content.ts';
+import type { LineModule, ModuleFx } from './modules.ts';
 
 /**
  * standard: comes with the product, always on the line.
@@ -23,10 +24,16 @@ export interface FloorSlot {
 }
 
 /** Every station of the product's line for this board material, in process order, with what state it is in. */
-export function floorSlots(product: ProductId, installed: readonly StationId[], stored: readonly StationId[], material: MaterialId = 'wood'): FloorSlot[] {
+export function floorSlots(
+  product: ProductId, installed: readonly StationId[], stored: readonly StationId[], material: MaterialId = 'wood',
+  /** Stations of a higher tier opened for this product by finished runs (progress.ts stationOpen). */
+  opened: readonly StationId[] = [],
+): FloorSlot[] {
   const tier = PRODUCT[product].tier;
   let step = 0;
-  return STATIONS.filter((s) => s.tier <= tier && (!s.materials || s.materials.includes(material))).map((station) => {
+  return STATIONS.filter(
+    (s) => (s.tier <= tier || (fitsTier(s, tier) && (opened.includes(s.id) || installed.includes(s.id) || stored.includes(s.id)))) && (!s.materials || s.materials.includes(material)),
+  ).map((station) => {
     const state: SlotState =
       station.price === undefined ? 'standard' : installed.includes(station.id) ? 'installed' : stored.includes(station.id) ? 'stored' : 'socket';
     const on = state === 'standard' || state === 'installed';
@@ -174,14 +181,14 @@ export interface CardEffect {
 
 const signed = (n: number) => `${n > 0 ? '+' : '−'}${Math.abs(n)}`;
 
-/** What an upgrade card does, effect by effect, read from its numbers (so the chips on the card cannot disagree with the rules). */
-export function cardEffects(id: KaizenId): CardEffect[] {
-  const k = KAIZEN[id];
+/** What a set of effects does, effect by effect, read from its numbers (so the chips cannot disagree with the rules). */
+export function effectsOf(k: Pick<Kaizen, 'cut' | 'detect' | 'classDetect' | 'rework' | 'lotSize' | 'marginMult' | 'returnMult' | 'shutdown'>): CardEffect[] {
   const out: CardEffect[] = [];
   for (const c of k.cut ?? []) {
     const pct = Math.round((c.mult - 1) * 100);
-    const names = [...(c.stations ?? []).map((s) => STATION[s].name), ...(c.areas ?? []).map((a) => AREA_LABEL[a])];
+    const names = [...(c.stations ?? []).map((s) => STATION[s]?.name ?? s), ...(c.areas ?? []).map((a) => AREA_LABEL[a])];
     const what = c.tests ? 'Tests failing good sets' : c.all ? 'All defects' : `${names.join(', ')} defects`;
+    // A test station failing good sets is bad news, so "more" is the cost there too.
     out.push({ text: `${what} ${signed(pct)}%`, good: c.mult < 1 });
   }
   if (k.detect) out.push({ text: `Tests catch ${signed(Math.round(k.detect * 100))}%`, good: k.detect > 0 });
@@ -193,6 +200,50 @@ export function cardEffects(id: KaizenId): CardEffect[] {
   if (k.shutdown) out.push({ text: `Shutdown limit ${signed(k.shutdown)} ${Math.abs(k.shutdown) === 1 ? 'point' : 'points'}`, good: k.shutdown > 0 });
   return out;
 }
+
+/** What an upgrade card does, effect by effect. */
+export const cardEffects = (id: KaizenId): CardEffect[] => effectsOf(KAIZEN[id]);
+
+const pctSigned = (mult: number) => signed(Math.round((mult - 1) * 100));
+
+/** What a part does, effect by effect: its gains first, then what it costs. `x` may carry a trait already (withTrait). */
+export function moduleEffects(x: ModuleFx & Partial<Pick<LineModule, 'group'>>): CardEffect[] {
+  const out: CardEffect[] = [];
+  // On its own station first: that is what the part is for.
+  if (x.defects) out.push({ text: `Defects here ${pctSigned(x.defects)}%`, good: x.defects < 1 });
+  if (x.catch) out.push({ text: `This test catches ${signed(Math.round(x.catch * 100))}%`, good: x.catch > 0 });
+  if (x.catchClasses) out.push({ text: `Catches ${x.catchClasses.classes.map((c) => CLASS_LABEL[c]).join(', ')} here ${signed(Math.round(x.catchClasses.add * 100))}%`, good: x.catchClasses.add > 0 });
+  if (x.falseFails) out.push({ text: `Good sets failed here ${pctSigned(x.falseFails)}%`, good: x.falseFails < 1 });
+  if (x.wear) out.push({ text: `Station wears ${Math.abs(Math.round((x.wear - 1) * 100))}% ${x.wear < 1 ? 'slower' : 'faster'}`, good: x.wear < 1 });
+  if (x.partsCost) out.push({ text: `Parts here ${pctSigned(x.partsCost)}%`, good: x.partsCost < 1 });
+  if (x.aidMult) out.push({ text: `Its help ${pctSigned(x.aidMult)}%`, good: x.aidMult > 1 });
+  out.push(...effectsOf(x));
+  // What it carries: often the whole point of a host or an MES is the layer that can then go on top of it.
+  const carries = { host: 'Lets an MES run on it', mes: 'Lets an ERP and BI run on it', erp: '', bi: '' } as const;
+  if (x.group && carries[x.group]) out.push({ text: carries[x.group], good: true });
+  if (x.lotMult) out.push({ text: `Sets a week ${pctSigned(x.lotMult)}%`, good: x.lotMult > 1 });
+  if (x.partsMult) out.push({ text: `Parts per set ${pctSigned(x.partsMult)}%`, good: x.partsMult < 1 });
+  if (x.wageMult) out.push({ text: `Wages ${pctSigned(x.wageMult)}%`, good: x.wageMult < 1 });
+  if (x.staff) out.push({ text: `${signed(x.staff)} ${Math.abs(x.staff) === 1 ? 'operator' : 'operators'} needed`, good: x.staff < 0 });
+  if (x.rampMult) out.push({ text: `Defects climb ${pctSigned(x.rampMult)}% ${x.rampMult < 1 ? 'slower' : 'faster'}`.replace(/[−+](\d+)% slower/, '$1% slower').replace(/[−+](\d+)% faster/, '$1% faster'), good: x.rampMult < 1 });
+  for (const e of x.shield ?? []) out.push({ text: `No ${EVENT[e].name.toLowerCase()}`, good: true });
+  if (x.power && x.power < 0) out.push({ text: `Supplies ${-x.power} ⚡`, good: true });
+  if (x.power && x.power > 0) out.push({ text: `Draws ${x.power} ⚡`, good: false });
+  if (x.upkeep) out.push({ text: `$${Math.round(x.upkeep).toLocaleString()} a week to run`, good: false });
+  return out.sort((a, b) => Number(b.good) - Number(a.good));
+}
+
+/** The kinds of gain the line modules' filter offers, and whether a module gives one. */
+export const GAINS = [
+  { id: 'sets', label: 'More sets', icon: '📦', has: (x: LineModule) => (x.lotMult ?? 1) > 1 || (x.lotSize ?? 0) > 0 },
+  { id: 'defects', label: 'Fewer defects', icon: '🛡️', has: (x: LineModule) => (x.defects ?? 1) < 1 || (x.cut ?? []).some((c) => c.mult < 1 && !c.tests) || (x.rampMult ?? 1) < 1 || (x.wear ?? 1) < 1 },
+  { id: 'catch', label: 'Tests catch more', icon: '🔍', has: (x: LineModule) => (x.catch ?? 0) > 0 || (x.catchClasses?.add ?? 0) > 0 || (x.falseFails ?? 1) < 1 || (x.detect ?? 0) > 0 || (x.classDetect?.add ?? 0) > 0 || (x.cut ?? []).some((c) => c.tests && c.mult < 1) },
+  { id: 'money', label: 'Saves money', icon: '💰', has: (x: LineModule) => (x.marginMult ?? 1) > 1 || (x.partsMult ?? 1) < 1 || (x.partsCost ?? 1) < 1 || (x.returnMult ?? 1) < 1 || (x.wageMult ?? 1) < 1 },
+  { id: 'people', label: 'Fewer people', icon: '🧑‍🏭', has: (x: LineModule) => (x.staff ?? 0) < 0 },
+  { id: 'safety', label: 'Keeps it running', icon: '🚨', has: (x: LineModule) => (x.shutdown ?? 0) > 0 || (x.shield ?? []).length > 0 || (x.rework ?? 0) > 0 },
+  { id: 'power', label: 'Power', icon: '⚡', has: (x: LineModule) => (x.power ?? 0) < 0 },
+] as const;
+export type GainId = (typeof GAINS)[number]['id'];
 
 /** A card with a price: at least one of its effects hurts. */
 export const isTradeOff = (id: KaizenId) => cardEffects(id).some((e) => !e.good);

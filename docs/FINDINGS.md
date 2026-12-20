@@ -29,6 +29,7 @@ and `findings.csv`.
 | F-006 | a bot action or a window screenshot times out | harness |
 | F-007 | a desktop capture writes no file | harness |
 | F-018 | a write waited 15 s or more for a database primary (in `db-router-*.jsonl`, the MES's database log) | MES |
+| F-040 | a fitted part does nothing for 3 weeks in a row in one run (its station off the line, or a layer of the software stack missing) | MES, browser |
 
 The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.test.ts`, `server/runLog.test.ts`,
 `tools/swarmCore.test.ts`, `tools/trendCore.test.ts`, `server/db/cluster/failover.test.ts`).
@@ -68,6 +69,14 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-031 | Phones | The whole game was drawn at zoom 0.7 on a phone: the small-window fit (for the Claude app's side panel) took every screen under 980 px for one | Fixed (on `feature/mobile`) | `src/ui/stageSize.test.ts` |
 | F-032 | Game UI | The dashboard's tile style (padding, border) was written for every `.stat`, and the game's run figures are `.stat` too: extra padding on a desktop, the figures spread over a whole phone screen | Fixed (on `feature/mobile`) | `ci/checks.test.ts` |
 | F-033 | Game UI | The line builder's tiles were squeezed: an older `.slot { height: 52px }` (the station grid) also held the builder's slots, so a tile shrank to 93 of its 118 px on a desktop and to 48 px on a phone, with "Mk I" over the station's name | Fixed (on `feature/mobile`) | `ci/checks.test.ts` |
+| F-038 | Sim | With 8 more robots in the shop, the headless lines bought everything there was within 50 runs (F-003's test: "line 1: expected 0 to be greater than 0") | Fixed (on `feature/line-modules`) | `src/factory/sim.test.ts` F-003, `src/factory/modules.test.ts` F-038 |
+| F-039 | Content | Two of the 106 line modules had no cost on their card (`solar_roof`, `vibration_slab`), and the spreadsheet "host" no gain: no trade-off, so nothing to choose | Fixed (on `feature/line-modules`) | `src/factory/modules.test.ts` F-039 |
+| F-040 | Game design | Line modules sat in a strip of slots of their own and acted on the whole line: no part belonged to a station, so they did not fit the game's line of stations, and the parts bin was short of the 150 parts asked for | Fixed (on `feature/line-modules`) | `src/factory/modules.test.ts` F-040, F-039; `src/telemetry/runLog.test.ts` F-040 |
+| F-041 | Game design | Stations had no choices: each step had one fixed station, bought once, only process machines could be upgraded (straight Mk I-III), and a station of a higher tier could never stand on a lower product's line. Clicking a station did not show the parts that could be bought for it | Fixed (on `feature/line-modules`) | `src/factory/rivals.test.ts` F-041 |
+| F-042 | Game UI | On the 3D line only a station's label opened its card: pointing at the machine itself did nothing, so players reached for Repair on the fixture and found no way to it | Fixed (on `feature/line-modules`) | `src/ui/stagePick.test.ts` F-042 |
+| F-043 | CI | PR #17's `checks` job failed: `src/ui/crewMotion.test.ts: "people on the line as figures" is run by no unit area`. New test files were added to no GitLab unit area, and `npm test` never ran that check, so it only showed on GitHub | Fixed (on `feature/line-modules`) | `ci/checks.test.ts` F-043 |
+| F-044 | MES | On MariaDB the parts analytics came back as NaN: `byModuleCat` gave `[NaN, NaN, NaN, NaN]` for `['fab', 'litho', 'software', 'tool']`, and `byModule` differed between the two stores. `cleanRow` turned every column it did not list as text into a number, and the parts columns (`module`, `cat`, `trait`, `combo`) were not listed | Fixed (on `feature/line-modules`) | `server/mes/detailTables.test.ts` F-044 |
+| F-045 | Sim | `F-003` timed out on CI (86 s against 60 s; 47 s on this PC): with 145 stations and parts, rivals and paths on them, every week rebuilt the line a dozen times. A service threw the line away (wear is no input of it), and the parts on the route were worked out four times per line | Fixed (on `feature/line-modules`) | `src/factory/overhaul.test.ts` F-045 |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -624,3 +633,172 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
   next every 0.9 s (a hop when they arrive, a green ring while working, faded while waiting for sets). A servicer
   with no job checks a different machine each day, never one another servicer has that day. Markers are a little
   bigger. Checked in a browser: all 10 markers change place within 3.5 s of a run.
+
+## The people on the line as figures, 2026-12-19
+
+### F-037: the staff on the 3D line were icons that jumped, not people working the machines
+- **Seen:** 2026-12-19, reported by the player: the engine that says where everyone works (`staffPlan.ts`, F-036)
+  was in place, but nothing on the line showed it as people: each person was an emoji in a circle over the
+  canvas that jumped from station to station, with no walking and no work at a machine.
+- **Defect pinned:** the stage only ever drew DOM markers at `staffPoint` (a fixed corner of a station). There was no
+  figure, no walk between stations (a CSS transition slid the icon in a straight line, over machines and rows) and
+  nothing that looked like work. A second bug turned up on the way: the new tags over the figures were never moved,
+  because their first place was `NaN` and `Math.abs(x - NaN) > 0.5` is never true (all sat at the top left).
+- **Tests:** `F-037: everyone the staff plan puts on the floor gets a figure, ...`, `F-037: operators work the machines
+  that have a set on them, ...`, `F-037: people sharing a machine stand side by side behind it, ...`, `F-037: a figure
+  walks to its machine at a walking pace, never jumping, ...`, `F-037: going to another row, a figure walks round the
+  end of the line, never through a machine` and `F-037: a walker sent again ... keeps its way`
+  (`src/ui/crewMotion.test.ts`). They were written with the new module rather than first as `it.fails`: the defect was a
+  missing piece, not a wrong result in one.
+- **Fix:** `crewMotion.ts` (who is on the floor, with a key that stays the same as they move, where they stand behind a
+  machine, the way along the aisles and round the row ends, one step of a walk) and `figures3d.ts` (a figure for each
+  job: shirt and hard hat in the job's colours, hi-vis on the floor crew, a wrench, iron, clipboard or tablet; poses for
+  walking, working a machine with both hands, hammering at a repair with sparks, turning a wrench at a service,
+  checking, inspecting, writing, waiting). The emoji markers are gone; an invisible tag on each figure keeps its tooltip,
+  and a servicer's tag shows their number as in the day panel. Checked in a browser at 1400 x 900 and on a phone
+  (390 x 844): operators go from set to set on their stretch, servicers run to the day's machine and reach it within
+  the day, people change rows round the end of the line. Not flagged in the running log: it is a matter of what is
+  drawn, which the log cannot see.
+
+## Line modules and the robots, 2026-12-19
+
+### F-038: the headless lines ran out of things to buy once the robots were cheaper to stack
+- **Seen:** 2026-12-19, `npm test` after adding the 8 new robots (segway, blimp, hexapod, dog, overhead hoist, gantry
+  crane, snake arm, android) with effects on the line: `F-003: a headless line does not run out of things to buy within
+  50 runs` failed with "line 1: expected 0 to be greater than 0". The lines' buying strategy (`nextPurchase`) bought every
+  robot, then everything else, and had nothing left by run 50.
+- **Defect pinned:** the shop the headless lines see had no deep end any more. The fix is not to make them buy less, but
+  to give the plant somewhere to keep growing: tool slots (3 up to 25, each dearer) and 106 line modules, which a line
+  buys only when `worthFitting` says the module works, keeps the power within supply and leaves its week no worse.
+- **Tests:** F-003 (`src/factory/sim.test.ts`) counts modules left as things to buy; `F-038: a headless line fits only
+  what pays ...` (`src/factory/modules.test.ts`) checks an ERP with no MES and a power-hungry EUV scanner are refused and
+  that some module is worth fitting on a new plant. A scratch simulation showed lines filling 6 slots by run 8 and 25 by
+  run 40.
+
+### F-039: line modules without a trade-off
+- **Seen:** 2026-12-19, the new catalogue test failed on `solar_roof` and `vibration_slab` (no cost on the card) and
+  `excel_host` (no gain).
+- **Defect pinned:** the point of the modules is a choice: every one must give something and take something, and both
+  must show on its card. The solar roof and the waffle slab only gave. The spreadsheet "host" had a real gain (an MES
+  can run on it) that the card did not say, because `moduleEffects` showed only number effects.
+- **Tests:** `F-039: has 150+ parts, 10+ in every category, each with a gain and a cost on its card` (raised from "about a
+  hundred" by F-040).
+- **Fix:** the solar roof costs $12 a week (someone hoses the pigeons off it), the isolated slab slows the line 2%;
+  a host's card says "Lets an MES run on it", an MES's "Lets an ERP and BI run on it". Not in the running log: it is
+  content, checked by the test before it ships.
+
+### F-045: the sim got slow enough to time out on CI
+- **Seen:** 2026-12-20 02:23 UTC, GitHub Actions on PR #17 (run 50569875778), job `test`: `F-003: a headless line does
+  not run out of things to buy within 50 runs, but does climb` timed out at 60 s (86,453 ms). Locally it took 47 s.
+- **Defect pinned:** a profile of one headless line over 50 runs (17.2 s) had 11.5 s in `lineFor`. Three causes:
+  - every service in the servicers' round threw the line away, so it was rebuilt up to 5 times a servicer a week,
+    although wear is no input of `lineFor`;
+  - `lineFor` worked out the parts on the route (`placedOf`, `combosFor`, `stationMods`) itself, then again in
+    `powerOf`, `moduleFx` and `staffNeed`;
+  - its defect loop went through every card and line effect for every station, hundreds of effects (every station
+    step, rival, path and robot) of which few have a cut.
+- **Fix:** a service keeps the line and updates its service record; the parts on a route are worked out once per
+  `lineFor` (`partsOn`); the cuts are flattened once; `routeFor` looks stations up in a Set; and `worth` keeps its
+  answers for a run until the plant changes. The golden replays are unchanged. One line over 50 runs: 17.2 s → 7.4 s;
+  `F-003`: 47 s → 21 s.
+- **Tests:** `F-045: a service keeps the line it was built from` (`src/factory/overhaul.test.ts`), checked to fail on
+  its assertion without the fix. A timing test would be flaky on shared runners; F-003's own 60 s limit is the budget.
+- **Seen live:** no detector; the swarm's soak shows a slow week as a slow week, not as this.
+
+### F-044: the parts analytics came back as NaN from MariaDB
+- **Seen:** 2026-12-20 02:22 UTC, GitHub Actions on PR #17 (run 50569875778), job `test`, MariaDB service container:
+  `MariaDbStore detail > keeps the detail of every week`: `expected [ NaN, NaN, NaN, NaN ] to deeply equal [ 'fab',
+  'litho', 'software', 'tool' ]`, and `both stores answer every analytics query the same`: `byModule` differed.
+  Migration 010 had only been run in memory until then (Docker was off on this PC).
+- **Defect pinned:** `cleanRow` (`server/mes/detailTables.ts`) makes a number of every column not in `TEXT_COLS`, and
+  010's text columns (`module`, `cat`, `trait`, `combo`) were never added to it. The in-memory store never goes through
+  `cleanRow`, so only MariaDB showed it.
+- **Fix:** the four columns are in `TEXT_COLS`.
+- **Tests:** `F-044: every text column an analytics query groups by comes back from MariaDB as text, not NaN`
+  (`server/mes/detailTables.test.ts`): it reads every VARCHAR, CHAR, ENUM and TEXT column from the migrations and runs
+  each one an analytics query groups by through `cleanRow`. It runs without a database, so the next missing column
+  shows in `npm test`. Checked to fail on its assertion (`byModule.module: expected NaN to be 'x'`) without the fix.
+- **Seen live:** no detector; it shows as empty or NaN labels on the dashboard's parts charts.
+
+### F-043: new test files ran in no GitLab unit area
+- **Seen:** 2026-12-19 18:50 UTC, GitHub Actions on PR #17 (runs 50525913736 and 50525910259), job `checks`, step
+  `node ci/check-unit-areas.ts`: `ERROR src/ui/crewMotion.test.ts: "people on the line as figures" is run by no unit
+  area`, exit 1. On `feature/line-modules` the same check found 10 groups in 4 files (`crewMotion`, `modules`,
+  `rivals`, `stagePick`).
+- **Defect pinned:** each GitLab unit job runs one test file, so a new file needs a line in `.gitlab-ci.yml`. The check
+  that says so ran only in CI's `checks` job, never in `npm test`, so a branch could be green locally and red on GitHub.
+- **Fix:** the four files have areas (`crew-motion`, `line-parts`, `station-rivals`, `stage-pick`), and the check runs
+  over the checkout in `npm test` as well (`checkRepo` in `ci/check-unit-areas.ts`).
+- **Tests:** `F-043: every test group in this checkout runs in a GitLab unit area` (`ci/checks.test.ts`), checked to
+  fail on its assertion (10 errors) with the old `.gitlab-ci.yml`.
+- **Seen live:** no detector; it is a CI failure, not something the running game shows.
+
+### F-042: the machines on the 3D line did not answer the pointer
+- **Seen:** 2026-12-19, playtest feedback from the user: "make sure when i hover the station in the animation the repair
+  button is clickable. currently just the labels trigger the desired behavior. users report they want the fixtures to
+  behave that way." Only the small name under each station opened its card, with Repair and Service on it.
+- **Defect pinned:** the canvas had no pointer handling at all. The labels were the only things that could open a card.
+- **Fix:** `stationUnder` (`src/ui/stagePick.ts`) casts a ray from the pointer into the station blocks, and the stage
+  opens that station's card where its label would (pointer cursor over a machine; a tap on a machine on a phone). The
+  card stays while the pointer crosses to it, as before. People and robots are not hit, so a worker in front of a
+  machine does not hide it. Checked in a browser at week 5: pointing at Panel glue-up, Point painting and Carving opened
+  each card, the pointer went on to the card, and its Service button worked (bank $40,201 → $40,121). A click on the
+  empty floor closes it.
+- **Tests:** `src/ui/stagePick.test.ts` (2, F-042), checked to fail on their assertions with the pick stubbed out. They
+  were written with the fix, because before it there was no pick to call.
+- **Seen live:** no detector; whether a player can reach a button is not something the running log sees.
+
+### F-041: stations had no choices, and their parts were somewhere else
+- **Seen:** 2026-12-19, playtest by the user after F-040: "we need the same revamp to the stations now. I don't like how
+  there's a limit to the stations. Additionally when I click on a station I should see the parts I can purchase for it.
+  Increase the number of stations by 40 and add more options to upgrade." Asked which limit, they picked rival stations
+  to choose between and stations that unlock with runs; for upgrades, branching paths.
+- **Defect pinned:** a step of the line was one station, bought once and kept. Only the 24 process machines had
+  upgrades, a straight ladder (each Mk better than the last, so nothing to weigh). A test or aid of a higher tier could
+  never stand on a lower product's line even where it had work to do (a vibration table on a wooden set). The parts a
+  station could take were only in the parts drawer, not where the player clicked.
+- **Fix:**
+  - **Rival stations** (`src/factory/rivals.ts`, 41 of them): another way to do a step (a waterjet for the CNC router, a
+    master carver, an AI vision fixture...). A rival stands in the step's place, so its machine Mk, aids and parts
+    carry on, and changes only that step. Each gives something and costs something. Rivals unlock with finished runs,
+    and once bought they swap in and out for nothing.
+  - **Upgrade paths** for every station (tests and aids too): three levels, two paths a level (Speed or Precision,
+    Sensitive or Forgiving, Stronger or Leaner...), and switching a path means paying for its level again.
+  - **Whole sets:** a week makes whole sets, so speed is +1 set a week. Faster stations add **2 sets at most**
+    (`TAKT_CAP`, the line runs at its slowest step's pace).
+  - **41 more stations** (145 in all): 18 on the classic line. Process steps you can buy (a patina bench, gift wrap,
+    conformal coat, laser seam welding...) change the whole line through `Station.fx` (a dearer set, fewer returns, a
+    cut on the steps after them).
+  - **Unlocks by runs:** a higher test or aid with work on a lower product opens there after `RUN_OPEN` finished runs.
+  - **Station inspector:** clicking a station shows the station standing in the step and its rivals, the upgrade
+    paths, and the parts for it with Buy & fit. Each option shows what it does to week 10 of the line in dollars and
+    in failing sets.
+- **Balance check:** at week 10 of a bare classic line and a smart line, no rival or path is best everywhere. Speed
+  pays on the classic line, Precision on the smart line, and a deeper test almost everywhere. The first draft had
+  speed as +1-3% sets a week, which the rounding to whole sets ate; that is why speed is whole sets now.
+- **Tests:** `src/factory/rivals.test.ts` (10, F-041). They were written with the fix: before it there was no rival or
+  path for them to fail on.
+- **Seen live:** no detector. A missing choice is not something the running game shows.
+
+### F-040: line modules did not fit the line of stations
+- **Seen:** 2026-12-19, playtest by the user: "build the line and line modules tabs need to be combined into one. I like
+  the new stuff added but it isn't congruent with the current game system ... I see you still are missing about 50 line
+  modules/parts in the parts bin". The modules lived in a tab of their own, in a strip of 25 slots that had nothing to
+  do with the stations: an EUV scanner cut "every defect", wherever it stood, and no part made one station better than
+  another. The catalogue had 106 modules, not the 150 asked for.
+- **Defect pinned:** the parts had no place on the line. They were a second, parallel upgrade list, so choosing
+  between them was choosing between plant-wide percentages, and the stations, the thing the game is about, did not
+  enter the choice.
+- **Fix:** parts are modifiers on stations (`src/factory/modules.ts`, `placedOf` and `lineFor` in `sim.ts`). A station
+  has sockets (a test two, a machine one per Mk) and a part changes that station only: its defects, its catch (a
+  metrology part can teach a test a class it did not catch), its false fails, how fast it wears, its parts bill. Plant
+  parts (the ERP / MES / SECS-GEM stack, power, the building) sit in a plant row at the end of the belt. Each copy rolls
+  a trait (refurbished, overclocked, calibrated...) and neighbouring parts make combos (closed loop, cross-check, full
+  stack...). One tab: the line builder's bin has a Stations drawer and a Parts drawer, parts are dragged onto lit
+  stations, and the inspector shows what a part does where, and what a station brings to the line by week 10. 183 parts
+  in 10 categories.
+- **Tests:** `F-040: a station part changes the station it sits on and no other`, `... teaches a test a class ...`,
+  `... slows wear ...` (`src/factory/modules.test.ts`); F-039 now asks for 150+. They were written with the fix, not
+  before it: the old code had no station a part could sit on, so there was nothing for them to fail on.
+- **Seen live:** `F-040: flags a part that sits idle on the line for weeks` (`src/telemetry/runLog.test.ts`): a part
+  fitted where it does nothing for 3 weeks in a row is the parts and the line drifting apart again.
