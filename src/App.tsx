@@ -34,7 +34,7 @@ export default function App() {
           <button role="tab" aria-selected={tab === 'factory'} className={tab === 'factory' ? 'active' : ''} onClick={() => setTab('factory')}>
             Factory floor
           </button>
-          <button role="tab" aria-selected={tab === 'mes'} className={tab === 'mes' ? 'active' : ''} onClick={() => {
+          <button role="tab" data-tour="mes-tab" aria-selected={tab === 'mes'} className={tab === 'mes' ? 'active' : ''} onClick={() => {
               setTab('mes');
               setOpenedMes(true);
             }}

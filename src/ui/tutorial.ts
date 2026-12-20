@@ -24,6 +24,8 @@ export interface TourStep {
   doneWhenGone?: boolean;
   /** No longer makes sense (the run it is about has ended): passed over. */
   skip?: (q: Query) => boolean;
+  /** Shown over the MES dashboard too (the rest only on the factory floor). */
+  anywhere?: boolean;
   /** What the Next button says (default "Next"). */
   next?: string;
 }
@@ -170,9 +172,27 @@ export const TOUR: readonly TourStep[] = [
     ready: between,
   },
   {
+    id: 'review-tab',
+    title: 'The run review stays here',
+    text: 'The review of your last run is kept in this tab until the next one ends: profit and failures week by week, and the causes, biggest first. Come back to it before you spend.',
+    target: tab('review'),
+    ready: between,
+    // No run has ended yet (the tour was restarted before the first one): nothing to show.
+    skip: (q) => between(q) && !q(tab('review')),
+  },
+  {
+    id: 'mes',
+    title: 'Run statistics in the MES',
+    text: 'Every week of every run reports to the MES, as a real line reports to a fab\'s MES over SECS/GEM. The MES dashboard shows the statistics across all your runs: yield by station, the defect Pareto, the weekly failure rate, which upgrade cards made runs last, and the recent runs. Open it.',
+    target: '[data-tour="mes-tab"]',
+    done: (q) => q('[data-tour="mes-tab"][aria-selected="true"]'),
+    anywhere: true,
+  },
+  {
     id: 'end',
+    anywhere: true,
     title: "🎓 That's the tour",
-    text: 'Spend what you earned, then press Start next run. You can take the tour again with 🎓 Tutorial at the top of the page.',
+    text: 'Back on the Factory floor, spend what you earned and press Start next run. Switching to the MES dashboard never stops a run. Take the tour again with 🎓 Tutorial at the top of the page.',
     next: 'Finish',
   },
 ];

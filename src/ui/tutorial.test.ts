@@ -50,6 +50,21 @@ describe('the tutorial', () => {
     expect(currentStep(tab, page('[data-tour="go"]', '[data-tour="tab-line"][aria-selected="true"]'), new Set())).toBe(at('belt'));
   });
 
+  it('ends on the run review tab, then the MES dashboard, which finishes when it is opened', () => {
+    const ids = TOUR.map((s) => s.id);
+    expect(ids.slice(-3)).toEqual(['review-tab', 'mes', 'end']);
+    const tabs = page('[data-tour="go"]', '[data-tour="tab-review"]', '[data-tour="mes-tab"]');
+    expect(currentStep(at('review-tab'), tabs, new Set())).toBe(at('review-tab'));
+    expect(currentStep(at('mes'), tabs, new Set())).toBe(at('mes'));
+    expect(currentStep(at('mes'), page('[data-tour="mes-tab"][aria-selected="true"]'), new Set())).toBe(at('end'));
+    // The dashboard hides the factory floor: these two must still show there.
+    expect(TOUR[at('mes')].anywhere && TOUR[at('end')].anywhere).toBe(true);
+  });
+
+  it('passes over the run review tab when no run has ended yet', () => {
+    expect(currentStep(at('review-tab'), page('[data-tour="go"]', '[data-tour="mes-tab"]'), new Set())).toBe(at('mes'));
+  });
+
   it('runs off the end at TOUR.length', () => {
     const steps: TourStep[] = [{ id: 'a', title: '', text: '', done: () => true }];
     expect(currentStep(0, page(), new Set(), steps)).toBe(1);

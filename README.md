@@ -81,9 +81,10 @@ every set stamped PASS, SCRAP or RETURNED, and each week's books scroll by.
 
 ### The tutorial
 
-A first-time player gets a short tour (18 steps, skippable at any point). Each card points at the real button and
+A first-time player gets a short tour (20 steps, skippable at any point). Each card points at the real button and
 waits for you to press it: Go, the 3D line, the failure gauge, the weekly report, the upgrade cards, how a run ends,
-then the line builder, parts, the shop and products between runs. **🎓 Tutorial** at the top of the page starts it
+then the line builder, parts, the shop and products between runs, and last the run review tab and the MES dashboard
+for statistics across all your runs. **🎓 Tutorial** at the top of the page starts it
 again.
 
 ### Build the line

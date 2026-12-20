@@ -49,8 +49,10 @@ export function Tutorial({ shown, runs }: { shown: boolean; runs: number }) {
   }, [tour]);
 
   const at = tour && !tour.over ? tour.at : null;
+  // Off the factory floor (the MES dashboard) only the steps marked anywhere show.
+  const visible = shown || (at !== null && !!TOUR[at]?.anywhere);
   useEffect(() => {
-    if (at === null || !shown) return;
+    if (at === null || !visible) return;
     const look = () => {
       const i = currentStep(at, query, gone.current);
       if (i !== at) {
@@ -79,9 +81,9 @@ export function Tutorial({ shown, runs }: { shown: boolean; runs: number }) {
       window.removeEventListener('scroll', look, true);
       window.removeEventListener('resize', look);
     };
-  }, [at, shown]);
+  }, [at, visible]);
 
-  if (at === null || !shown || !view || view.i !== at) return null;
+  if (at === null || !visible || !view || view.i !== at) return null;
   const step = TOUR[at];
   const nextStep = () => setTour({ at: at + 1, over: at + 1 >= TOUR.length });
   const quit = () => setTour({ at, over: true });
