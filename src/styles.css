@@ -4401,16 +4401,17 @@ button.mini {
 .ss-rivals li.locked, .ss-tree li.locked { opacity: 0.55; }
 .ss-name { font-weight: 700; }
 .ss-rivals li > .mini, .ss-rivals li > .tag, .ss-parts li > .mini { margin-left: auto; }
-.ss-tree li { display: grid; grid-template-columns: 34px 1fr 1fr; gap: 4px; align-items: stretch; }
+.ss-tree li { display: grid; grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1fr); gap: 4px; align-items: stretch; }
 .ss-lvl { align-self: center; font-weight: 700; font-size: 0.74rem; color: var(--muted); }
 .ss-path { display: flex; flex-direction: column; gap: 2px; padding: 4px 6px; border: 1px solid var(--slot-edge); border-radius: 6px; font-size: 0.74rem; }
 .ss-path .mini { align-self: flex-start; }
+.ss-path .fx { white-space: normal; }
 .chips-inline { display: inline-flex; flex-wrap: wrap; gap: 3px; }
 .delta { font-size: 0.7rem; font-weight: 700; }
 .delta.up { color: var(--good); }
 .delta.down { color: var(--bad); }
 .tile .tune { font-size: 0.62rem; font-weight: 700; color: var(--accent, #c9a227); }
-@media (max-width: 700px) { .ss-tree li { grid-template-columns: 1fr; } }
+@media (max-width: 700px) { .ss-tree li { grid-template-columns: minmax(0, 1fr); } }
 
 /* ---- A part's missing layer, and the link to it ------------------------------------------- */
 .fx.need {

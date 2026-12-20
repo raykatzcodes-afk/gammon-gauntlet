@@ -82,6 +82,7 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-048 | Game UI | A part marked "Needs an MES" (or a SECS/GEM host, an ERP, a BI tool) said so in plain text: nothing on it led to the part it needed, so a player had to find which category held it and which one was open. Reported by the user with the new-player feedback | Fixed (`e9bd2ed`, PR #20) | `src/ui/tutorial.test.ts` F-048 |
 | F-049 | Playtest bot | Since the tutorial (PR #20) a fresh browser opens on its welcome card, over a dark backdrop that takes the clicks: `tools/playtest.ts` could no longer press Go ("locator.click: Timeout 5000ms exceeded", the button found but covered). Found 2026-12-20 while updating the agent guide | Fixed (on `docs/homepage-guide`) | `tools/playtestCore.test.ts` F-049 |
 | F-050 | Playtest bot | On a fresh save ($0) the shop's only enabled buttons are machine chips ("🔧 Kiln drying Mk II →") that open the line builder. The bot counted one as its cheapest purchase, lost the shop, then waited 30 s on each of 9 shop tabs it could no longer see: Go came 4.5 min late and a 2-minute bot run finished 0 runs | Fixed (on `docs/homepage-guide`) | `tools/playtestCore.test.ts` F-050 |
+| F-051 | Game UI | In a station's card, the right-hand upgrade path stood 28 px past the edge of the card and was cut off ("Station wears 35% faster" clipped) at every window width. Found 2026-12-20 while taking the README screenshots | Fixed (on `docs/homepage-guide`) | `tools/styles.test.ts` F-051 |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -884,3 +885,16 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
 - **Tests:** `tools/playtestCore.test.ts` (F-050 and one on the picks). With the filter taken out both fail on their
   assertions (`expected +0 to be -1`).
 - **Seen live:** no detector: the bot's `runlog.txt` shows it as a run that starts late or not at all.
+
+### F-051: the right-hand upgrade path was cut off
+- **Seen:** 2026-12-20, taking the README screenshots of the CNC router's card (smart LED save, 75 steps). In the
+  browser at 1280, 1440 and 1920 px wide: `.ss-tree` 297 px wide, its content 325 px, and each right-hand `.ss-path`
+  ended 28 px past the tree's right edge, where the card's panel cuts it off.
+- **Defect pinned:** `.ss-tree li` laid the paths out with `grid-template-columns: 34px 1fr 1fr`. A `1fr` track cannot
+  shrink below its content's min-content width, and the effect chips (`.fx`) never wrap, so the longest chip set
+  the column's width.
+- **Fix:** the tracks are `minmax(0, 1fr)` (also the phone's single column), and chips inside a path may wrap.
+  Checked in the browser: no overflow at any of the three widths, both paths inside the tree.
+- **Tests:** `tools/styles.test.ts` F-051 reads the stylesheet: no bare `1fr` in `.ss-tree li`'s columns, and
+  `.ss-path .fx` wraps. Before the fix it failed on its assertion (`expected '34px 1fr 1fr' not to match /\b1fr\b/`).
+- **Seen live:** no detector (a layout overflow is not in the running log).

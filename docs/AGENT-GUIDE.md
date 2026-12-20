@@ -128,7 +128,7 @@ it with Playwright's `devices['iPhone 13']` and `locator.tap()`.
 | `src/factory/` | The game's rules, no UI: `sim.ts` (a run, a week, the shutdown), `content.ts` (every station, material, card, robot, boss...), `progress.ts` (the shop), `rivals.ts` (rival stations, upgrade paths), `modules.ts` (the 185 parts, traits, combos, power) |
 | `src/ui/FactoryView.tsx` | The game screen (large file). `FloorPlan.tsx` the line builder, `StationShop.tsx` a station's rivals, upgrades and parts, `Parts.tsx` the parts drawer and a part's card, `Stage3D.tsx` the 3D line with its staff and robots |
 | `src/ui/tutorial.ts`, `Tutorial.tsx` | The tutorial: its 20 steps (what each points at and waits for) and the cards over the page |
-| `src/ui/DashboardView.tsx`, `Analytics.tsx`, `analyticsData.ts` | The MES dashboard and its nine analytics pages |
+| `src/ui/DashboardView.tsx`, `Analytics.tsx`, `analyticsData.ts` | The MES dashboard and its ten analytics pages |
 | `src/ui/leaderboard.tsx` | Global counter, name field, leaderboard table |
 | `src/telemetry/` | What a run reports to the MES (`events.ts`, `detail.ts`) and the browser's reporter (`client.ts`) |
 | `src/demo/` | The demo build: the MES in the page, three simulated lines |
@@ -139,7 +139,7 @@ it with Playwright's `devices['iPhone 13']` and `locator.tap()`.
 ## 6. Rules of this repository (CLAUDE.md has the full text)
 
 - **Every failure gets a finding and a unit test.** Found a bug? Add it to `docs/FINDINGS.md` with the next id
-  (the last one is **F-050**), and a test named `it('F-051: ...')` that reproduces it. While unfixed it is
+  (the last one is **F-051**), and a test named `it('F-052: ...')` that reproduces it. While unfixed it is
   `it.fails(...)`. Before committing, check the test fails **on its assertion**, not on a crash or typo.
 - **A new test file or `describe` block** must be listed in the unit matrix of `.gitlab-ci.yml` (an area with
   `FILTER='.'` owns its whole file). `node ci/check-unit-areas.ts` says what is missing.

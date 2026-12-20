@@ -29,3 +29,21 @@ describe('hidden things stay hidden', () => {
     }
   });
 });
+
+describe('the station card fits its panel', () => {
+  it('F-051: the upgrade paths share the card\'s width instead of pushing the right-hand path out of it', () => {
+    // The card is 340 px wide. With `1fr 1fr` a track cannot shrink below its longest chip ("Station wears 35% faster",
+    // which never wraps), so the right-hand path stood 28 px past the edge of the card and was cut off.
+    const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1].trim(), body: m[2] }));
+    const tree = rules.filter((r) => r.sel === '.ss-tree li' && /grid-template-columns/.test(r.body));
+    expect(tree.length).toBeGreaterThan(0);
+    for (const r of tree) {
+      const cols = /grid-template-columns:\s*([^;]+)/.exec(r.body)![1];
+      // A bare 1fr (not inside minmax(0, ...)) has min-content as its floor.
+      expect(cols.replace(/minmax\(0,\s*1fr\)/g, ''), cols).not.toMatch(/\b1fr\b/);
+    }
+    // And the chips in a path wrap, so the longest one fits the narrower track.
+    expect(rules.some((r) => r.sel.split(',').map((x) => x.trim()).includes('.ss-path .fx') && /white-space:\s*normal/.test(r.body))).toBe(true);
+  });
+});

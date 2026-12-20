@@ -20,9 +20,13 @@ browser, nothing to install. Press **Go**. It works on a phone too (one column, 
 | Put your name on the leaderboard and see how many weeks have been played | name field by **Go**; **Leaderboard & coverage** tab |
 | Read the plant like a manufacturing engineer: yield, Pareto, SPC, and 100+ figures on money, quality, stations and staff | **[MES dashboard](https://raykatzcodes-afk.github.io/gammon-gauntlet/#mes)** tab |
 
-![A week on the line: the operators work their stations on the 3D line, and the week's report opens under it](docs/screens/factory-floor.png)
+![Figure 1, the factory floor: the run's live figures, the quality-hold gauge, an event, the 3D line of 75 stations with its staff and robots, the workbench tabs and the weekly report, each numbered and explained](docs/screens/factory-floor.png)
 
-![The MES dashboard's Quality page: how sets ended by week, the failure rate against the shutdown limit, faults by kind](docs/screens/dashboard-quality.png)
+![Figure 5, the MES dashboard: eleven pages, the yield figures, where every set went, yield by plant area, then yield by station, the defect Pareto and an I-chart of the weekly failure rate](docs/screens/dashboard.png)
+
+More figures, each with its parts numbered and explained: [building the line](#build-the-line) (rival stations,
+upgrade paths, parts), [ERP, MES and SECS/GEM as parts](#build-the-line), [the run review](#how-a-run-is-graded),
+[the tutorial](#the-tutorial) and [the phone layout](#playing-on-a-phone).
 
 **On a phone** it is the same game in one column: the line snakes in short rows, you tap where a desktop drags,
 and **Add to Home Screen** puts it on the home screen, where it opens full screen like an app
@@ -37,7 +41,7 @@ speaks. One command runs all of it: `docker compose up --build`, then http://loc
 simulation shared by the browser and the headless lines; a SECS-II / HSMS / GEM implementation written from the
 standards; an MES on MariaDB (migrations, a 4-node cluster with a failover controller, backups, four storage
 engines; every week's detail in twelve tables); 430+ tests, a findings log where every failure gets a test
-(`docs/FINDINGS.md`, 50 so far), and CI on GitHub Actions.
+(`docs/FINDINGS.md`, 51 so far), and CI on GitHub Actions.
 
 **Contents:** [Quick start](#quick-start) · [Player's guide](#players-guide) · [The rules in full](#the-rules-in-full) ·
 [The plant systems](#the-plant-systems-around-it) · [Install](#install) · [Run it](#run-it) · [Tests](#tests) ·
@@ -85,7 +89,7 @@ every set stamped PASS, SCRAP or RETURNED, and each week's books scroll by.
 
 ### The tutorial
 
-![The tutorial's second card points at Go; the line builder and parts bin wait under it](docs/screens/tutorial.png)
+![Figure 6, the tutorial: its second card rings the Go button, with Skip tutorial and Skip this step, and the 🎓 Tutorial button that starts it again](docs/screens/tutorial.png)
 
 A first-time player (no finished run yet) gets a short tour of 20 cards. Each card rings the real button and waits
 for you to press it before it moves on:
@@ -102,7 +106,9 @@ bottom of the screen.
 
 ### Build the line
 
-![The line builder: the steps of the line with empty sockets between them, the parts bin under it, and the CNC router's card on the right](docs/screens/line-builder.png)
+![Figure 2, every station is a decision: the line in process order with the CNC step selected, then its card's three choices, which station stands in the step, its upgrade paths, and the parts that fit it](docs/screens/line-builder.png)
+
+![Figure 3, the parts bin: parts and power budget, ten categories, filters by effect, the S1F1 heartbeat part with its gains and costs, the SECS/GEM host it needs, where it can go, and its week before and after](docs/screens/parts.png)
 
 Under the line there is a **workbench** with six tabs that never move or change size: the weekly report, **Build
 the line**, the stations live, the shop, the build spec and the test bench. Between runs the same builder sits in
@@ -150,6 +156,8 @@ week, so a line that is fine in week 3 is not fine in week 15 unless you improve
 
 ### How a run is graded
 
+![Figure 4, the run review: why the run ended, the grade out of 100, the performance bonus, the books, and the costliest causes with why and the fix](docs/screens/run-review.png)
+
 When a run ends, the **run review** scores it out of 100 and grades it. The grade sets a bonus, a share of the
 run's profit, paid into the bank on top of what the weeks already earned:
 
@@ -186,16 +194,17 @@ behind them), the costliest causes over the whole run, and what to buy next.
 
 The **MES dashboard** tab is the plant as its manufacturing system sees it. **Overview** has line yield,
 first-pass and rolled throughput yield, escapes, yield by station, the defect Pareto, an I-MR control chart of
-the weekly failure rate, the history of every run and the production lines' equipment and alarms. Nine more
+the weekly failure rate, the history of every run and the production lines' equipment and alarms. Ten more
 pages read every week's detail: **Money** (where a dollar of sales goes, cost by week), **Quality** (how sets
 ended, where faults are made and what catches them), **Stations** (defect rate by wear and by machine tier),
-**Materials & spec**, **People & robots**, **Events & upkeep**, **Shop & plant**, **Run reviews** and **Data**.
+**Materials & spec**, **People & robots**, **Events & upkeep**, **Shop & plant**, **Parts**, **Run reviews** and
+**Data**.
 Every chart has a **Table** switch. Open it straight away with
 [`#mes`](https://raykatzcodes-afk.github.io/gammon-gauntlet/#mes).
 
 ### Playing on a phone
 
-<img src="docs/screens/phone.png" alt="The game on a phone: the run's figures, then the 3D line snaking in three rows of five, with the week's result over it" width="220" align="right" />
+![Figure 7, on a phone: the run's figures and gauge, the 3D line snaked to fit the screen, and a station's card with its rival stations](docs/screens/phone.png)
 
 Phones (and any window up to 700 px wide, or a phone held sideways) get a one-column layout:
 
@@ -207,8 +216,6 @@ Phones (and any window up to 700 px wide, or a phone held sideways) get a one-co
 - The floor terminal is hidden; the weekly report has the same figures.
 - **Add to Home Screen** (Safari's Share menu) or **Install app** (Chrome's menu) puts the game on the home screen
   with its own icon; it opens full screen. It still needs a connection to load.
-
-<br clear="right" />
 
 ### What to spend on
 
@@ -350,11 +357,11 @@ The factory builds one of five products a run, each harder to make and worth mor
   and report over **SECS/GEM**: establish communications (S1F13), event reports (S6F11) for run started,
   lot completed, kaizen picked and run ended, alarms (S5F1) for the quality warning and the quality hold.
   The MES can send them remote commands (S2F41 START / STOP).
-- **MES dashboard** tab, ten pages. **Overview**: line yield, first-pass yield, rolled throughput yield, escape
+- **MES dashboard** tab, eleven pages. **Overview**: line yield, first-pass yield, rolled throughput yield, escape
   rate, yield by station, defect Pareto, an I-MR control chart of lot failure rate, kaizen effect, high scores,
-  equipment with alarms, recent runs. Then nine **analytics** pages with over 100 figures read from the run detail
-  (below): Money, Quality, Stations, Materials & spec, People & robots, Events & upkeep, Shop & plant, Run reviews
-  and Data. Every chart has a Table switch.
+  equipment with alarms, recent runs. Then ten **analytics** pages with over 100 figures read from the run detail
+  (below): Money, Quality, Stations, Materials & spec, People & robots, Events & upkeep, Shop & plant, Parts, Run
+  reviews and Data. Every chart has a Table switch.
 - **Run detail** (`src/telemetry/detail.ts`, `server/mes/detailTables.ts`): on top of the four book-keeping events
   a run reports what its plant is made of (`PLANT_REPORTED`), every week in full (`LOT_DETAIL`: sales, parts, wages
   and returns; staffing and payroll; what moved the lot size; the events going on; the build spec; every station's
