@@ -77,6 +77,8 @@ The detectors have their own tests (`src/telemetry/runLog.test.ts`, `gameLog.tes
 | F-043 | CI | PR #17's `checks` job failed: `src/ui/crewMotion.test.ts: "people on the line as figures" is run by no unit area`. New test files were added to no GitLab unit area, and `npm test` never ran that check, so it only showed on GitHub | Fixed (on `feature/line-modules`) | `ci/checks.test.ts` F-043 |
 | F-044 | MES | On MariaDB the parts analytics came back as NaN: `byModuleCat` gave `[NaN, NaN, NaN, NaN]` for `['fab', 'litho', 'software', 'tool']`, and `byModule` differed between the two stores. `cleanRow` turned every column it did not list as text into a number, and the parts columns (`module`, `cat`, `trait`, `combo`) were not listed | Fixed (on `feature/line-modules`) | `server/mes/detailTables.test.ts` F-044 |
 | F-045 | Sim | `F-003` timed out on CI (86 s against 60 s; 47 s on this PC): with 145 stations and parts, rivals and paths on them, every week rebuilt the line a dozen times. A service threw the line away (wear is no input of it), and the parts on the route were worked out four times per line | Fixed (on `feature/line-modules`) | `src/factory/overhaul.test.ts` F-045 |
+| F-046 | Game UI | On a phone the servicers' day panel (Mon-Fri) showed on a line with no servicers, over the shipped / scrapped / returned counts: `.stage3d.narrow .s3-crew-day { display: flex }` outranked `.s3-crew-day[hidden]` | Fixed (on `fix/site-updates`) | `tools/styles.test.ts` F-046 |
+| F-047 | Demo site | After PR #17 was merged and deployed (02:39 UTC), the user's desktop browser still showed the old game: GitHub Pages lets a browser keep the page 10 minutes, and nothing on the page said which build it was or that a newer one was out | Fixed (on `fix/site-updates`) | `src/ui/siteUpdate.test.ts` F-047 |
 | M-01 | Headless lines | Scaled lines picked duplicate line IDs; the MES merged two lines into one tool | Fixed on `ci/gitlab` (PR #3, not merged) | `tools/device.test.ts` |
 | M-02 | MES | A reconnected tool showed OFFLINE when its old HSMS link closed | Fixed on `ci/gitlab` (PR #3) | `server/host.test.ts` |
 | M-03 | MES / docs | MySQL 8 refuses a connection without TLS; the README said it works | Pinned on `ci/gitlab` (PR #3) | `server/mes/connection.test.ts` |
@@ -687,6 +689,33 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
   a host's card says "Lets an MES run on it", an MES's "Lets an ERP and BI run on it". Not in the running log: it is
   content, checked by the test before it ships.
 
+### F-047: the published site went on showing the old game after a deploy
+- **Seen:** 2026-12-20, by the user, soon after merging PR #17 (deployed 02:39 UTC by run 50571430653): the desktop
+  site showed the old version. The server had the new build at the same time (`index-CPLJI8FN.js`, with the machine
+  hover and the station shop in its chunks), so the old copy came from the browser.
+- **Defect pinned:** GitHub Pages sends `Cache-Control: max-age=600` and the site cannot change that, an installed copy
+  can keep its page longer, and the page gave no way to tell which build it ran or that a newer one was out.
+- **Fix:** the header shows the build's commit next to "Source on GitHub" (`VITE_BUILD`, from `GITHUB_SHA` or git, in
+  `vite.config.ts`). The page asks the server for `index.html` past the browser's cache 5 s after opening, every 5
+  minutes and when the tab is shown again (`useSiteUpdate`). When the main script there differs from its own, a banner
+  offers a reload; the save is kept, a run in progress is not. Checked on a built copy: no banner, then a new
+  index.html was published and the banner came within a second.
+- **Tests:** `src/ui/siteUpdate.test.ts` (2, F-047) on `newerBuild`. They were written with the fix: before it there
+  was nothing that compared builds.
+- **Seen live:** no detector.
+
+### F-046: the servicers' day showed on a phone with no servicers
+- **Seen:** 2026-12-20, on the published site at 390 x 844 with a fresh save: "Mon Tue Wed Thu Fri" over the
+  "shipped / scrapped / returned" counts at the top of the stage.
+- **Defect pinned:** the panel is hidden with the `hidden` attribute, and `.s3-crew-day[hidden] { display: none }`
+  (specificity 0,2,0) lost to the phone's `.stage3d.narrow .s3-crew-day { display: flex }` (0,3,0). With no servicers
+  the stage has no band for it, so it lay over the counts.
+- **Fix:** every `[hidden]` rule in the stylesheet is `display: none !important`.
+- **Tests:** `F-046: no other rule can show an element that has the hidden attribute` (`tools/styles.test.ts`): any
+  class hidden by a `[hidden]` rule that another rule gives a display must be hidden with `!important`. Checked to fail
+  on its assertion without the fix. In a browser at 390 x 844 the panel is gone on a line without servicers.
+- **Seen live:** no detector.
+
 ### F-045: the sim got slow enough to time out on CI
 - **Seen:** 2026-12-20 02:23 UTC, GitHub Actions on PR #17 (run 50569875778), job `test`: `F-003: a headless line does
   not run out of things to buy within 50 runs, but does climb` timed out at 60 s (86,453 ms). Locally it took 47 s.
@@ -702,7 +731,9 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
   answers for a run until the plant changes. The golden replays are unchanged. One line over 50 runs: 17.2 s → 7.4 s;
   `F-003`: 47 s → 21 s.
 - **Tests:** `F-045: a service keeps the line it was built from` (`src/factory/overhaul.test.ts`), checked to fail on
-  its assertion without the fix. A timing test would be flaky on shared runners; F-003's own 60 s limit is the budget.
+  its assertion without the fix. A timing test would be flaky on shared runners.
+- **Seen again:** 2026-12-20 02:55 UTC, PR #18 (run 50572706108): `F-003` at 60,112 ms, while the same commit's other
+  run passed. At 21 s on a desktop and 2-3x that on a shared runner, 60 s was too tight; its limit is now 180 s.
 - **Seen live:** no detector; the swarm's soak shows a slow week as a slow week, not as this.
 
 ### F-044: the parts analytics came back as NaN from MariaDB

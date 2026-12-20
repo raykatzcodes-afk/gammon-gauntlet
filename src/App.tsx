@@ -5,6 +5,7 @@ import { fitToWindow } from './ui/fit.ts';
 import { fresh } from './ui/lazyChunk.ts';
 import { DEMO, REPO_URL } from './demo/mode.ts';
 import { GlobalCount } from './ui/leaderboard.tsx';
+import { useSiteUpdate } from './ui/siteUpdate.ts';
 import './styles.css';
 
 // The dashboard's code is fetched the first time its tab is opened.
@@ -20,6 +21,7 @@ export default function App() {
   const [theme, setTheme] = useTheme();
   const appRef = useRef<HTMLElement>(null);
   useEffect(() => fitToWindow(appRef.current!), []);
+  const newer = useSiteUpdate();
 
   return (
     <main className="app" ref={appRef}>
@@ -42,7 +44,7 @@ export default function App() {
         <GlobalCount />
         {DEMO && (
           <a className="repo-link" href={REPO_URL} target="_blank" rel="noreferrer">
-            Source on GitHub ↗
+            Source on GitHub ↗<span className="build" title="The version this page runs (its commit)"> · {import.meta.env.VITE_BUILD ?? 'dev'}</span>
           </a>
         )}
         <label className="theme-picker">
@@ -56,6 +58,16 @@ export default function App() {
           </select>
         </label>
       </header>
+      {newer && (
+        // A deploy since this page opened (F-047): the browser's copy is old. The save is in the browser, so a reload keeps the bank (not a run in progress).
+        <div className="site-update" role="status">
+          A new version of the game is out.
+          <button className="primary" onClick={() => location.reload()}>
+            Reload
+          </button>
+          <span className="muted small">Your bank and upgrades are kept; a run in progress is not.</span>
+        </div>
+      )}
 
       {/* Both stay mounted so a run keeps going while you look at the dashboard. */}
       <FactoryView active={tab === 'factory'} />
