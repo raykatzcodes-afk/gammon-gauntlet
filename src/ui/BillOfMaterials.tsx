@@ -39,7 +39,8 @@ export function BillOfMaterials({ line, plant, week, history, open, onToggle }: 
   // The run is tallied once a week (its history only grows), and only while the bill is open; the header needs neither
   // the tally nor the reasons. (This pane stays mounted and renders on every beat of the line.)
   const weeks = history.length;
-  const tally = useMemo(() => (open ? tallyRun(history) : undefined), [open, history, weeks]);
+  // `weeks` is the key that counts: the run adds to the same history array week by week.
+  const tally = useMemo(() => (open ? tallyRun(history) : undefined), [open, history, weeks]); // eslint-disable-line react-hooks/exhaustive-deps
   const bom = billOfMaterials(line, open ? costReasons(plant, week) : undefined, tally);
   const off = bom.listPerSet > 0 ? ((bom.perSet - bom.listPerSet) / bom.listPerSet) * 100 : 0;
   const sorted = open ? [...bom.rows].sort((a, b) => (sort === 'cost' ? b.cost - a.cost : sort === 'vsList' ? b.vsList - a.vsList : b.defects - a.defects)) : [];
