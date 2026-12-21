@@ -9,11 +9,13 @@
 //   touch screens                                 tap a part, then a "Fit on ..." button in the inspector
 
 import { useMemo, type CSSProperties, type DragEvent } from 'react';
-import { CATEGORIES, CATEGORY, COMBOS, GROUP_LABEL, MAX_SLOTS, MODULE, PLANT_ROW, TRAIT, withTrait, type LineModule, type ModuleCategory, type ModuleGroup, type ModuleId, type TraitId } from '../factory/modules.ts';
+import { CATEGORIES, CATEGORY, COMBOS, GROUP_LABEL, MAX_SLOTS, MODULE, MODULES, PLANT_ROW, TRAIT, copyPrice, withTrait, type LineModule, type ModuleCategory, type ModuleGroup, type ModuleId, type TraitId } from '../factory/modules.ts';
 import { AREA_LABEL, STATION, type StationId } from '../factory/content.ts';
 import { GAINS, moduleEffects, type GainId } from '../factory/floor.ts';
 import { partHomes, type Go } from '../factory/shortcut.ts';
 import { Locked } from './Locked.tsx';
+import { Have } from './Have.tsx';
+import { gloryTier } from '../factory/glory.ts';
 import { placeName } from './placeName.ts';
 import { MAX_COPIES, fitBlock, fittedCount, moduleUnlocks, needMet, nextTrait, partsOf, placesFor, slotsOf, supplierFor, weekValue, type Owned, type Supplier } from '../factory/progress.ts';
 import { lineFor, placedOf, socketsAt, type OwnedPart, type Plant } from '../factory/sim.ts';
@@ -80,6 +82,7 @@ export function PartBin({ pp, filter, setFilter, station, picked, onPick, dragSt
 }) {
   const o = pp.owned;
   const parts = partsOf(o.plant);
+  const collected = new Set(parts.map((p) => p.id)).size;
   const { open, next } = useMemo(() => moduleUnlocks(o), [o]);
   const isNew = (id: ModuleId) => !parts.some((p) => p.id === id) && !pp.seen.includes(id);
   const stationPlaces = useMemo(() => new Map(open.map((x) => [x.id, placesFor({ ...o.plant, slots: MAX_SLOTS }, x.id)])), [open, o.plant]);
@@ -125,11 +128,24 @@ export function PartBin({ pp, filter, setFilter, station, picked, onPick, dragSt
           </button>
         </div>
       </div>
+      {/* The collection, and what the three states on a card mean. */}
+      <div className="collect" title="Every different part you own counts once. Fit one and it starts working on the 3D line, with an animation of its own.">
+        <b>
+          🏆 Parts collected {collected} / {MODULES.length}
+        </b>
+        <span className="collect-bar" aria-hidden>
+          <i style={{ width: `${(collected / MODULES.length) * 100}%` }} />
+        </span>
+        <span className="legend">
+          <Have state="on">✓ Fitted</Have> working on the line <Have state="shelf">Owned</Have> on the shelf, free to fit <Have state="buy">$</Have> not bought yet
+        </span>
+      </div>
       <div className="bin-grid partgrid">
         {list.length === 0 && <p className="bin-empty muted">Nothing here under these filters.</p>}
         {list.map((x) => {
           const mine = parts.filter((p) => p.id === x.id);
           const shelf = mine.find((p) => !p.at);
+          const fitted = mine.filter((p) => p.at);
           const c = pp.price('module', x.id);
           const ok = !!shelf || (c !== null && c <= pp.bank);
           const t = shelf ? shelf.trait : nextTrait(o, x.id);
@@ -140,7 +156,7 @@ export function PartBin({ pp, filter, setFilter, station, picked, onPick, dragSt
             <button
               key={x.id}
               type="button"
-              className={`bin-card partcard ${ok ? '' : 'short'} ${picked === x.id ? 'sel' : ''}`}
+              className={`bin-card partcard ${ok ? '' : 'short'} ${picked === x.id ? 'sel' : ''} ${fitted.length ? `fitted g${gloryTier(copyPrice(x, fitted[0].trait))}` : shelf ? 'owned' : ''}`}
               style={{ '--area': CAT_COLOUR[x.cat] } as CSSProperties}
               draggable={!touch && ok}
               onDragStart={dragStart(x.id, shelf?.uid)}
@@ -166,7 +182,17 @@ export function PartBin({ pp, filter, setFilter, station, picked, onPick, dragSt
                 </span>
               </span>
               <span className={`bc-price ${ok ? '' : 'short'}`}>
-                {shelf ? 'on shelf' : c === null ? (mine.length ? `${mine.length} owned` : '') : money(c)}
+                {fitted.length > 0 && (
+                  <Have state="on" title={`Working on ${fitted.map((p) => placeName(p.at!)).join(', ')}`}>
+                    ✓ Fitted{fitted.length > 1 ? ` ×${fitted.length}` : ''}
+                  </Have>
+                )}
+                {shelf && (
+                  <Have state="shelf" title="Bought and on the shelf: free to fit">
+                    {fitted.length ? '+1 on shelf' : 'Owned · on shelf'}
+                  </Have>
+                )}
+                {!shelf && c !== null && (fitted.length ? <span className="again">another {money(c)}</span> : money(c))}
                 {traitChip(t)}
               </span>
             </button>
@@ -379,6 +405,23 @@ export function PartInspector({ pp, id, uid, station, onPickStation, onNeed }: {
         </div>
       </header>
       <div className="ins-body">
+        {/* Every copy you have of it, and whether it is working. */}
+        <ul className="have-list">
+          {mine.length === 0 && (
+            <li>
+              <Have state="buy">Not owned</Have> {cost === null ? '' : `${money(cost)} for a copy`}
+            </li>
+          )}
+          {mine.map((p) => {
+            const at = p.at ? placed.find((q) => q.part.uid === p.uid) : undefined;
+            return (
+              <li key={p.uid}>
+                {p.at ? <Have state={at && !at.active ? 'idle' : 'on'}>{at && !at.active ? '⚠ Fitted, idle' : '✓ In use'}</Have> : <Have state="shelf">Owned · not in use</Have>}{' '}
+                {p.at ? `on ${placeName(p.at)}` : 'on the shelf, free to fit'} {traitChip(p.trait)}
+              </li>
+            );
+          })}
+        </ul>
         <p className="ins-does">{x.text}</p>
         <p className="small">
           Goes on <b>{fitsText(x)}</b>.

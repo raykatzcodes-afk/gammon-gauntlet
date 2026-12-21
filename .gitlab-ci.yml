@@ -264,7 +264,7 @@ unit:
   parallel:
     matrix:
       # Every test group must be in one of these (ci/check-unit-areas.ts fails the pipeline if one is not).
-      - AREA: [factory-sim, catalogue, upgrade-shop, weekly-play, build-spec, run-review, roulette, golden-replay, secs2-codec, hsms-framing, gem-reports, telemetry-validation, telemetry-client, game-log, run-watch, game-ui-text, stage-forms, lazy-chunks, stylesheet, mes-memory-store, mes-routes, mes-run-log, http-api, line-ids, hsms-host, db-connection, migration-sql, swarm-harness, trend-report, ci-checks, db-failover, db-router, db-engines, docker-stacks, factory-floor, run-detail, analytics-pages, mes-detail-tables, demo-mes, game-ui-logic, staff-on-line, owners, holiday-prompt, crew-motion, line-parts, station-rivals, stage-pick, site-update, new-player, playtest-bot, wafer-fab, bill-of-materials, beerbots, shortcuts, floor-terminal, weeks-survived, grade-stamp]
+      - AREA: [factory-sim, catalogue, upgrade-shop, weekly-play, build-spec, run-review, roulette, golden-replay, secs2-codec, hsms-framing, gem-reports, telemetry-validation, telemetry-client, game-log, run-watch, game-ui-text, stage-forms, lazy-chunks, stylesheet, mes-memory-store, mes-routes, mes-run-log, http-api, line-ids, hsms-host, db-connection, migration-sql, swarm-harness, trend-report, ci-checks, db-failover, db-router, db-engines, docker-stacks, factory-floor, run-detail, analytics-pages, mes-detail-tables, demo-mes, game-ui-logic, staff-on-line, owners, holiday-prompt, crew-motion, line-parts, station-rivals, stage-pick, site-update, new-player, playtest-bot, wafer-fab, bill-of-materials, beerbots, shortcuts, floor-terminal, weeks-survived, grade-stamp, line-machines, glory, glory-3d, line-detail]
   variables:
     TZ: UTC
   script:
@@ -317,6 +317,10 @@ unit:
         line-parts)           TESTS=src/factory/modules.test.ts;  FILTER='.' ;;
         station-rivals)       TESTS=src/factory/rivals.test.ts;   FILTER='.' ;;
         stage-pick)           TESTS=src/ui/stagePick.test.ts;     FILTER='.' ;;
+        line-machines)        TESTS=src/ui/machines/machines.test.ts; FILTER='.' ;;
+        glory)                TESTS=src/factory/glory.test.ts;    FILTER='.' ;;
+        glory-3d)             TESTS=src/ui/glory3d.test.ts;       FILTER='.' ;;
+        line-detail)          TESTS=src/ui/detail.test.ts;        FILTER='.' ;;
         site-update)          TESTS=src/ui/siteUpdate.test.ts;    FILTER='.' ;;
         new-player)           TESTS=src/ui/tutorial.test.ts;      FILTER='.' ;;
         playtest-bot)         TESTS=tools/playtestCore.test.ts;   FILTER='.' ;;

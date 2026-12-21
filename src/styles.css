@@ -1853,6 +1853,11 @@ span.pocket.big {
   color: #e0a531;
   font-size: 12px;
 }
+/* The option a set has just been given at the station that makes that part. */
+.s3-pop.part {
+  font-size: 13px;
+  animation-duration: 700ms;
+}
 .s3-pop.party {
   color: #fff;
   font-size: 22px;

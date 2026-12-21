@@ -60,7 +60,7 @@ npm install                 # once
 npm test                    # vitest: ~430 tests, about 20 s. Must stay green.
 npm run typecheck           # tsc -b
 npm run lint                # eslint, zero warnings allowed in CI
-npm run build && node ci/check-bundle.ts     # production build + size budgets (gzip: JS 175 kB on first load, 220 kB later; CSS 15 kB on first load, 3 kB later)
+npm run build && node ci/check-bundle.ts     # production build + size budgets (gzip: JS 176 kB on first load, 260 kB later; CSS 15 kB on first load, 3 kB later)
 node ci/check-unit-areas.ts                  # every test group must be listed in .gitlab-ci.yml (see 6)
 TEST_DATABASE_URL=mysql://root:pw@127.0.0.1:3399/scratch npm test   # also the MariaDB tests (wipes that database)
 ```

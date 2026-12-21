@@ -26,8 +26,13 @@ const DIST = join(import.meta.dirname, '..', 'dist');
 // Their screens (Parts.tsx) load later with the line builder. The next trim: split the parts' texts from their numbers.
 // 170 since 2026-12-19 (station rework): 41 more stations, 41 rival stations and every station's upgrade paths (164.0).
 // 175 since 2026-12-20 (wafer fab): 14 fab stations, chip faults and the tree layout of the line (171.2).
-const JS_KB = Number(process.env.BUNDLE_JS_KB ?? 175);
-const LAZY_KB = Number(process.env.BUNDLE_LAZY_KB ?? 220);
+// 176 since 2026-12-20 (machine models): the models load later, but they read about thirty more names out of the
+// first load's catalogue, and each name it has to export costs a few bytes (175.1).
+const JS_KB = Number(process.env.BUNDLE_JS_KB ?? 176);
+// 220 until 2026-12-20; 260 since every station got a 3D machine of its own (166 models, a different one per Mk for 24
+// of them, props for every part option, improvement and giga project: about 45 kB) and the gold trim, celebrations
+// and part gadgets on top (about 4 kB). All of it loads with the 3D stage, after the first screen (255.1).
+const LAZY_KB = Number(process.env.BUNDLE_LAZY_KB ?? 260);
 // 9 kB until the line builder (belt, parts bin, inspector, workbench tabs) added about 1 kB of styles on 2026-12-18;
 // 12 since 2026-12-19 (the analytics pages and the leaderboard took it to 11.1).
 // 13 since the phone layout and the holiday dialog (12.3); 12.4 with the staff on the line.
