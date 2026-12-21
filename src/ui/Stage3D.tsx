@@ -11,12 +11,12 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { stationUnder } from './stagePick.ts';
-import type { Area, MaterialId, Station } from '../factory/content.ts';
+import { FAB_FEEDS, type Area, type MaterialId, type Station } from '../factory/content.ts';
 import type { LotResult, SetResult } from '../factory/sim.ts';
 import { soundOn, useSound } from './sound.ts';
 import { hasWebGL } from './webgl.ts';
-import { gridFor, phoneCols, SET_STAGES, slotsAlong, stageHeight, stagesAlong } from './stageSize.ts';
-import { usePhone } from './narrow.ts';
+import { columnStage, phoneCols, SET_STAGES, slotsAlong, stageHeight, stagesAlong, treeLayout } from './stageSize.ts';
+import { useColumn, usePhone } from './narrow.ts';
 import { dayOf, servicersOn, type Staffing } from './staffPlan.ts';
 import {
   crewOnFloor, flyStep, newWalker, orbitAt, ORBITS, railStep, robotsOnFloor, robotSpot, sendTo, standSpot, stepWalker,
@@ -66,14 +66,22 @@ const smooth = (t: number) => t * t * (3 - 2 * t);
 interface SetView {
   group: THREE.Group;
   forms: THREE.Group[];
+  /** What the set is while it is still a wafer in the fab (the board starts after it). */
+  wafer: THREE.Mesh;
   halo: THREE.Mesh;
   haloMat: THREE.MeshBasicMaterial;
   stage: number;
   punch: number;
 }
 
+/** A silicon wafer: a mirror-polished disc with a blue-violet sheen. */
+const WAFER_MAT = new THREE.MeshStandardMaterial({ color: 0xb8c4ec, emissive: 0x2a3466, metalness: 0.35, roughness: 0.25 });
+/** The set's form while it is a wafer (SetView.stage). */
+const WAFER_STAGE = -5;
+
 /** Shapes shared by every set (built once). */
 const GEO = {
+  wafer: new THREE.CylinderGeometry(0.34, 0.34, 0.035, 32),
   slab: new THREE.BoxGeometry(0.72, 0.12, 0.5),
   inset: new THREE.BoxGeometry(0.62, 0.02, 0.4),
   top: new THREE.PlaneGeometry(0.64, 0.42),
@@ -279,8 +287,13 @@ function setView(material: MaterialId): SetView {
   halo.position.y = -0.085;
   halo.visible = false;
   group.add(halo);
+  const wafer = new THREE.Mesh(GEO.wafer, WAFER_MAT);
+  wafer.position.y = -0.04;
+  wafer.castShadow = true;
+  wafer.visible = false;
+  group.add(wafer);
   group.visible = false;
-  return { group, forms, halo, haloMat, stage: -1, punch: 0 };
+  return { group, forms, wafer, halo, haloMat, stage: -1, punch: 0 };
 }
 
 class Sfx {
@@ -363,6 +376,11 @@ class LineScene {
   private pLife: Float32Array;
   private pNext = 0;
   private routeKey = '';
+  /** Wafer-fab steps at the head of the route (drawn as a branch), and where its wafers cross to the board's line. */
+  private fab = 0;
+  private trunkDoor: THREE.Vector3 | null = null;
+  /** The overhead rail that carries the fab's chips to pick and place, and the carrier riding it. */
+  private rail: { pts: THREE.Vector3[]; len: number; carrier: THREE.Group } | null = null;
   private route: readonly Station[] = [];
   /** The week's own route, and where each of its stations stands on the drawn one (F-027). */
   private built: readonly Station[] = [];
@@ -448,23 +466,78 @@ class LineScene {
 
   private sun: THREE.DirectionalLight;
 
-  private stationPos(i: number, cols: number): THREE.Vector3 {
-    const row = Math.floor(i / cols);
-    const c = i % cols;
-    return new THREE.Vector3((row % 2 === 0 ? c : cols - 1 - c) * DX, 0, row * DZ);
-  }
-
   /** Builds the stations, the belt and the crate for a route. */
-  /** Stations in a row at most: short rows on a phone (setPhoneWidth). */
+  /** Stations in a row at most: short rows on a phone, or in the column beside the workbench on a wide window. */
   private maxCols = Infinity;
-  setPhoneWidth(width: number | undefined) {
-    const cols = width === undefined ? Infinity : phoneCols(width);
-    if (cols === this.maxCols) return;
+  /** Folded rows with room for the stations' names (the wide window's column; a phone's rows show icons). */
+  private roomy = false;
+  setCols(cols: number, roomy = false) {
+    if (cols === this.maxCols && roomy === this.roomy) return;
     this.maxCols = cols;
+    this.roomy = roomy;
     // Lay the line out again in the new rows.
     const route = this.route;
     this.routeKey = '';
     if (route.length) this.setRoute(route);
+  }
+
+  /** An overhead hoist rail from the fab's last step to the station its chips feed, with a wafer carrier riding it. */
+  private buildRail(from: THREE.Vector3, to: THREE.Vector3) {
+    const H = 1.75;
+    const a = from.clone().setY(H);
+    const b = to.clone().setY(H).add(new THREE.Vector3(0, 0, -0.62));
+    const corner = new THREE.Vector3(b.x, H, a.z);
+    const pts = corner.distanceTo(a) < 0.01 ? [a, b] : [a, corner, b];
+    const railMat = new THREE.MeshStandardMaterial({ color: 0xc9a227, metalness: 0.6, roughness: 0.35 });
+    let len = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p = pts[i], q = pts[i + 1];
+      const d = p.distanceTo(q);
+      len += d;
+      const m = new THREE.Mesh(new THREE.BoxGeometry(d + 0.1, 0.07, 0.12), railMat);
+      m.position.copy(p).lerp(q, 0.5);
+      m.rotation.y = -Math.atan2(q.z - p.z, q.x - p.x);
+      m.castShadow = true;
+      this.stationsGroup.add(m);
+    }
+    // Posts at both ends, and a drop where the chips come down to the station.
+    for (const p of [a, b]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, H, 0.08), railMat);
+      post.position.set(p.x, H / 2, p.z + (p === a ? -0.6 : 0));
+      post.castShadow = true;
+      this.stationsGroup.add(post);
+    }
+    const carrier = new THREE.Group();
+    const pod = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.26, 0.3), new THREE.MeshStandardMaterial({ color: 0xe6e9ee, roughness: 0.4 }));
+    pod.position.y = -0.2;
+    pod.castShadow = true;
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 0.16), new THREE.MeshStandardMaterial({ color: 0xf08a24, roughness: 0.5 }));
+    grip.position.y = -0.05;
+    carrier.add(pod, grip);
+    this.stationsGroup.add(carrier);
+    this.rail = { pts, len, carrier };
+  }
+
+  /** Moves the wafer carrier along the rail: out loaded, back empty, a pause at each end. */
+  private moveRail(now: number) {
+    const r = this.rail;
+    if (!r) return;
+    const cycle = 7000;
+    const u = (now % cycle) / cycle;
+    // 0-0.1 load, 0.1-0.5 out, 0.5-0.6 drop, 0.6-1 back.
+    const s = u < 0.1 ? 0 : u < 0.5 ? smooth((u - 0.1) / 0.4) : u < 0.6 ? 1 : 1 - smooth((u - 0.6) / 0.4);
+    let d = s * r.len;
+    for (let i = 0; i < r.pts.length - 1; i++) {
+      const seg = r.pts[i].distanceTo(r.pts[i + 1]);
+      if (d <= seg || i === r.pts.length - 2) {
+        r.carrier.position.copy(r.pts[i]).lerp(r.pts[i + 1], seg ? Math.min(1, d / seg) : 0);
+        break;
+      }
+      d -= seg;
+    }
+    // The pod lowers to the station at the far end, and to the fab at the near end.
+    const dip = u < 0.1 ? Math.sin((u / 0.1) * Math.PI) : u >= 0.5 && u < 0.6 ? Math.sin(((u - 0.5) / 0.1) * Math.PI) : 0;
+    r.carrier.children[0].position.y = -0.2 - dip * 0.7;
   }
 
   setRoute(route: readonly Station[]) {
@@ -476,24 +549,41 @@ class LineScene {
     this.stationsGroup.clear();
     this.stations = [];
     const n = route.length;
-    const { cols, rows } = gridFor(n, this.maxCols);
-    const pos = route.map((_, i) => this.stationPos(i, cols));
-    const lastRowReversed = (rows - 1) % 2 === 1;
-    const entrance = pos[0].clone().add(new THREE.Vector3(-DX, 0, 0));
+    // The wafer fab (at the head of the route) is a branch behind the line, feeding pick and place: a tree, not a line.
+    let fab = 0;
+    while (fab < n - 1 && route[fab].area === 'FAB') fab++;
+    const feed = route.findIndex((s) => s.id === FAB_FEEDS);
+    if (feed < 0) fab = 0;
+    this.fab = fab;
+    const tree = treeLayout(n, fab, feed, this.maxCols);
+    const pos = tree.at.map((a) => new THREE.Vector3(a.col * DX, 0, a.row * DZ));
+    const lastRowReversed = (tree.rows - 1) % 2 === 1;
+    // The door before the first station, on the side its row comes from.
+    const doorOf = (i: number) => pos[i].clone().add(new THREE.Vector3(pos[i + 1] && pos[i + 1].z === pos[i].z && pos[i + 1].x < pos[i].x ? DX : -DX, 0, 0));
+    const entrance = doorOf(0);
     const exit = pos[n - 1].clone().add(new THREE.Vector3(lastRowReversed ? -DX : DX, 0, 0));
     this.path = [entrance, ...pos, exit];
     this.crate.position.copy(exit);
+    this.trunkDoor = fab > 0 ? doorOf(fab) : null;
 
     const beltMat = new THREE.MeshStandardMaterial({ color: 0x33363d, roughness: 0.85 });
-    for (let i = 0; i < this.path.length - 1; i++) {
-      const a = this.path[i];
-      const b = this.path[i + 1];
+    const belt = (a: THREE.Vector3, b: THREE.Vector3) => {
       const len = a.distanceTo(b);
-      const belt = new THREE.Mesh(new THREE.BoxGeometry(len, 0.06, 0.5), beltMat);
-      belt.position.copy(a).lerp(b, 0.5).setY(0.03);
-      belt.rotation.y = -Math.atan2(b.z - a.z, b.x - a.x);
-      belt.receiveShadow = true;
-      this.stationsGroup.add(belt);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(len, 0.06, 0.5), beltMat);
+      m.position.copy(a).lerp(b, 0.5).setY(0.03);
+      m.rotation.y = -Math.atan2(b.z - a.z, b.x - a.x);
+      m.receiveShadow = true;
+      this.stationsGroup.add(m);
+    };
+    for (let i = 0; i < this.path.length - 1; i++) {
+      // No belt from the fab's last step to the board line's first: the wafers leave by the overhead rail.
+      if (fab > 0 && i === fab) continue;
+      belt(this.path[i], this.path[i + 1]);
+    }
+    this.rail = null;
+    if (fab > 0 && this.trunkDoor) {
+      belt(this.trunkDoor, pos[fab]);
+      this.buildRail(pos[fab - 1], pos[feed]);
     }
 
     route.forEach((st, i) => {
@@ -890,7 +980,7 @@ class LineScene {
   private layoutLabels() {
     this.labels.replaceChildren();
     // Names while they fit under their stations; icons only past that (a long line, or short rows on a phone).
-    const names = this.route.length <= 30 && this.maxCols === Infinity;
+    const names = this.route.length <= 30 && (this.maxCols === Infinity || this.roomy);
     this.route.forEach((st, i) => {
       const at = this.toScreen(this.path[i + 1].clone().add(new THREE.Vector3(0.1, 0, 0.95)));
       const el = document.createElement('span');
@@ -919,6 +1009,16 @@ class LineScene {
     el.style.top = `${crate.y}px`;
     el.textContent = '📦 Shipping';
     this.labels.append(el);
+    if (this.fab > 0) {
+      const door = this.toScreen(this.path[0].clone().add(new THREE.Vector3(0, 0, -0.9)));
+      const fab = document.createElement('span');
+      fab.className = 's3-label crate fab';
+      fab.style.left = `${door.x}px`;
+      fab.style.top = `${door.y}px`;
+      fab.textContent = '💿 Wafer fab';
+      fab.title = 'Sand in, chips out: the overhead rail carries them to pick and place';
+      this.labels.append(fab);
+    }
   }
 
   /** Called when the pointer or the keyboard lands on a station's label or its machine, or leaves it. */
@@ -1108,6 +1208,7 @@ class LineScene {
       if (this.lot) this.endLot(this.lot);
       if (state.lot) this.startLot(state.lot);
     }
+    this.moveRail(now);
     const lot = this.lot;
     if (lot) {
       // Glide from the last clock value to the new one over one sim tick.
@@ -1142,8 +1243,20 @@ class LineScene {
           return;
         }
         mesh.visible = true;
+        // In the fab it is a wafer; it crosses to the board line's door halfway through its hop off the fab's last step.
+        const ii = Math.floor(p);
+        const fr = p - ii;
+        const crossing = this.fab > 0 && this.at(ii) <= this.fab && this.at(ii + 1) > this.fab;
+        const onFab = this.fab > 0 && this.at(ii) <= this.fab && !(crossing && fr >= 0.5);
+        if (onFab) {
+          if (view.stage !== WAFER_STAGE) {
+            view.forms.forEach((f) => (f.visible = false));
+            view.wafer.visible = true;
+            view.stage = WAFER_STAGE;
+          }
+        } else if (view.wafer.visible) view.wafer.visible = false;
         // The form it has taken: raw stock at the door, then whatever the last shaping station left it as.
-        const stage = this.stageAt[Math.max(0, Math.min(Math.floor(p), last, n - 1))] ?? 0;
+        const stage = onFab ? WAFER_STAGE : (this.stageAt[Math.max(0, Math.min(Math.floor(p), last, n - 1))] ?? 0);
         if (stage !== view.stage) {
           view.forms.forEach((f, i) => (f.visible = i === stage));
           // A change of shape gets a punch, a spin and a puff of chips (not the first form, which is just arriving).
@@ -1165,9 +1278,21 @@ class LineScene {
           mesh.scale.setScalar(Math.max(0.2, 1 - q * 0.6));
         } else {
           const i = Math.floor(p);
-          const f = p - i;
-          const a = this.path[this.at(i)];
-          const b = this.path[this.at(i + 1)];
+          let f = p - i;
+          let a = this.path[this.at(i)];
+          let b = this.path[this.at(i + 1)];
+          // From the fab's last step to the board line: shrink away there, grow at the line's door.
+          let fade = 1;
+          if (crossing && this.trunkDoor) {
+            if (f < 0.5) {
+              b = a;
+              fade = 1 - f * 2;
+            } else {
+              a = this.trunkDoor;
+              f = (f - 0.5) * 2;
+              fade = f;
+            }
+          }
           const shipping = i >= n - 1;
           const t = smooth(f);
           const arc = Math.sin(f * Math.PI) * (shipping ? 1.1 : 0.42) * hop;
@@ -1178,6 +1303,7 @@ class LineScene {
           mesh.scale.set(1 + squash * 0.5 - stretch * 0.3, 1 - squash + stretch, 1 + squash * 0.5 - stretch * 0.3);
           mesh.scale.multiplyScalar(1 + 0.4 * punch);
           if (shipping) mesh.scale.multiplyScalar(1 - Math.max(0, f - 0.6) * 1.6);
+          if (fade < 1) mesh.scale.multiplyScalar(Math.max(0.02, fade));
           mesh.rotation.set(0, (shipping ? f * 3 : 0) + punch * Math.PI * 2, Math.sin(f * Math.PI * 2) * 0.08 * hop);
         }
         // A set carrying a defect has a red ring under it; a reworked one an amber ring.
@@ -1293,6 +1419,8 @@ export function Stage3D(p: {
   action?: React.ReactNode;
   /** Shown in the bottom-left corner: the set being built. */
   preview?: React.ReactNode;
+  /** Shown at the top, in the middle: the weeks the factory has survived. */
+  weeks?: React.ReactNode;
   /** Stations in trouble, by id. */
   issues?: Issues;
   /** What to show in the card that opens when a station is pointed at. */
@@ -1318,6 +1446,12 @@ export function Stage3D(p: {
   const phone = usePhone();
   const phoneWidth = phone?.width;
   const narrow = phone !== undefined;
+  // On a wide window the stage is a column beside the workbench: the line folds into rows that fill it.
+  const column = useColumn();
+  const fabSteps = p.state.route.filter((s) => s.area === 'FAB').length;
+  const colStage = !narrow && column ? columnStage(p.state.route.length, fabSteps, column) : undefined;
+  const cols = phoneWidth !== undefined ? phoneCols(phoneWidth) : (colStage?.cols ?? Infinity);
+  const roomy = colStage !== undefined;
   const crewPanel = staffShown && (p.staffing?.crew.servicer ?? 0) > 0;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setCard(null);
@@ -1336,7 +1470,7 @@ export function Stage3D(p: {
     }
     scene.current = s;
     s.setStaffLayer(staffLayer.current);
-    s.setPhoneWidth(phoneWidth);
+    s.setCols(cols, roomy);
     s.sfx.muted = !soundOn();
     s.onHover = (id, x, y) => {
       // Label positions are inside the labels' box, which on a phone starts below the stage's top bar.
@@ -1385,8 +1519,8 @@ export function Stage3D(p: {
     scene.current?.setStaffing(JSON.parse(staffingKey) as Staffing | null, staffShown);
   }, [staffingKey, staffShown]);
   useEffect(() => {
-    scene.current?.setPhoneWidth(phoneWidth);
-  }, [phoneWidth]);
+    scene.current?.setCols(cols, roomy);
+  }, [cols, roomy]);
 
   const issueKey = JSON.stringify(p.issues ?? {});
   useEffect(() => {
@@ -1420,7 +1554,7 @@ export function Stage3D(p: {
     <div
       className={`stage3d ${narrow ? 'narrow' : ''} ${crewPanel ? 'crew' : ''}`}
       // On a phone the servicers' day gets a band of its own above the line (PHONE_CREW_PX), not a panel over it.
-      style={{ height: stageHeight(p.state.route.length, phone) + (narrow && crewPanel ? PHONE_CREW_PX : 0) }}
+      style={{ height: (colStage?.height ?? stageHeight(p.state.route.length, phone, fabSteps)) + (narrow && crewPanel ? PHONE_CREW_PX : 0) }}
     >
       <canvas ref={canvas} aria-label="The production line, in 3D" />
       <div className="s3-labels" ref={labels} />
@@ -1430,6 +1564,7 @@ export function Stage3D(p: {
         {p.action}
         <div className="s3-streak" ref={streak} aria-hidden />
       </div>
+      {p.weeks && <div className="s3-weeks">{p.weeks}</div>}
       <div className="s3-counts">
         <span className="good">
           <b>{p.shipped}</b> shipped
@@ -1455,7 +1590,7 @@ export function Stage3D(p: {
         </button>
         {p.children}
       </div>
-      {failed && <p className="s3-failed">3D is not available in this browser: use Stations live under the line.</p>}
+      {failed && <p className="s3-failed">3D is not available in this browser: use Live stations & tester under the line.</p>}
     </div>
     </div>
   );

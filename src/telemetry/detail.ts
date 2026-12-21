@@ -13,7 +13,7 @@
 
 import { RIVALS, TUNES, tuneIds } from '../factory/rivals.ts';
 import {
-  BOSS_LEVELS, EVENTS, GIGAS, KAIZENS, MATERIAL_IDS, OPTIONS, PRODUCT_IDS, ROBOTS, ROLES, SLOTS, STATION, STATION_IDS, STATIONS, UPGRADES, STANDARD,
+  BOSS_LEVELS, BREWS, EVENTS, GIGAS, KAIZENS, MATERIAL_IDS, OPTIONS, PRODUCT_IDS, ROBOTS, ROLES, SLOTS, STATION, STATION_IDS, STATIONS, UPGRADES, STANDARD,
   type MaterialId, type ProductId, type StationId,
 } from '../factory/content.ts';
 import type { FactoryRun, Line, LotResult } from '../factory/sim.ts';
@@ -21,7 +21,7 @@ import { COMBOS, MAX_SLOTS, MODULE, MODULES, PLANT_ROW, TRAIT } from '../factory
 import type { RunReview } from '../factory/review.ts';
 
 /** module: a line module bought; fitted: one in a slot (qty = the slot, from 1); slots: the line's tool slots. */
-export const ITEM_KINDS = ['level', 'station', 'mk', 'crew', 'robot', 'material', 'option', 'giga', 'workers', 'module', 'fitted', 'slots', 'rival', 'tune', 'boss'] as const;
+export const ITEM_KINDS = ['level', 'station', 'mk', 'crew', 'robot', 'material', 'option', 'giga', 'workers', 'module', 'fitted', 'slots', 'rival', 'tune', 'boss', 'brew'] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
 
 /** One thing the plant owns: an improvement level, a bought station, a machine tier, staff, a robot, a qualified material... */
@@ -96,6 +96,11 @@ export interface LotDetail {
   modules?: { id: string; slot: number; at: string; trait: string; active: boolean }[];
   combos?: string[];
   power?: { supply: number; draw: number };
+  /**
+   * The bill of materials (since migration 011): each part of a set by the station that uses it (STOCK for the board
+   * stock), its list price and what it cost this week, in cents a set. Older clients leave it out.
+   */
+  bom?: { station: string; listCents: number; costCents: number }[];
   /** Where the week's lot size came from: the base lot, then each factor on it. */
   throughput: { base: number; materialPm: number; automationPm: number; staffingPm: number; eventsPm: number; gigaPm: number };
   reworkPm: number;
@@ -112,7 +117,7 @@ export interface LotDetail {
   at: number;
 }
 
-export const PURCHASE_KINDS = ['level', 'station', 'product', 'mk', 'material', 'option', 'giga', 'crew', 'robot', 'hire', 'module', 'slot', 'rival', 'tune', 'boss'] as const;
+export const PURCHASE_KINDS = ['level', 'station', 'product', 'mk', 'material', 'option', 'giga', 'crew', 'robot', 'hire', 'module', 'slot', 'rival', 'tune', 'boss', 'brew'] as const;
 
 export interface PurchaseMade {
   type: 'PURCHASE';
@@ -233,6 +238,8 @@ export function plantItems(run: Pick<FactoryRun, 'plant'>): PlantItem[] {
   for (const [id, t] of Object.entries(p.tune ?? {})) if (t) add('tune', `${id}:${t}`, t.length);
   // The boss: its level as the id ('3' = site boss), the runs it has left to restart as qty (a retired one is not listed).
   if (p.boss && p.boss.runs > 0) add('boss', String(p.boss.level), p.boss.runs);
+  // The beerbots' brew: its tier as the id, the beerbots pouring it as qty.
+  if (p.robots?.beerbot) add('brew', String(p.brew ?? 1), p.robots.beerbot);
   return items.sort((a, b) => a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
 }
 
@@ -279,6 +286,7 @@ export function lotDetail(w: WeekFacts): LotDetail {
     modules: line.modules.fitted.slice(0, MAX_SLOTS).map((f, i) => ({ id: f.id, slot: i + 1, at: f.at, trait: f.trait, active: f.active })),
     combos: line.modules.combos.map((c) => c.id),
     power: { supply: line.modules.power.supply, draw: line.modules.power.draw },
+    bom: line.costs.map((c) => ({ station: c.station ?? BOM_STOCK, listCents: Math.round(c.list * 100), costCents: Math.round(c.cost * 100) })),
     throughput: { base: Math.round(t.base), materialPm: pm(t.material), automationPm: pm(t.automation), staffingPm: pm(t.staffing), eventsPm: pm(t.events), gigaPm: pm(t.giga) },
     reworkPm: pm(line.reworkSuccess), detectBoostPm: pm(line.detectBoost),
     events: lot.events.map((e) => ({ id: e.id, weeksLeft: e.weeksLeft, target: e.station ?? e.material ?? '' })),
@@ -313,6 +321,8 @@ export function runReviewed(runId: string, r: RunReview, at: number): RunReviewe
 
 const RUN_ID = /^[A-Za-z0-9-]{1,40}$/;
 const STATION_SET = new Set<string>(STATION_IDS);
+/** The board stock's row in a bill of materials (it has no station). */
+export const BOM_STOCK = 'STOCK';
 const PRODUCT_SET = new Set<string>(PRODUCT_IDS);
 const MATERIAL_SET = new Set<string>(MATERIAL_IDS);
 const EVENT_SET = new Set<string>(EVENTS.map((e) => e.id));
@@ -343,6 +353,7 @@ const ITEM_IDS: Record<ItemKind | 'product' | 'hire' | 'slot', Set<string>> = {
   // A tune purchase is 'CNC:2b'; a plant item is the station with its paths as qty-less id 'CNC:ab'.
   tune: new Set(STATIONS.flatMap((s) => [...tuneIds(s), ...TUNES.filter(Boolean).map((t) => `${s.id}:${t}`)])),
   boss: new Set(BOSS_LEVELS.map((b) => String(b.level))),
+  brew: new Set(BREWS.map((b) => String(b.tier))),
 };
 /** (Kaizens are not owned by the plant; listed so a new kind of id is noticed here.) */
 void KAIZENS;
@@ -385,6 +396,8 @@ export function parseDetail(raw: unknown): DetailEvent | null {
             typeof x.at === 'string' && (x.at === PLANT_ROW ? MODULE[x.id].scope === 'plant' : x.at in STATION && MODULE[x.id].scope === 'station'))) &&
         (e.combos === undefined || (Array.isArray(e.combos) && e.combos.length <= COMBOS.length * 4 && e.combos.every((c) => typeof c === 'string' && COMBO_SET.has(c)))) &&
         (e.power === undefined || ints(e.power, ['supply', 'draw'], 0, 10000)) &&
+        (e.bom === undefined ||
+          list(e.bom, STATION_IDS.length + 1, (x) => typeof x.station === 'string' && (x.station === BOM_STOCK || STATION_SET.has(x.station)) && intIn(x.listCents, 0, MONEY) && intIn(x.costCents, 0, MONEY))) &&
         list(e.events, 40, (x) => typeof x.id === 'string' && EVENT_SET.has(x.id) && intIn(x.weeksLeft, 0, 1000) && typeof x.target === 'string' && (x.target === '' || STATION_SET.has(x.target) || MATERIAL_SET.has(x.target))) &&
         typeof e.news === 'string' && (e.news === '' || EVENT_SET.has(e.news)) &&
         list(e.maintenance, 200, (x) => intIn(x.day, 0, 6) && typeof x.station === 'string' && STATION_SET.has(x.station) && (x.kind === 'repair' || x.kind === 'service')) &&

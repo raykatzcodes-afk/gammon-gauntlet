@@ -3,8 +3,9 @@
 // builds, workshop Mk tiers, materials, staff, the shop's current deals, and
 // the local high-score table.
 
+import { WEEKS_KEPT } from './survival.ts';
 import {
-  BOSS_LEVELS, GIGA, MATERIAL_IDS, MAX_LEVEL, MAX_MK, OPTION, PRODUCT_IDS, ROBOTS, ROLES, SHOP_STATIONS, SLOTS, STAFF, STATION, UPGRADES, WORKSHOPS,
+  BOSS_LEVELS, BREWS, GIGA, MATERIAL_IDS, MAX_LEVEL, MAX_MK, OPTION, PRODUCT_IDS, ROBOTS, ROLES, SHOP_STATIONS, SLOTS, STAFF, STATION, UPGRADES, WORKSHOPS,
   type Boss, type Crew, type Fleet, type GigaId, type Levels, type MaterialId, type Mk, type OptionId, type ProductId, type Spec, type StationId, type UpgradeId,
 } from '../factory/content.ts';
 import type { OwnedPart, Plant } from '../factory/sim.ts';
@@ -64,6 +65,11 @@ export interface Save {
   seenModules: ModuleId[];
   /** The boss: Auto-restart for the runs it has left (content.ts BOSS_LEVELS). */
   boss?: Boss;
+  /** The beerbots' brew, BREWS tier (missing = 1). */
+  brew?: number;
+  /** Weeks survived: the longest run ever, and the last runs' weeks (oldest first), for the record chase (survival.ts). */
+  bestWeeks: number;
+  weeks: number[];
 }
 
 const KEY = 'gammon-gauntlet-save';
@@ -72,6 +78,7 @@ export const EMPTY: Save = {
   bank: 0, levels: {}, installed: [], products: ['classic'], product: 'classic', runs: 0, scores: [], autoPick: true,
   mk: {}, workers: STAFF.start, materials: ['wood'], material: 'wood', deals: [], autoWeek: false, autoRestart: false, giga: [], options: [], spec: {},
   crew: {}, robots: {}, known: [], stored: [], parts: [], slots: START_SLOTS, seenModules: [], rivals: [], chosen: {}, tune: {},
+  bestWeeks: 0, weeks: [],
 };
 
 const isCount = (n: unknown) => Number.isInteger(n) && (n as number) >= 0;
@@ -81,7 +88,7 @@ const BUYABLE = new Set(SHOP_STATIONS.map((s) => s.id));
 export const plantOf = (s: Save): Plant => ({
   product: s.product, levels: s.levels, installed: s.installed, mk: s.mk, workers: s.workers, materials: s.materials,
   giga: s.giga, options: s.options, crew: s.crew, robots: s.robots, parts: s.parts, slots: s.slots,
-  rivals: s.rivals, chosen: s.chosen, tune: s.tune, boss: s.boss,
+  rivals: s.rivals, chosen: s.chosen, tune: s.tune, boss: s.boss, brew: s.brew,
 });
 const isMaterial = (m: unknown): m is MaterialId => typeof m === 'string' && (MATERIAL_IDS as readonly string[]).includes(m);
 
@@ -156,8 +163,12 @@ export function loadSave(): Save {
     const rb = isObj(raw.boss) ? (raw.boss as Partial<Boss>) : null;
     const lvl = rb && BOSS_LEVELS.find((b) => b.level === rb.level);
     const boss = lvl && isCount(rb.runs) && rb.runs! <= lvl.runs ? { level: lvl.level, runs: rb.runs! } : undefined;
+    // The brew: a known tier above the first (the first is the default).
+    const brew = Number.isInteger(raw.brew) && (raw.brew as number) > 1 && (raw.brew as number) <= BREWS.length ? (raw.brew as number) : undefined;
+    const pastWeeks = (Array.isArray(raw.weeks) ? raw.weeks : []).filter((w): w is number => isCount(w) && w <= 100000).slice(-WEEKS_KEPT);
     const base = {
-      rivals, chosen, tune, boss,
+      bestWeeks: 0, weeks: [] as number[],
+      rivals, chosen, tune, boss, brew,
       parts, slots, seenModules: strings(raw.seenModules).filter((x) => x in MODULE),
       crew, robots, known: strings(raw.known).filter((k) => k in OPTION || (MATERIAL_IDS as readonly string[]).includes(k)),
       bank: 0, levels, installed, products: [...new Set(products)], product, runs: 0, scores: [], autoPick: true, mk, workers, materials,
@@ -183,6 +194,9 @@ export function loadSave(): Save {
       runs: isCount(raw.runs) ? (raw.runs as number) : 0,
       scores: scores.map((s) => ({ ...s, upgradeLevels: isCount(s.upgradeLevels) ? s.upgradeLevels : 0, product: isProduct(s.product) ? s.product : 'classic' })),
       autoPick: raw.autoPick !== false,
+      // An older save has no record yet: its high-score table knows the longest of its best runs.
+      weeks: pastWeeks,
+      bestWeeks: Math.max(isCount(raw.bestWeeks) ? (raw.bestWeeks as number) : 0, ...pastWeeks, ...scores.map((s) => (isCount(s.lots) ? s.lots : 0))),
     };
   } catch {
     return EMPTY;

@@ -47,3 +47,24 @@ describe('the station card fits its panel', () => {
     expect(rules.some((r) => r.sel.split(',').map((x) => x.trim()).includes('.ss-path .fx') && /white-space:\s*normal/.test(r.body))).toBe(true);
   });
 });
+
+describe('the report card, as the playtest bot reads it', () => {
+  it('F-054: has one .grade, the grade stamp\u2019s (the bot reads the first one); the weeks badge is not one', () => {
+    const src = readFileSync(new URL('../src/ui/FactoryView.tsx', import.meta.url), 'utf8');
+    // A component's source: from its name to the next top-level function.
+    const body = (name: string) => {
+      const from = src.indexOf(`function ${name}(`);
+      expect(from, name).toBeGreaterThan(0);
+      return src.slice(from, src.indexOf('\nfunction ', from + 10));
+    };
+    const stamp = readFileSync(new URL('../src/ui/GradeStamp.tsx', import.meta.url), 'utf8');
+    const grades = (body('Review') + stamp).match(/className=\{?[`"]grade\b/g) ?? [];
+    expect(grades.length).toBe(1);
+    expect(stamp).toContain('className={`grade g-${grade}`}');
+    // In the page from the start (unseen while the inspector hovers), so a reader need not wait for the slam.
+    expect(stamp).not.toMatch(/\{down && \(?\s*<div className=\{`stamp /);
+    expect(body('Review')).toContain('weeks-badge');
+    // And the bot still asks for it that way.
+    expect(readFileSync(new URL('./playtest.ts', import.meta.url), 'utf8')).toContain(".locator('.review .grade').first()");
+  });
+});

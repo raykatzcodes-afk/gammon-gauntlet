@@ -79,7 +79,6 @@ describe('the cost of a set', () => {
 describe('giga projects', () => {
   it('are sold between runs only, once each', () => {
     expect(MID_RUN).not.toContain('giga');
-    expect(MID_RUN).not.toContain('product');
     const bought = purchase(NEW_FACTORY, 'giga', 'sawmill', 1e9)!;
     expect(bought.owned.plant.giga).toEqual(['sawmill']);
     expect(listPrice(bought.owned, 'giga', 'sawmill')).toBeNull();
@@ -118,11 +117,27 @@ describe('buying while a run is going', () => {
     for (const e of events) expect(parseEvent(JSON.parse(JSON.stringify(e)))).not.toBeNull();
   });
 
-  it('a refit keeps the product and the giga projects the run started with', () => {
+  it('a refit keeps the giga projects the run started with', () => {
     const run = newRun(plant({ giga: ['sawmill'] }));
-    run.refit(plant({ product: 'smart', giga: [] }));
-    expect(run.plant.product).toBe('classic');
+    run.refit(plant({ giga: [] }));
     expect(run.plant.giga).toEqual(['sawmill']);
+  });
+
+  it('F-052: a product switched mid-run is on the line from the next week, and the MES sees it per lot', () => {
+    // It can be unlocked mid-run too, not only switched to.
+    expect(MID_RUN).toContain('product');
+    const run = newRun(plant());
+    run.start(0);
+    run.nextLot(1);
+    run.refit(plant({ product: 'smart' }));
+    expect(run.plant.product).toBe('smart');
+    const { events } = run.nextLot(2);
+    expect(run.line.product.id).toBe('smart');
+    // The new product's stations (the PCBA steps) are on this week's route, and the lot detail names the product.
+    const done = events.find((e) => e.type === 'LOT_COMPLETED');
+    expect(done && done.type === 'LOT_COMPLETED' && done.route).toBeTruthy();
+    const detail = events.find((e) => e.type === 'LOT_DETAIL') as { product?: string } | undefined;
+    expect(detail?.product).toBe('smart');
   });
 });
 

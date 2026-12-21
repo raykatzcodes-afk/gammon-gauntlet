@@ -74,6 +74,23 @@ export function makeRobot(kind: RobotKind): RobotModel {
       p.brushR = mesh(box(0.14, 0.01, 0.02), MAT.grey, joint(body, 0.12, 0.015, 0.12));
       break;
     }
+    case 'beerbot': {
+      // A floor robot with a keg strapped on, a tap, and a mug that sloshes as it goes.
+      mesh(cyl(0.2, 0.07, 24), MAT.dark, body, 0, 0.05, 0);
+      mesh(cyl(0.17, 0.02, 24), std(0xb5651d), body, 0, 0.095, 0);
+      const keg = joint(body, 0, 0.1, -0.03);
+      p.keg = keg;
+      mesh(cyl(0.1, 0.2, 18), std(0xc9ccd2, { metalness: 0.7, roughness: 0.3 }), keg, 0, 0.1, 0);
+      for (const y of [0.03, 0.17]) mesh(cyl(0.106, 0.018, 18), MAT.grey, keg, 0, y, 0);
+      mesh(box(0.025, 0.07, 0.025), MAT.dark, keg, 0, 0.24, 0.05);
+      mesh(box(0.025, 0.025, 0.07), MAT.dark, keg, 0, 0.2, 0.09);
+      const mug = joint(body, 0.12, 0.1, 0.1);
+      p.mug = mug;
+      mesh(cyl(0.04, 0.08, 14), std(0xf0b429, { transparent: true, opacity: 0.85 }), mug, 0, 0.04, 0);
+      mesh(cyl(0.042, 0.025, 14), MAT.white, mug, 0, 0.09, 0);
+      p.led = mesh(ball(0.025), MAT.lamp, body, -0.1, 0.11, 0.12);
+      break;
+    }
     case 'mule': {
       mesh(box(0.32, 0.12, 0.42), MAT.white, body, 0, 0.13, 0);
       mesh(box(0.28, 0.12, 0.2), MAT.blue, body, 0, 0.25, -0.08);
@@ -293,6 +310,15 @@ export function animate(r: RobotModel, s: RobotPose) {
       (p.led as THREE.Mesh).visible = Math.sin(t * 6) > 0;
       break;
     }
+    case 'beerbot': {
+      // A happy wobble, and the mug sloshing.
+      r.body.rotation.z = Math.sin(t * 3.1) * 0.06;
+      r.body.rotation.x = Math.sin(t * 2.3) * 0.04;
+      p.mug.rotation.z = Math.sin(t * 5) * 0.25;
+      p.keg.rotation.y = Math.sin(t * 1.7) * 0.15;
+      (p.led as THREE.Mesh).visible = Math.sin(t * 4) > 0;
+      break;
+    }
     case 'mule':
     case 'agv': {
       if (p.wheels) p.wheels.children.forEach((w) => (w.rotation.x = g * 2.2));
@@ -428,5 +454,5 @@ export function animate(r: RobotModel, s: RobotPose) {
 /** How fast each kind goes (units a second, when not running to catch up), and how high it flies. */
 export const ROBOT_SPEED: Record<RobotKind, number> = {
   roomba: 0.9, mule: 2.2, agv: 1.8, segway: 3.2, dog: 2.6, hexapod: 1.4, android: 2.4, drone: 4.5, blimp: 0.7,
-  oht: 3, crane: 1.2, cobot: 0, tender: 0, snake: 0,
+  oht: 3, crane: 1.2, cobot: 0, tender: 0, snake: 0, beerbot: 0.8,
 };

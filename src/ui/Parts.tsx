@@ -12,6 +12,9 @@ import { useMemo, type CSSProperties, type DragEvent } from 'react';
 import { CATEGORIES, CATEGORY, COMBOS, GROUP_LABEL, MAX_SLOTS, MODULE, PLANT_ROW, TRAIT, withTrait, type LineModule, type ModuleCategory, type ModuleGroup, type ModuleId, type TraitId } from '../factory/modules.ts';
 import { AREA_LABEL, STATION, type StationId } from '../factory/content.ts';
 import { GAINS, moduleEffects, type GainId } from '../factory/floor.ts';
+import { partHomes, type Go } from '../factory/shortcut.ts';
+import { Locked } from './Locked.tsx';
+import { placeName } from './placeName.ts';
 import { MAX_COPIES, fitBlock, fittedCount, moduleUnlocks, needMet, nextTrait, partsOf, placesFor, slotsOf, supplierFor, weekValue, type Owned, type Supplier } from '../factory/progress.ts';
 import { lineFor, placedOf, socketsAt, type OwnedPart, type Plant } from '../factory/sim.ts';
 import { PRODUCTS } from '../factory/content.ts';
@@ -38,14 +41,17 @@ export interface PartsProps {
   /** Buys a rival station or an upgrade path. */
   onBuy2: (kind: 'rival' | 'tune', id: string) => void;
   onChooseRival: (station: StationId, rival: RivalId | null) => void;
-  /** Opens the Products tab (between runs), where tooling for the next product unlocks more parts. */
+  /** Opens the Products tab, where tooling for the next product unlocks more parts. */
   onShowProducts?: () => void;
+  /** A shortcut (shortcut.ts): goes to where a station, a machine's Mk, a product or a robot is bought. */
+  onGo?: (g: Go) => void;
   /** Parts looked at since they unlocked (the rest wear a NEW tag). */
   seen: readonly ModuleId[];
   onSeen: (id: ModuleId) => void;
 }
 
-export const placeName = (at: string) => (at === PLANT_ROW ? 'the plant row' : (STATION[at]?.name ?? at));
+// (placeName lives in placeName.ts: FactoryView uses it, and importing it from here pulled this whole file into the first load.)
+export { placeName };
 const traitChip = (t: TraitId) => (t === 'standard' ? null : <span className={`trait t-${t}`} title={TRAIT[t].text}>{TRAIT[t].icon} {TRAIT[t].name}</span>);
 
 /** Where a station part fits, in words. */
@@ -328,6 +334,7 @@ export function PartInspector({ pp, id, uid, station, onPickStation, onNeed }: {
   // Places it could go: every free socket it fits (the capacity aside, which the button says).
   const loose = { ...plant, slots: MAX_SLOTS };
   const places = useMemo(() => placesFor(loose, id), [plant, id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const homes = useMemo(() => (places.length === 0 ? partHomes(o, id) : []), [o, id, places.length]);
   const placed = useMemo(() => placedOf(plant), [plant]);
   const me = copy?.at ? placed.find((p) => p.part.uid === copy.uid) : undefined;
   // The before-and-after: the line now, and with this copy at the place in question.
@@ -405,7 +412,14 @@ export function PartInspector({ pp, id, uid, station, onPickStation, onNeed }: {
               Take it off (back on the shelf)
             </button>
           ) : places.length === 0 ? (
-            <span className="muted small">{x.scope === 'plant' ? 'The plant row has no room for it (one of each software layer).' : 'No free socket on this line fits it.'}</span>
+            <div className="part-places">
+              <span className="muted small">{x.scope === 'plant' ? 'The plant row has no room for it (one of each software layer).' : 'No free socket on this line fits it.'}</span>
+              {/* What it would fit, if the plant had it: each a shortcut to that station. */}
+              {homes.length > 0 && <span className="muted small">It fits:</span>}
+              {homes.map((h) => (
+                <Locked key={h.station} lock={h.lock} onGo={pp.onGo} />
+              ))}
+            </div>
           ) : (
             <div className="part-places">
               <span className="muted small">{copy ? 'Fit it on:' : `Buy${cost === null ? '' : ` · ${money(cost)}`} and fit on:`}</span>

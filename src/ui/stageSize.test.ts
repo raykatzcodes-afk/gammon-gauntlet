@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { MATERIALS, PRODUCTS, SHOP_STATIONS, routeFor } from '../factory/content.ts';
+import { FAB_CHAIN, FAB_FEEDS, MATERIALS, PRODUCTS, SHOP_STATIONS, routeFor } from '../factory/content.ts';
 import src from './Set3D.tsx?raw';
-import { gridFor, phoneCols, SET_STAGES, setCanvasSize, shownRoute, slotsAlong, stageHeight, stagesAlong, terminalStartsOpen } from './stageSize.ts';
+import { gridFor, phoneCols, treeLayout, SET_STAGES, setCanvasSize, shownRoute, slotsAlong, stageHeight, stagesAlong, terminalStartsOpen, columnStage, gridFor as gridForCol } from './stageSize.ts';
 
 describe('the set taking shape along the line', () => {
   it('a walnut classic set goes through every stage, raw stock to boxed, in order', () => {
@@ -141,5 +141,79 @@ describe('the game on a phone', () => {
     expect(stageHeight(40, iphone)).toBeGreaterThan(stageHeight(15, iphone));
     expect(stageHeight(15, { width: 820, height: 390 })).toBeLessThanOrEqual(390 - 16);
     expect(stageHeight(60, { width: 296, height: 568 })).toBeLessThanOrEqual(568 - 16);
+  });
+});
+
+describe('the line as a tree: the wafer fab is a branch feeding pick and place', () => {
+  const route = routeFor('smart', [...FAB_CHAIN, 'FABCLEAN']);
+  const fab = route.filter((s) => s.area === 'FAB').length;
+  const feed = route.findIndex((s) => s.id === FAB_FEEDS);
+
+  it('without a fab it is the same snake as before', () => {
+    const n = routeFor('smart', []).length;
+    const t = treeLayout(n, 0, -1);
+    const { cols } = gridFor(n);
+    expect(t.branchRows).toBe(0);
+    t.at.forEach((a, i) => expect(a).toEqual({ col: Math.floor(i / cols) % 2 === 0 ? i % cols : cols - 1 - (i % cols), row: Math.floor(i / cols) }));
+  });
+
+  for (const [what, maxCols] of [['desktop', Infinity], ['phone', 5]] as const) {
+    it(`${what}: the fab's steps sit on rows of their own behind the line, every station in a place of its own, and the branch ends over the station it feeds`, () => {
+      expect(route.slice(0, fab).every((s) => s.area === 'FAB')).toBe(true);
+      const t = treeLayout(route.length, fab, feed, maxCols);
+      expect(t.at).toHaveLength(route.length);
+      expect(new Set(t.at.map((a) => `${a.col},${a.row}`)).size).toBe(route.length);
+      expect(t.at.slice(0, fab).every((a) => a.row < 0)).toBe(true);
+      expect(t.at.slice(fab).every((a) => a.row >= 0)).toBe(true);
+      expect(t.branchRows).toBeGreaterThan(0);
+      // The fab's last step is in the branch's last row (next to the line), as near the feed station's column as fits.
+      const last = t.at[fab - 1];
+      expect(last.row).toBe(-1);
+      const bc = maxCols === Infinity ? Math.max(t.cols, fab) : t.cols;
+      const width = Math.max(t.cols, bc);
+      const want = t.at[feed].col;
+      const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
+      const best = Math.min(Math.abs(clamp(want, bc - 1, width - 1) - want), Math.abs(clamp(want, 0, width - bc) - want));
+      expect(Math.abs(last.col - want)).toBe(best);
+      // And never wider than the plant.
+      expect(Math.min(...t.at.map((a) => a.col))).toBeGreaterThanOrEqual(0);
+      expect(Math.max(...t.at.map((a) => a.col))).toBeLessThan(width);
+      // Neighbouring fab steps stand side by side, or one above the other where the branch turns.
+      for (let k = 1; k < fab; k++) {
+        const a = t.at[k - 1], b = t.at[k];
+        expect(Math.abs(a.col - b.col) + Math.abs(a.row - b.row), `${k}`).toBe(1);
+      }
+    });
+  }
+
+  it('the stage grows by the branch rows', () => {
+    expect(stageHeight(route.length, undefined, fab)).toBeGreaterThan(stageHeight(route.length - fab));
+  });
+});
+
+describe('the stage beside the workbench on a wide window', () => {
+  const box = { width: 970, height: 1060 };
+
+  it('folds a short line into rows about the shape of its column, so it fills it', () => {
+    const c = columnStage(15, 0, box);
+    expect(c.cols).toBe(4);
+    expect(gridForCol(15, c.cols).rows).toBe(4);
+    // Most of the room there is, never more.
+    expect(c.height).toBeGreaterThan(box.height * 0.8);
+    expect(c.height).toBeLessThanOrEqual(box.height);
+  });
+
+  it('gives a long line more stations a row, and the fab its own rows, without going past the room', () => {
+    const long = columnStage(75, 0, box);
+    expect(long.cols).toBeGreaterThan(columnStage(15, 0, box).cols);
+    expect(long.cols).toBeLessThanOrEqual(16);
+    expect(long.height).toBeLessThanOrEqual(box.height);
+    expect(columnStage(89, 14, box).height).toBeLessThanOrEqual(box.height);
+  });
+
+  it('a wide, short column keeps the line in long rows', () => {
+    const flat = columnStage(15, 0, { width: 1400, height: 420 });
+    expect(flat.cols).toBeGreaterThanOrEqual(8);
+    expect(flat.height).toBeGreaterThanOrEqual(310);
   });
 });

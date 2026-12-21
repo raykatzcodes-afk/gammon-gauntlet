@@ -63,7 +63,8 @@ export type DefectClass =
   | 'SOLDER' | 'COMP' | 'ELEC' | 'FW' | 'LED' | 'BT' | 'RF'
   | 'GNSS' | 'NET' | 'BATT'
   | 'COAT' | 'SEAL' | 'SHOCK' | 'SEC'
-  | 'MAGNET' | 'MOTION' | 'SENSOR' | 'AI';
+  | 'MAGNET' | 'MOTION' | 'SENSOR' | 'AI'
+  | 'CHIP';
 
 export const CLASS_LABEL: Record<DefectClass, string> = {
   WOOD: 'Board stock', DIM: 'Dimensions', FINISH: 'Finish', MECH: 'Mechanical', COUNT: 'Piece count', PACK: 'Packing & label',
@@ -71,6 +72,7 @@ export const CLASS_LABEL: Record<DefectClass, string> = {
   GNSS: 'GNSS', NET: 'Cellular', BATT: 'Battery',
   COAT: 'Coatings', SEAL: 'Sealing (IP67)', SHOCK: 'Shock & vibration', SEC: 'Crypto keys',
   MAGNET: 'Magnets', MOTION: 'Gantry motion', SENSOR: 'Sensors', AI: 'AI',
+  CHIP: 'Silicon (own chips)',
 };
 
 /** Faults inside the electronics: once they are potted, rework rarely saves the set. */
@@ -80,10 +82,10 @@ export const POTTED_CLASSES: readonly DefectClass[] = ['SOLDER', 'COMP', 'ELEC',
 
 export type StationId = string;
 
-export type Area = 'WOOD' | 'PCBA' | 'SMART' | 'TRACK' | 'CASE' | 'MECHA' | 'ASSY' | 'SEAL' | 'ENV' | 'FINAL' | 'PACK';
+export type Area = 'FAB' | 'WOOD' | 'PCBA' | 'SMART' | 'TRACK' | 'CASE' | 'MECHA' | 'ASSY' | 'SEAL' | 'ENV' | 'FINAL' | 'PACK';
 
 export const AREA_LABEL: Record<Area, string> = {
-  WOOD: 'Board shop', PCBA: 'SMT / PCBA', SMART: 'Smart board', TRACK: 'Tracker', CASE: 'Rugged case', MECHA: 'Mechatronics',
+  FAB: 'Wafer fab', WOOD: 'Board shop', PCBA: 'SMT / PCBA', SMART: 'Smart board', TRACK: 'Tracker', CASE: 'Rugged case', MECHA: 'Mechatronics',
   ASSY: 'Assembly', SEAL: 'Sealing', ENV: 'Environmental lab', FINAL: 'Final test', PACK: 'Pack & ship',
 };
 
@@ -133,6 +135,8 @@ export interface Station {
   materials?: readonly MaterialId[];
   /** What it does for the whole line while it is on it (a process step you buy: a dearer set, fewer returns, cuts elsewhere). */
   fx?: ModuleFx;
+  /** For sale only once this station is bought (the wafer fab opens one step at a time). */
+  after?: StationId;
 }
 
 type Defs = [code: string, label: string, cls: DefectClass][];
@@ -163,8 +167,85 @@ const aid = (id: string, name: string, icon: string, area: Area, tier: number, p
   id, name, icon, area, tier, kind: 'aid', does, price: price * TIER_PRICE[tier], baseDefect: 0, defects: [], aids: { stations, mult },
 });
 
+/** A wafer-fab step: optional, opens once the step before it is bought, and makes chips for pick and place. */
+const fab = (id: string, name: string, icon: string, after: string | undefined, price: number, baseDefect: number, does: string, defs: Defs, cost: number, parts: string): Station =>
+  // Before the fab is whole, each step sells its spare output (poly to solar makers, test wafers, foundry time): +1% a set.
+  proc(id, name, icon, 'FAB', 1, baseDefect, does, defs, { price, cost, parts, after, fx: { marginMult: 1.01 } });
+
 /** Every station, in process order. */
 export const STATIONS: readonly Station[] = [
+  // Wafer fab: an optional branch that opens with the first circuit board (the smart LED set). Sand in, chips out to
+  // pick and place. Each step opens the next; with the whole chain on the line the plant has its own silicon (OWN_SILICON).
+  // The eight stages of making a chip, in order: wafer manufacturing, oxidation, photolithography, etching, deposition
+  // and ion implantation, metal wiring, electrical die sorting, packaging. (The fab's price in all is unchanged since
+  // it had 13 stations: the steps it gained on 2026-12-20 took their share from their neighbours.)
+  // 1. Wafer manufacturing: sand melted to pure silicon, pulled into an ingot, sliced thin, polished.
+  fab('POLYSI', 'Sand to polysilicon', '🏖️', undefined, 900, 0.0015,
+    'Melts quartz sand in an arc furnace into liquid silicon, then purifies it to 99.9999999% (nine nines) polysilicon', [
+      ['METAL_CONTAM', 'Metal contamination in the poly', 'CHIP']], 0.3, 'quartz sand, trichlorosilane'),
+  fab('INGOT', 'Czochralski crystal puller', '🔮', 'POLYSI', 1500, 0.0015,
+    'Dips a seed crystal into molten silicon at 1,414 °C and pulls a single-crystal ingot out over two days, turning slowly. A wider ingot means bigger wafers and more chips from each', [
+      ['DISLOCATION', 'Dislocated ingot', 'CHIP']], 0.3, 'crucible, argon'),
+  fab('WAFER', 'Wafer saw & polish', '💿', 'INGOT', 1200, 0.002,
+    'A diamond wire saw slices the ingot into thin wafers about 1 mm thick; lapping and CMP polish away the saw marks until the surface is mirror-flat', [
+      ['WAFER_BOW', 'Bowed wafer', 'CHIP'], ['EDGE_CHIP', 'Chipped wafer edge', 'CHIP']], 0.2, 'diamond wire, slurry'),
+  // 2. Oxidation.
+  fab('OXIDE', 'Oxidation furnace', '🌋', 'WAFER', 1000, 0.0012,
+    'Heat: oxygen or water vapour at 1,000 °C grows an even oxide film (SiO₂) that protects the surface and stops current leaking between circuits', [
+      ['THIN_OXIDE', 'Oxide too thin', 'CHIP']], 0.15, 'furnace energy, oxygen, steam'),
+  // 3. Photolithography: the design on a glass photomask, printed through light onto photoresist, developed, inspected.
+  fab('MASK', 'Photomask shop', '🎞️', 'OXIDE', 900, 0.001,
+    'Writes the computer-designed circuit pattern onto a glass photomask with an electron beam: the negative every wafer is printed from', [
+      ['MASK_DEFECT', 'Defect written into the photomask', 'CHIP']], 0.15, 'quartz mask blanks, pellicles'),
+  fab('RESIST', 'Photoresist coat track', '🌀', 'MASK', 800, 0.0012,
+    'Spins a light-sensitive photoresist layer onto the wafer at 3,000 rpm and soft-bakes it', [
+      ['RESIST_STRIATION', 'Streaky resist', 'CHIP']], 0.25, 'photoresist'),
+  fab('EXPOSE', 'Lithography scanner', '🔦', 'RESIST', 4300, 0.002,
+    'Exposes the wafer surface, like printing a photo from film: deep-UV light through the photomask prints the circuit pattern into the resist, die by die', [
+      ['OVERLAY', 'Overlay error', 'CHIP'], ['DEFOCUS', 'Out-of-focus pattern', 'CHIP']], 0.3, 'laser gas, lens upkeep'),
+  fab('DEVELOP', 'Develop & hard bake', '🧴', 'EXPOSE', 500, 0.0012,
+    'Develops the exposed resist away, leaving the pattern standing, then hard-bakes it', [
+      ['RESIST_SCUM', 'Resist scum left in the pattern', 'CHIP']], 0.15, 'developer'),
+  { ...test('ADI', 'After-develop inspection', '🧐', 'FAB', 1, 600, 'Inspects the developed pattern before it is etched in for good: line width and overlay on every wafer, and a bad one goes back to be re-coated',
+    { CHIP: 0.35 }, [r('Line width', 'nm', 86, 94, 90, 1.4, 1), r('Overlay', 'nm', null, 6, 2.4, 1.1, 1)], 0.003), after: 'DEVELOP' },
+  // 4. Etching: dry (gas and plasma), then wet (liquid chemicals).
+  fab('ETCH', 'Plasma etcher (dry etch)', '⚡', 'ADI', 1700, 0.002,
+    'Dry etching: a gas plasma cuts the pattern straight down into the oxide wherever the resist is gone, so only the circuit pattern remains', [
+      ['UNDER_ETCH', 'Under-etched trench', 'CHIP'], ['MICROLOADING', 'Uneven etch across the wafer', 'CHIP']], 0.25, 'etch gases'),
+  fab('WETETCH', 'Wet etch & strip bench', '🫧', 'ETCH', 600, 0.0012,
+    'Wet etching: baths of liquid chemicals dissolve what the plasma left, strip the used resist and rinse the wafer clean for the next layer', [
+      ['UNDERCUT', 'Undercut pattern edge', 'CHIP']], 0.15, 'acids, solvents, ultra-pure water'),
+  // 5. Deposition and ion implantation (lithography and etching repeat for every layer).
+  fab('DEPO', 'Deposition furnace (CVD)', '🌡️', 'WETETCH', 1600, 0.0012,
+    'Heat again: chemical vapour deposition coats the patterned wafer with ultra-thin insulating films, a few atoms at a time, layer after layer', [
+      ['FILM_PARTICLE', 'Particle in the film', 'CHIP']], 0.2, 'silane, nitride precursors'),
+  fab('IMPLANT', 'Ion implanter', '🎯', 'DEPO', 2800, 0.0015,
+    'Fires impurities (boron and phosphorus ions) into the silicon to make it conduct where the transistors need it, then anneals the damage out', [
+      ['DOSE_OFF', 'Dopant dose off target', 'CHIP']], 0.25, 'dopant gases'),
+  // 6. Metal wiring.
+  fab('METAL', 'Metal wiring', '🧶', 'IMPLANT', 1900, 0.0015,
+    'Deposits thin layers of aluminium, titanium and tungsten along the circuit pattern: the paths the electrical signals take between billions of transistors', [
+      ['VIA_OPEN', 'Open via between layers', 'CHIP'], ['ELECTROMIGRATION', 'Thin wire that will fail in the field', 'CHIP']], 0.3, 'aluminium, titanium, tungsten targets'),
+  // 7. Electrical die sorting.
+  { ...test('EDS', 'Electrical die sorting', '🔬', 'FAB', 1, 1500, 'A prober touches every chip on the wafer, sorts out the defective ones and measures the yield: the share of chips that work',
+    { CHIP: 0.8 }, [r('Die yield', '%', 85, null, 93, 2.5, 0), r('Leakage', 'nA', null, 50, 18, 8, 0)], 0.004), after: 'METAL' },
+  // 8. Packaging: diced, placed on a substrate, wire-bonded, moulded and labelled, final-tested.
+  fab('DIESAW', 'Dicing saw', '🔪', 'EDS', 500, 0.0012,
+    'A diamond blade cuts the finished wafer along its scribe lines into individual chips', [
+      ['DIE_CRACK', 'Cracked die', 'CHIP']], 0.1, 'dicing blades, tape'),
+  fab('ATTACH', 'Die attach', '📍', 'DIESAW', 400, 0.001,
+    'Picks each good chip off the tape and places it on its substrate (a small PCB or lead frame) in a dot of epoxy', [
+      ['DIE_TILT', 'Tilted die', 'CHIP']], 0.15, 'substrates, die-attach epoxy'),
+  fab('BOND', 'Wire bonder', '🪡', 'ATTACH', 600, 0.0015,
+    'Stitches each chip to its substrate with gold wire thinner than a hair, a dozen bonds a second', [
+      ['WIRE_LIFT', 'Lifted bond wire', 'CHIP']], 0.2, 'gold wire'),
+  fab('PACKAGE', 'Moulding & marking', '🧩', 'BOND', 500, 0.0012,
+    'Moulds black epoxy round the chip and its wires, then laser-marks the part number and lot code on top: the label', [
+      ['MOULD_VOID', 'Void in the moulding', 'CHIP']], 0.15, 'mould compound'),
+  { ...test('FT', 'Final test', '✅', 'FAB', 1, 600, 'Tests every packaged chip hot and cold on a handler before it goes to pick and place: the last gate of the fab',
+    { CHIP: 0.6 }, [r('Speed', 'MHz', 96, null, 104, 3, 0), r('Idle current', 'µA', null, 20, 9, 3, 1)], 0.003), after: 'PACKAGE' },
+  { ...aid('FABCLEAN', 'ISO 3 fab cleanroom', '🧑‍🔬', 'FAB', 1, 2500, 'Bunny suits, air showers and laminar flow round the lithography bay: a speck of dust kills a die',
+    ['MASK', 'RESIST', 'EXPOSE', 'DEVELOP', 'ETCH', 'WETETCH', 'DEPO', 'METAL'], 0.6), after: 'RESIST' },
   // Board shop: the classic set's wooden board.
   proc('SOURCE', 'Board stock', '🪵', 'WOOD', 0, 0.012, 'Receive and inspect the board stock: walnut boards, resin, billet or stone', [
     ['WARPED_STOCK', 'Warped stock', 'WOOD'], ['CRACKED_BLANK', 'Cracked blank', 'WOOD']]),
@@ -452,6 +533,26 @@ export const STATIONS: readonly Station[] = [
 
 export const STATION: Record<StationId, Station> = Object.fromEntries(STATIONS.map((s) => [s.id, s]));
 export const STATION_IDS: readonly StationId[] = STATIONS.map((s) => s.id);
+
+/** The fab's steps in process order: the eight stages of chip making (see the stations). */
+export const FAB_CHAIN: readonly StationId[] = [
+  'POLYSI', 'INGOT', 'WAFER', 'OXIDE', 'MASK', 'RESIST', 'EXPOSE', 'DEVELOP', 'ADI', 'ETCH', 'WETETCH', 'DEPO', 'IMPLANT', 'METAL', 'EDS', 'DIESAW', 'ATTACH', 'BOND', 'PACKAGE', 'FT',
+];
+/** The eight stages, each with its stations (the builder and the README show the fab by stage). */
+export const FAB_STAGES: readonly { name: string; stations: readonly StationId[] }[] = [
+  { name: 'Wafer manufacturing', stations: ['POLYSI', 'INGOT', 'WAFER'] },
+  { name: 'Oxidation', stations: ['OXIDE'] },
+  { name: 'Photolithography', stations: ['MASK', 'RESIST', 'EXPOSE', 'DEVELOP', 'ADI'] },
+  { name: 'Etching', stations: ['ETCH', 'WETETCH'] },
+  { name: 'Deposition & ion implantation', stations: ['DEPO', 'IMPLANT'] },
+  { name: 'Metal wiring', stations: ['METAL'] },
+  { name: 'Electrical die sorting (EDS)', stations: ['EDS'] },
+  { name: 'Packaging', stations: ['DIESAW', 'ATTACH', 'BOND', 'PACKAGE', 'FT'] },
+];
+/** Where the fab's chips join the line. */
+export const FAB_FEEDS: StationId = 'PNP';
+/** Own silicon: what a complete wafer fab does for every set (chips at cost: parts −40%, and a set that sells as fabbed in-house: +60%). */
+export const OWN_SILICON = { marginMult: 1.6, partsMult: 0.6 } as const;
 
 /** Stations that can be bought (the rest come with their product). */
 export const SHOP_STATIONS: readonly Station[] = STATIONS.filter((s) => s.price !== undefined);
@@ -890,7 +991,8 @@ export type EventId =
   | 'bulk_deal' | 'rush_order' | 'master_visit' | 'audit_pass'
   | 'trade_route' | 'esd_outbreak' | 'ai_hack' | 'chatbot_sop' | 'vision_drift' | 'cloud_outage' | 'friday_deploy' | 'gpu_rush'
   | 'consultants' | 'crypto_intern' | 'reply_all'
-  | 'viral_clip' | 'ai_scheduler' | 'maintainer_fix' | 'trade_deal' | 'ted_talk';
+  | 'viral_clip' | 'ai_scheduler' | 'maintainer_fix' | 'trade_deal' | 'ted_talk'
+  | 'tipsy_line' | 'hangover';
 
 export interface WeekEventDef {
   id: EventId;
@@ -924,6 +1026,8 @@ export interface WeekEventDef {
   wagesMult?: number;
   /** Only happens to a line that has electronics on it, or test stations. */
   needs?: 'electronics' | 'tests';
+  /** Brought on by the beerbots (their own roll each week, see beerChance), never by the usual draw. */
+  beer?: boolean;
 }
 
 /** The areas where static, firmware and other gremlins of electronics live. */
@@ -959,6 +1063,9 @@ export const EVENTS: readonly WeekEventDef[] = [
   { id: 'ai_scheduler', name: 'The AI scheduler works', icon: '🧠', good: true, weeks: 2, weight: 1, lotMult: 1.15 },
   { id: 'maintainer_fix', name: 'Open-source fix landed', icon: '🧑‍💻', good: true, weeks: 3, weight: 1, testDefects: 0.5, needs: 'tests' },
   { id: 'ted_talk', name: 'Plant manager gave a talk', icon: '🎤', good: true, weeks: 1, weight: 1, marginMult: 1.1, returnMult: 0.8 },
+  // The beerbots' doing: too many rounds on the line.
+  { id: 'tipsy_line', name: 'Tipsy line', icon: '🍻', good: false, weeks: 1, weight: 0, beer: true, allDefects: 1.5 },
+  { id: 'hangover', name: 'Hangover day', icon: '🤕', good: false, weeks: 1, weight: 0, beer: true, lotMult: 0.8, workerMult: 0.8 },
 ];
 
 export const EVENT: Record<EventId, WeekEventDef> = Object.fromEntries(EVENTS.map((e) => [e.id, e])) as Record<EventId, WeekEventDef>;
@@ -996,6 +1103,8 @@ export function eventText(id: EventId, target?: string): string {
     case 'ai_scheduler': return 'The AI planning tool produced a schedule that works. Nobody knows why and nobody is touching it: 15% more sets for 2 weeks.';
     case 'maintainer_fix': return 'A lone unpaid maintainer fixed the bug in your test software at 3 am: tests fail half as many good sets for 3 weeks.';
     case 'ted_talk': return 'The plant manager gave a talk called "What backgammon taught me about B2B SaaS". Somehow it sold sets: +10% per set and returns cost 20% less this week.';
+    case 'tipsy_line': return 'The beerbots poured one round too many: the line is merry and sloppy, every station makes 50% more defects this week.';
+    case 'hangover': return 'Hangover day: a fifth of the crew rang in sick and the rest move slowly. A day lost: 20% fewer sets this week.';
   }
 }
 
@@ -1158,7 +1267,7 @@ export const roleCap = (role: RoleId, stations: number) => Math.min(ROLE[role].m
 
 export type RobotId =
   | 'roomba' | 'agv' | 'cobot' | 'drone' | 'mule' | 'tender'
-  | 'segway' | 'blimp' | 'hexapod' | 'dog' | 'oht' | 'crane' | 'snake' | 'android';
+  | 'segway' | 'blimp' | 'hexapod' | 'dog' | 'oht' | 'crane' | 'snake' | 'android' | 'beerbot';
 
 export interface Robot {
   id: RobotId;
@@ -1176,6 +1285,23 @@ export interface Robot {
   /** What each one does, like a line module's effects (applied once per robot owned). */
   fx?: Pick<Kaizen, 'cut' | 'classDetect' | 'rework'> & { lotMult?: number; partsMult?: number; wageMult?: number; staff?: number; rampMult?: number; shield?: EventId[] };
 }
+
+/** Beerbots: a plant can run this many (HR: one). */
+export const BEER_MAX = 10;
+/** Beerbots that are just a beer with lunch: no risk up to here. */
+export const BEER_SAFE = 2;
+/** Each beerbot past BEER_SAFE adds this to the week's chance of a tipsy week or a hangover day (before the brew and parts). */
+export const BEER_RISK = 0.06;
+/** The week's chance never goes past this. */
+export const BEER_CAP = 0.8;
+
+/** What the beerbots pour: bought up a tier at a time. overtime: sets a week each beerbot adds; risk: factor on the chance. */
+export const BREWS: readonly { tier: number; name: string; icon: string; overtime: number; wage: number; risk: number; price: number; text: string }[] = [
+  { tier: 1, name: 'Questionable lager', icon: '🍺', overtime: 0.03, wage: 0.01, risk: 1, price: 0, text: 'Comes out of the keg the colour of weak tea. Nobody asks what is in it.' },
+  { tier: 2, name: 'Garage IPA', icon: '🍻', overtime: 0.045, wage: 0.012, risk: 1.3, price: 2500, text: 'Hoppy, cloudy and 7%. The crew stays later and gets louder.' },
+  { tier: 3, name: 'Mystery moonshine', icon: '🥃', overtime: 0.07, wage: 0.015, risk: 1.9, price: 8000, text: 'Distilled in the boiler room. Double shifts, double the hangovers.' },
+  { tier: 4, name: 'Neuro-ale synthesiser', icon: '🧪', overtime: 0.06, wage: 0.015, risk: 0.45, price: 30000, text: 'Prints a drink that tastes like beer and wears off when the shift whistle blows. Mostly.' },
+];
 
 export const ROBOTS: readonly Robot[] = [
   { id: 'roomba', name: 'Floor-cleaning robot', icon: '🧹', cost: 350, growth: 1.5, upkeep: 2, max: 6, tier: 0,
@@ -1207,7 +1333,11 @@ export const ROBOTS: readonly Robot[] = [
     text: 'Twelve joints that curl round corners into the sealed cases: case and sealing defects −5% each.', fx: { cut: [{ areas: ['CASE', 'SEAL'], mult: 0.95 }] } },
   { id: 'android', name: 'Android line hand', icon: '🦿', cost: 40000, growth: 1.9, upkeep: 20, max: 6, tier: 3,
     text: 'Walks to any station and works it like an operator: the line needs one operator fewer each. It charges overnight on the wage budget: wages +1% each.', fx: { staff: -1, wageMult: 1.01 } },
+  // No fx: what it does depends on the brew, how many there are, and HR (sim.ts beerOf).
+  { id: 'beerbot', name: 'Beerbot', icon: '🍺', cost: 450, growth: 1.3, upkeep: 3, max: BEER_MAX, tier: 0,
+    text: 'A floor-cleaning robot with a keg strapped on, doing laps of the line with something it calls beer. Each one keeps the crew on after the shift: overtime, more sets a week, overtime pay. Past two, the line gets merry: each week a chance of a tipsy week (more defects) or a hangover day (a day lost). HR allows one.' },
 ];
+
 
 export const ROBOT: Record<RobotId, Robot> = Object.fromEntries(ROBOTS.map((r) => [r.id, r])) as Record<RobotId, Robot>;
 export type Fleet = Partial<Record<RobotId, number>>;

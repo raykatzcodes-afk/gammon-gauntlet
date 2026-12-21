@@ -25,6 +25,7 @@
 // the workshops' Mk (automation) and whether the line has the staff it needs.
 
 import {
+  FAB_CHAIN, FAB_FEEDS, OWN_SILICON, BEER_CAP, BEER_MAX, BEER_RISK, BEER_SAFE, BREWS,
   BASE, basePrice, CREW, ELECTRONICS_AREAS, EVENT, EVENT_CHANCE, EVENTS, GIGA, KAIZEN, KAIZEN_EVERY, KAIZENS, LOOKBACK_LOTS, MATERIAL, MATERIALS, MK_DEFECTS, MK_THROUGHPUT,
   OPTION, OPTIONS, POTTED_CLASSES, PRODUCT, ROBOTS, ROLES, SERVICE, SLOTS, TIER_PRICE, WORK_DAYS, STAFF, STANDARD, STATION, UPGRADES, WORKSHOPS, routeFor,
   type Boss, type Crew, type DefectClass, type EventId, type Fleet, type Giga, type GigaId, type KaizenId, type Levels, type Material, type MaterialId, type Mk, type OptionId, type PartOption, type Product, type ProductId, type SlotId, type Spec,
@@ -70,6 +71,8 @@ export interface Plant {
   tune?: Partial<Record<StationId, string>>;
   /** The boss (content.ts BOSS_LEVELS): Auto-restart for the runs it has left. Stays when the plant shuts down. */
   boss?: Boss;
+  /** The beerbots' brew, BREWS tier (missing = 1). */
+  brew?: number;
 }
 
 /** A copy of a part the plant owns. */
@@ -90,7 +93,21 @@ function copyPlant(p: Plant): Plant {
     parts: p.parts ? p.parts.map((x) => ({ ...x })) : undefined, slots: p.slots,
     rivals: p.rivals ? [...p.rivals] : undefined, chosen: p.chosen ? { ...p.chosen } : undefined, tune: p.tune ? { ...p.tune } : undefined,
     boss: p.boss ? { ...p.boss } : undefined,
+    brew: p.brew,
   };
+}
+
+/**
+ * The beerbots: how many the plant has, how many pour (HR allows one), the brew, and the week's chance that the line
+ * has had too much (a tipsy week or a hangover day). Parts with beerRisk change the chance.
+ */
+export function beerOf(plant: Plant, route?: readonly Station[]): { bots: number; poured: number; brew: (typeof BREWS)[number]; chance: number } {
+  const bots = plant.robots?.beerbot ?? 0;
+  const poured = Math.min(bots, (plant.crew?.hr ?? 0) > 0 ? 1 : BEER_MAX);
+  const brew = BREWS[Math.min(BREWS.length, Math.max(1, plant.brew ?? 1)) - 1];
+  const over = Math.max(0, poured - BEER_SAFE);
+  const parts = over > 0 ? moduleFx(plant, route).reduce((p, x) => p * (x.beerRisk ?? 1), 1) : 1;
+  return { bots, poured, brew, chance: Math.min(BEER_CAP, over * BEER_RISK * brew.risk * parts) };
 }
 
 const gigasOf = (plant: Plant): Giga[] => (plant.giga ?? []).map((g) => GIGA[g]);
@@ -197,7 +214,14 @@ export function stationMods(plant: Plant, route: readonly Station[]): StationMod
     const t = plant.tune?.[st.id];
     tuneFx(st, t).forEach((fx, i) => out.push({ at: st.id, src: 'tune', id: `${st.id}:${i + 1}${t![i]}`, fx }));
   }
+  if (ownSilicon(route)) out.push({ at: FAB_FEEDS, src: 'station', id: 'OWN_SILICON', fx: OWN_SILICON });
   return out;
+}
+
+/** The whole wafer fab stands on this route: the plant makes its own chips. */
+export function ownSilicon(route: readonly Station[]): boolean {
+  const on = new Set(route.map((s) => s.id));
+  return on.has(FAB_FEEDS) && FAB_CHAIN.every((id) => on.has(id));
 }
 
 /** The line-wide effects of the working parts and their combos, and of every robot that has some (once per robot owned). */
@@ -268,6 +292,56 @@ export interface CostLine {
   station: StationId | null;
   name: string;
   cost: number;
+  /** Its list price, before events, giga projects, parts and robots move it (costReasons names them). */
+  list: number;
+  /** The build-spec option it is, when it is one. */
+  pick?: string;
+}
+
+/** The board stock's key in costReasons (it has no station). */
+export const STOCK_KEY = 'STOCK';
+
+/**
+ * What moves each part of a set off its list price this week, by name: events, giga projects, the parts, rivals and
+ * robots on the line. Keyed by the station that uses the part (STOCK_KEY for the board stock). Kept out of lineFor,
+ * which the shop's searches call thousands of times: only the bill of materials asks for the names.
+ */
+export function costReasons(plant: Plant, week: Week = NORMAL_WEEK): Map<string, string[]> {
+  const route = routeFor(plant.product, plant.installed, week.material);
+  const { working, combos, mods } = partsOn(plant, route);
+  const bots = plant.robots ?? {};
+  const evs = week.events.map((e) => ({ ...e, def: EVENT[e.id] }));
+  const gigas = gigasOf(plant);
+  const moves = (mult: number | undefined) => mult !== undefined && Math.abs(mult - 1) > 1e-9;
+  const all = evs.filter((e) => moves(e.def.allCostMult)).map((e) => e.def.name);
+  const line = [
+    ...working.filter((p) => moves(p.fx.partsMult)).map((p) => p.module.name),
+    ...combos.filter((c) => moves(c.fx.partsMult)).map((c) => c.name),
+    ...mods
+      .filter((md) => moves(md.fx.partsMult))
+      .map((md) => (md.id === 'OWN_SILICON' ? 'Own silicon (wafer fab)' : md.src === 'rival' ? (RIVAL[md.id as RivalId]?.name ?? md.id) : `${STATION[md.at]?.name ?? md.at} upgrade`)),
+    ...ROBOTS.filter((rb) => moves(rb.fx?.partsMult) && (bots[rb.id] ?? 0) > 0).map((rb) => rb.name),
+    ...((bots.mule ?? 0) > 0 ? ['Parts-delivery robots'] : []),
+  ];
+  // Parts and upgrade paths on a station that change its own parts bill.
+  const local = new Set<string>();
+  for (const p of [...working, ...mods]) if (p.at !== PLANT_ROW && moves(p.fx.partsCost)) local.add(p.at);
+  const out = new Map<string, string[]>();
+  out.set(STOCK_KEY, [
+    ...all,
+    ...evs.filter((e) => e.material === week.material && moves(e.def.costMult)).map((e) => e.def.name),
+    ...gigas.filter((g) => g.stockCut?.material === week.material && moves(g.stockCut.mult)).map((g) => g.name),
+  ]);
+  for (const s of route) {
+    out.set(s.id, [
+      ...all,
+      ...evs.filter((e) => e.def.target === 'part' && e.station === s.id && moves(e.def.costMult)).map((e) => e.def.name),
+      ...gigas.filter((g) => g.partCut && (g.partCut.all || g.partCut.stations?.includes(s.id)) && moves(g.partCut.mult)).map((g) => g.name),
+      ...line,
+      ...(local.has(s.id) ? ['Parts on this station'] : []),
+    ]);
+  }
+  return out;
 }
 
 /**
@@ -321,6 +395,8 @@ export interface Line {
   stationDetect: Record<StationId, number>;
   /** Added to a test station's catch chance for single classes, even ones it did not test (its metrology parts). */
   stationClass: Record<StationId, Partial<Record<DefectClass, number>>>;
+  /** Beerbots: owned, pouring (HR allows one), the brew's tier, and next week's chance of a tipsy week or a hangover day. */
+  beer: { bots: number; poured: number; brew: number; chance: number };
   /** Weeks of wear taken off a station by servicing it (see FactoryRun.service). */
   serviced?: Partial<Record<StationId, number>>;
   /** Where this week's sets per week come from, as factors on the base lot. */
@@ -393,7 +469,9 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
   // A manager with nobody to manage adds nothing.
   const managers = Math.min(n(crew.manager), Math.floor(onSite / CREW.managerSpan));
   const managerGain = 1 + CREW.managerGain * Math.log2(1 + managers);
-  const botThroughput = 1 + 0.03 * n(bots.agv);
+  // Beerbots keep the crew on after the shift: overtime makes sets, and costs overtime pay.
+  const beer = beerOf(plant, route);
+  const botThroughput = (1 + 0.03 * n(bots.agv)) * (1 + beer.brew.overtime * beer.poured);
   const processCut = CREW.engineerDefects ** n(crew.engineer) * 0.97 ** n(bots.tender);
   const dustCut = 0.95 ** n(bots.roomba);
 
@@ -442,22 +520,27 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
     allCost *
     evs.reduce((p, e) => p * (e.material === week.material ? (e.def.costMult ?? 1) : 1), 1) *
     gigaProd(plant, (g) => (g.stockCut?.material === week.material ? g.stockCut.mult : undefined));
-  const costs: CostLine[] = [{ station: null, name: `${material.name} stock`, cost: material.cost * stockMult }];
+  const costs: CostLine[] = [{ station: null, name: `${material.name} stock`, cost: material.cost * stockMult, list: material.cost }];
+  // The same for every station: worked out once, multiplied in the same order as before.
+  const muleCut = 0.98 ** n(bots.mule);
+  const linePartsMult = fxp((x) => x.partsMult);
+  const partEvents = evs.filter((e) => e.def.target === 'part' && e.def.costMult !== undefined);
+  const partGigas = gigasOf(plant).filter((g) => g.partCut);
   for (const s of route) {
     const pick = pickAt.get(s.id);
     const base = pick ? pick.cost : s.cost;
     if (!base) continue;
     const mult =
       allCost *
-      evs.reduce((p, e) => p * (e.def.target === 'part' && e.station === s.id ? (e.def.costMult ?? 1) : 1), 1) *
-      gigaProd(plant, (g) => (g.partCut && (g.partCut.all || g.partCut.stations?.includes(s.id)) ? g.partCut.mult : undefined)) *
-      0.98 ** n(bots.mule) *
-      fxp((x) => x.partsMult) *
+      partEvents.reduce((p, e) => p * (e.station === s.id ? e.def.costMult! : 1), 1) *
+      partGigas.reduce((p, g) => p * (g.partCut!.all || g.partCut!.stations?.includes(s.id) ? g.partCut!.mult : 1), 1) *
+      muleCut *
+      linePartsMult *
       (localParts[s.id] ?? 1);
-    costs.push({ station: s.id, name: pick ? `${pick.name} (${SLOTS.find((sl) => sl.id === pick.slot)!.name.toLowerCase()})` : (s.parts ?? s.name), cost: base * mult });
+    costs.push({ station: s.id, name: pick ? `${pick.name} (${SLOTS.find((sl) => sl.id === pick.slot)!.name.toLowerCase()})` : (s.parts ?? s.name), cost: base * mult, list: base, ...(pick ? { pick: pick.id } : {}) });
   }
   costs.sort((a, b) => b.cost - a.cost);
-  const wageScale = (1 + product.tier / 2) * gigaProd(plant, (g) => g.wageMult) * evProd((d) => d.wagesMult) * fxp((x) => x.wageMult);
+  const wageScale = (1 + product.tier / 2) * gigaProd(plant, (g) => g.wageMult) * evProd((d) => d.wagesMult) * fxp((x) => x.wageMult) * (1 + beer.brew.wage * beer.poured);
   const payroll = {
     operators: Math.round(workers * STAFF.wage * wageScale),
     crew: Math.round(ROLES.reduce((sum, r) => sum + n(crew[r.id]) * r.wage, 0) * wageScale),
@@ -513,6 +596,7 @@ export function lineFor(plant: Plant, kaizens: readonly KaizenId[], week: Week =
     wear,
     stationDetect,
     stationClass,
+    beer: { bots: beer.bots, poured: beer.poured, brew: beer.brew.tier, chance: beer.chance },
     throughput: {
       base: BASE.lotSize + lv('lean') + sum((k) => k.lotSize),
       material: material.throughput * specThroughput,
@@ -761,7 +845,8 @@ export class FactoryRun {
    * effect from the next week.
    */
   refit(plant: Plant): void {
-    this.plant = { ...copyPlant(plant), product: this.plant.product, giga: this.plant.giga };
+    // A product switched mid-run is on the line from the next week (F-052); giga projects stay as the run began.
+    this.plant = { ...copyPlant(plant), giga: this.plant.giga };
     this.worthCache.clear();
     if (!canUse(this.plant, this.current)) this.current = this.bestMaterial();
     for (const sl of SLOTS) if (!canUseOption(this.plant, this.optionOf(sl.id))) delete this.spec[sl.id];
@@ -1005,6 +1090,18 @@ export class FactoryRun {
   private nextWeek(route: readonly Station[]): ActiveEvent | null {
     this.going = this.going.map((e) => ({ ...e, weeksLeft: e.weeksLeft - 1 })).filter((e) => e.weeksLeft > 0);
     this.lineCache = null;
+    // The beerbots' own roll, before the usual one (and only with more of them than is safe: no roll, no change to a run).
+    const beer = beerOf(this.plant, route);
+    if (beer.chance > 0 && !this.going.some((e) => EVENT[e.id].beer)) {
+      if (this.rng() < beer.chance) {
+        const e: ActiveEvent = { id: this.rng() < 0.5 ? 'tipsy_line' : 'hangover', weeksLeft: 1 };
+        // A part that shields the line from it (a breathalyser turnstile) turns it away at the door.
+        if (!moduleFx(this.plant, route).some((x) => x.shield?.includes(e.id))) {
+          this.going.push(e);
+          return e;
+        }
+      }
+    }
     if (this.rng() >= EVENT_CHANCE) return null;
     const usable = MATERIALS.filter((m) => canUse(this.plant, m.id)).map((m) => m.id);
     const process = route.filter((s) => s.kind === 'process');
@@ -1013,7 +1110,7 @@ export class FactoryRun {
     // Some line modules keep an event from starting at all (a firewall, a UPS...).
     const shielded = new Set(moduleFx(this.plant, route).flatMap((x) => x.shield ?? []));
     const choices = EVENTS.filter((d) => {
-      if (this.going.some((e) => e.id === d.id)) return false;
+      if (d.beer || this.going.some((e) => e.id === d.id)) return false;
       if (shielded.has(d.id)) return false;
       // A supplier only goes down when there is something to switch to.
       if (d.blocksMaterial) return usable.length >= 2;

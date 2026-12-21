@@ -110,9 +110,13 @@ bottom of the screen.
 
 ![Figure 3, the parts bin: parts and power budget, ten categories, filters by effect, the S1F1 heartbeat part with its gains and costs, the SECS/GEM host it needs, where it can go, and its week before and after](docs/screens/parts.png)
 
-Under the line there is a **workbench** with six tabs that never move or change size: the weekly report, **Build
-the line**, the stations live, the shop, the build spec and the test bench. Between runs the same builder sits in
-the **🏭 Build the line** tab.
+Under the line there is a **workbench** with five tabs that never move: **Build the line** (lit yellow: it is where
+improving the line starts), **Live stations & tester** (what a run opens on: the test readings and the run's upgrade
+cards over every station), the shop, **📦 Product & build spec** (the products, with the build spec under them) and
+the weekly report (its tab blinks when an upgrade card has to be picked; it never opens by itself). On a wide window the 3D line and the
+workbench stand side by side and the workbench is as tall as the window. Products can be unlocked and switched mid-run: the new product is on
+the line from the next week (the run's header, "Building ▾", opens the tab too). Between runs the same builder sits
+in the **🏭 Build the line** tab.
 
 - **The line** is a strip of every place a station can stand on your product, in process order. Stations you
   have are solid; the ones you could add are dashed **sockets** with their price (TEST, AID or an extra STEP). The
@@ -140,6 +144,34 @@ the **🏭 Build the line** tab.
   runs, by its tier.
 - During a run a station you place stands on the 3D line at once; the sets go through it from next week. The
   operators and robots on the 3D line walk to the stations they work; **Hide staff** clears them away.
+
+### The wafer fab: make your own chips
+
+Once you build the **Smart LED set** (the first product with a circuit board), the line builder offers an optional
+**wafer fab**: twenty stations that turn sand into the chips pick and place puts on the board, through the eight
+stages a real fab works in:
+
+| Stage | Stations | What happens |
+|---|---|---|
+| 1. Wafer manufacturing | 🏖️ Sand to polysilicon · 🔮 Czochralski crystal puller · 💿 Wafer saw & polish | Sand is melted into nine-nines pure silicon, pulled into a single-crystal ingot, sliced into thin wafers and polished mirror-flat |
+| 2. Oxidation | 🌋 Oxidation furnace | Oxygen or water vapour grows an oxide film that protects the surface and stops current leaking between circuits |
+| 3. Photolithography | 🎞️ Photomask shop · 🌀 Photoresist coat track · 🔦 Lithography scanner · 🧴 Develop & hard bake · 🧐 After-develop inspection (a test) | The circuit design is written on a glass photomask, printed through light onto photoresist, developed and inspected |
+| 4. Etching | ⚡ Plasma etcher (dry etch) · 🫧 Wet etch & strip bench | Gas plasma, then liquid chemicals, remove what is not pattern |
+| 5. Deposition & ion implantation | 🌡️ Deposition furnace (CVD) · 🎯 Ion implanter | Ultra-thin insulating films are laid down; impurities fired in make the silicon conduct |
+| 6. Metal wiring | 🧶 Metal wiring | Thin layers of aluminium, titanium and tungsten carry the signals |
+| 7. Electrical die sorting | 🔬 Electrical die sorting (a test) | Every chip on the wafer is probed; the defective ones are sorted out and the yield is measured |
+| 8. Packaging | 🔪 Dicing saw · 📍 Die attach · 🪡 Wire bonder · 🧩 Moulding & marking · ✅ Final test (a test) | The wafer is diced, each chip placed on a substrate, wire-bonded, moulded, labelled and final-tested |
+
+- **One step at a time:** each station opens once the one before it is bought. An ISO 3 fab cleanroom (an aid)
+  opens with the resist track.
+- **A tree, not a line:** in 3D the fab is a branch behind the plant, its wafers riding its stations, and an
+  overhead hoist rail carries the chips down to pick and place.
+- **Is it worth it?** Each step on its own sells spare output (+1% a set). With all twenty on the line the plant
+  has **its own silicon**: every set sells for 60% more and its parts cost 40% less. On a bare smart line that pays
+  back the fab's $73,200 in under 90 weeks (about 78), on the tracked set in under 50 (about 40), and faster with more sets a week.
+- **The catch:** four more operators, and every fab step can spoil a chip (a new fault class, *Silicon*) that only
+  the fab's own three tests catch before it reaches the board: after-develop inspection, die sorting (the big one)
+  and final test.
 
 ### What happens to a set
 
@@ -226,8 +258,8 @@ Phones (and any window up to 700 px wide, or a phone held sideways) get a one-co
 | **Tools & machines** | Each step's machine has three tiers: more sets, fewer defects, fewer people, new options |
 | **Plant improvements** | 13 improvements, 5 levels each, that last from run to run |
 | **Board materials**, **Parts & finishes** | The build spec: what a set costs to make, what it sells for, how hard it is to build |
-| **Staff**, **Robots** | A short-handed line makes fewer sets and more defects. 14 robots walk, roll, fly or ride a rail on the 3D line: floor cleaners, a robot dog, a hexapod inspector, drones, a blimp, overhead hoists, a gantry crane, cobot and snake arms, androids |
-| **🧩 Parts** (Build the line, the bin's Parts drawer) | Modifiers you fit onto stations. A station has a socket (a test two, a machine one per Mk), and a part changes that station: carbide bits cut the CNC's defects and raise its parts bill, a guard band makes a test catch more and fail more good sets, metrology teaches a test a class it did not catch, a refurbished copy wears its station faster. Plant-wide parts go in the **plant row** at the end of the belt: an ERP needs an MES under it, an MES a SECS/GEM host; big tools draw ⚡, and over the plant's supply the line browns out. 185 parts in 10 categories (tooling, patterning, etch & finish, metrology, test & probe, automation, quality systems, ERP · MES · SECS/GEM, facilities, experimental) unlock a few at a time. Each copy comes with a trait (refurbished, overclocked, calibrated, haunted...), and parts that belong together make **combos** (metrology right after a tooled step closes the loop; host + MES + ERP is the full stack). The line carries 3 parts to begin with and up to 25. The inspector shows a part's week with and without it, and a station what it brings to the line by week 10 |
+| **Staff**, **Robots** | A short-handed line makes fewer sets and more defects. 15 robots walk, roll, fly or ride a rail on the 3D line: floor cleaners, a robot dog, a hexapod inspector, drones, a blimp, overhead hoists, a gantry crane, cobot and snake arms, androids, and the **🍺 beerbot**: up to 10 (an HR manager allows one) keep the crew on for overtime, +3% sets a week each and overtime pay. Past two, each week has a chance of a 🍻 tipsy week (+50% defects) or a 🤕 hangover day (a day lost), 6% for each beerbot over two. The brew goes up a tier at a time (questionable lager, garage IPA, mystery moonshine, a neuro-ale synthesiser), trading overtime against risk, and four parts change the odds (a hydration station, a breathalyser turnstile, a pub-quiz league, hangover nanobots) |
+| **🧩 Parts** (Build the line, the bin's Parts drawer) | Modifiers you fit onto stations. A station has a socket (a test two, a machine one per Mk), and a part changes that station: carbide bits cut the CNC's defects and raise its parts bill, a guard band makes a test catch more and fail more good sets, metrology teaches a test a class it did not catch, a refurbished copy wears its station faster. Plant-wide parts go in the **plant row** at the end of the belt: an ERP needs an MES under it, an MES a SECS/GEM host; big tools draw ⚡, and over the plant's supply the line browns out. 189 parts in 10 categories (tooling, patterning, etch & finish, metrology, test & probe, automation, quality systems, ERP · MES · SECS/GEM, facilities, experimental) unlock a few at a time. Each copy comes with a trait (refurbished, overclocked, calibrated, haunted...), and parts that belong together make **combos** (metrology right after a tooled step closes the loop; host + MES + ERP is the full stack). The line carries 3 parts to begin with and up to 25. The inspector shows a part's week with and without it, and a station what it brings to the line by week 10 |
 | **Giga projects** (between runs only) | Big permanent projects: own sawmill, second shift, clean room, lights-out factory |
 
 Between runs you can also tool up for the next **product**: classic hardwood, then smart LED, tracked travel,
@@ -240,7 +272,7 @@ mil-spec sealed and autonomous magnetic. Each is harder to make and worth more.
 - **Put a test right after the step that makes the fault.** Rework is easy there, and rarely works on an
   electronics fault once the set has been potted.
 - **Tests can fail a good set.** Such a set usually passes its retest; it is the price of testing.
-- **Stations wear.** Hover or tap a station on the 3D line, or open **Stations live**, for its health; **Service**
+- **Stations wear.** Hover or tap a station on the 3D line, or open **Live stations & tester**, for its health; **Service**
   takes off half its wear, **Repair** ends a breakdown at once. A worn or broken station glows amber or red.
 - **Events** start in about half the weeks and last 1-4 weeks. The outside world: a trade route shut by a ship
   wedged in a canal, tariffs, a supplier down, an AI startup buying up your parts, a cloud outage. Your own
@@ -261,6 +293,29 @@ mil-spec sealed and autonomous magnetic. Each is harder to make and worth more.
   a **Get ... →** link that opens the part to buy or fit. Before one has unlocked, it says when the first one does.
 - **A choice locked behind a machine** (🔧 in the build spec, or a red machine chip in the shop) takes you to that
   machine in the line builder, with its upgrade lit and what the next Mk unlocks.
+- **Weeks survived is the score.** A lit box at the top of the 3D factory keeps the count, with a bar filling toward
+  your record (then toward the next rank: small shop at 5 weeks, proper works at 10, going concern at 15... immortal line
+  at 100). The week the record falls, a new rank and round milestones get a cheer over the line. When the run ends
+  the number counts up, big, with how it stands: a new record, "so close: 1 week short", its place among your last
+  runs in a small chart, and the number to beat next time. It is first on the report card too, and beside Go.
+- **The grade is stamped on the report card.** The inspector hovers first ("Inspecting...", longer for a better run,
+  with the bonus line out of focus so nothing gives it away), then a rubber stamp slams down, the card is knocked,
+  sparks fly and it sounds like what it is. Above the game's S the stamp has ratings of its own: **S+** from 90,
+  **S++** from 95 (it lands twice) and **GOD** from 99 (three times, in every colour). The grade that sets the bonus
+  and goes to the MES is still D to S.
+- **Your tab stays yours.** Nothing switches the workbench's tab for you. When an upgrade card has to be picked the
+  line waits and the Weekly report tab blinks; with auto-continue on, one of the cards is picked at random.
+- **The floor terminal** (the bar at the bottom) opens the run the way a host does (HSMS select, S1F13, S2F41 START),
+  and after every week adds a digest: the S6F11 lot report, quality against the limits, the stations that cost the
+  most, costs, staff, alarms (S5F1) and the beerbots' odds. Its title bar shows where the run stands. Drag its top
+  edge or press **⤢ size** to make it taller. It also takes typed commands, and runs none of them: each gets a
+  developer's excuse (try `help`, `sudo`, `git push`, `rm -rf /`).
+- **A greyed-out button is a shortcut.** When what it waits for can be got somewhere, the button stays grey (dashed,
+  with a 🔒 and an arrow) and a click goes there: a part with no socket on the line lists the stations it fits and
+  goes to the one you pick in the line builder; a wafer-fab step goes to the step before it; an improvement capped by
+  its machine goes to the machine; anything of a later product goes to that product in Products; a brew goes to the
+  beerbot. When there is nowhere to go (more runs to finish, HR's one beerbot) it says why. Buttons that only lack
+  money say how much is missing.
 - **Upgrade cards show their effects as chips**, green for what you gain and red for what it costs. Cards
   marked ⚖️ Trade-off give with one hand and take with the other (an AI copilot: +3 sets a week, all defects +15%).
 - **A few shop items are on sale** after each run (a dot marks the tab).
@@ -298,7 +353,7 @@ The factory builds one of five products a run, each harder to make and worth mor
   paths each** (Speed or Precision, Automate or Lean, Overdrive or Craft for a machine; Sensitive or Forgiving,
   Stronger or Leaner for a test...). A test or aid of a higher tier with work on a lower product opens there after
   3, 6, 10 or 15 finished runs.
-- **Parts** (`src/factory/modules.ts`) are modifiers fitted to stations: **185** in 10 categories, from carbide bits
+- **Parts** (`src/factory/modules.ts`) are modifiers fitted to stations: **189** in 10 categories, from carbide bits
   to an ERP, an MES and SECS/GEM hosts, up to experimental ones. A test has two sockets, a machine one per Mk, and
   the **plant row** at the end of the line has 8 for plant-wide parts. The line carries 3 parts at first and can be
   extended to 25. Each copy comes with a trait (standard, or one of 9 others: refurbished, overclocked, calibrated, haunted...), parts that belong
@@ -323,6 +378,11 @@ The factory builds one of five products a run, each harder to make and worth mor
   finish, checkers, dice, hardware and lining** (28 options). Each choice has a part cost, a price, an effect on
   sets a week and on defects, and the **tools** it needs. The parts used at every station add up to the **cost of
   a set**, paid for every set started.
+- The build spec's **📑 Bill of materials** opens to every part of a set: the station that uses it, where it comes
+  from (bought in, a build-spec pick, fab consumables, or chips from your own wafer fab), its price this week against
+  list and what moved it (a shut trade route, a trade deal, giga projects, parts, robots, own silicon), its share of
+  a set, a week's spend, and the defects made at its station this run. The MES keeps it every week (`lot_bom`), and
+  the dashboard's Parts page shows where the parts money went.
 - Every step has a **machine with three tiers** (24 ladders, 72 machines: kilns, presses, mills, printers, dice
   mills, kitting, SMT lines...). A higher Mk makes more sets, fewer defects, needs fewer people and unlocks
   materials and options. The line needs **staff** (wages every week; short-handed lines make fewer sets and more

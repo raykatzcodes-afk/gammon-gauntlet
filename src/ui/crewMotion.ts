@@ -201,16 +201,16 @@ export type RobotMode = 'ground' | 'fly' | 'rail' | 'fixed';
 
 export const ROBOT_MODE: Record<RobotKind, RobotMode> = {
   roomba: 'ground', mule: 'ground', agv: 'ground', segway: 'ground', dog: 'ground', hexapod: 'ground', android: 'ground',
-  drone: 'fly', blimp: 'fly', oht: 'rail', crane: 'rail', cobot: 'fixed', tender: 'fixed', snake: 'fixed',
+  drone: 'fly', blimp: 'fly', oht: 'rail', crane: 'rail', cobot: 'fixed', tender: 'fixed', snake: 'fixed', beerbot: 'ground',
 };
 
 /** Robots that circle the machine they are at instead of standing at it. */
-export const ORBITS: ReadonlySet<RobotKind> = new Set(['roomba', 'dog', 'hexapod']);
+export const ORBITS: ReadonlySet<RobotKind> = new Set(['roomba', 'dog', 'hexapod', 'beerbot']);
 
 /** How long a robot of each kind stays at one station before it goes to the next, in ms. */
 const DWELL: Record<RobotKind, number> = {
   roomba: 7000, mule: 3200, agv: 2600, segway: 2400, dog: 5200, hexapod: 6400, android: 1100, drone: 2200, blimp: 9000,
-  oht: 1800, crane: 2600, cobot: Infinity, tender: Infinity, snake: Infinity,
+  oht: 1800, crane: 2600, cobot: Infinity, tender: Infinity, snake: Infinity, beerbot: 4200,
 };
 
 export interface RobotOnFloor {
@@ -265,7 +265,7 @@ export function robotsOnFloor(route: readonly Station[], fleet: Fleet, busy: Rea
       const doing: Record<RobotKind, string> = {
         roomba: 'cleaning round', mule: 'delivering kits to', agv: 'moving work at', segway: 'rushing parts to', dog: 'patrolling round',
         hexapod: 'inspecting', android: 'working', drone: 'filming', blimp: 'watching over', oht: 'loading', crane: 'lifting at',
-        cobot: 'working', tender: 'tending', snake: 'reaching into',
+        cobot: 'working', tender: 'tending', snake: 'reaching into', beerbot: 'pouring a round at',
       };
       out.push({ key: `${kind}-${k}`, kind, n: k, at, mode, busy: follows ? busy.has(at) : true, label: `${name}: ${doing[kind]} ${route[at].name}` });
     }
