@@ -12,7 +12,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { stationUnder } from './stagePick.ts';
 import { FAB_FEEDS, type Area, type MaterialId, type Station } from '../factory/content.ts';
-import type { LotResult, SetResult } from '../factory/sim.ts';
+import type { LotResult, Plant, SetResult } from '../factory/sim.ts';
 import { soundOn, useSound } from './sound.ts';
 import { hasWebGL } from './webgl.ts';
 import { columnStage, phoneCols, SET_STAGES, slotsAlong, stageHeight, stagesAlong, treeLayout } from './stageSize.ts';
@@ -24,7 +24,17 @@ import {
 } from './crewMotion.ts';
 import { animate, makeRobot, ROBOT_SPEED, type RobotModel } from './robots3d.ts';
 import { makeFigure, pose, type Figure } from './figures3d.ts';
-import { DAY_NAMES } from '../factory/content.ts';
+import { DAY_NAMES, OPTION, SLOTS, STANDARD, type Spec } from '../factory/content.ts';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { bedOf, buildGiga, buildMachine, MACHINE_SCALE, NO_LOOK, OPTION_BURST, OPTION_COLOURS, upgradeHosts, type Kit, type PlantLook } from './machines/index.ts';
+import { signPaint } from './machines/rig.ts';
+import { Particles } from './machines/particles.ts';
+import { Glory, celebration, type GloryView } from './glory3d.ts';
+import { glory } from '../factory/glory.ts';
+import { lookOf } from './plantLook.ts';
+import { loadDetail, otherDetail, storeDetail, type Detail } from './detail.ts';
+
+export type { PlantLook } from './machines/index.ts';
 
 /** The band a phone's stage gets above the line for the servicers' day (styles.css: .stage3d.narrow.crew). */
 const PHONE_CREW_PX = 46;
@@ -40,6 +50,8 @@ export interface StageState {
   beat: number;
   /** How long the sim waits between clock updates, so motion can be drawn smoothly between them. */
   tickMs: number;
+  /** The machine gallery: every machine runs at full speed and works every second or so, with no week on the line. */
+  showcase?: boolean;
 }
 
 const DX = 1.7;
@@ -94,6 +106,7 @@ const GEO = {
   checker: new THREE.CylinderGeometry(0.045, 0.045, 0.03, 14),
   hinge: new THREE.CylinderGeometry(0.022, 0.022, 0.1, 8),
   latch: new THREE.BoxGeometry(0.03, 0.06, 0.1),
+  die: new THREE.BoxGeometry(0.05, 0.05, 0.05),
   closed: new THREE.BoxGeometry(0.38, 0.24, 0.5),
   seam: new THREE.BoxGeometry(0.385, 0.012, 0.505),
   handle: new THREE.BoxGeometry(0.03, 0.03, 0.16),
@@ -104,14 +117,14 @@ const GEO = {
 };
 
 /** The playing field as a picture: the 24 points, carved only, then painted, then with the lining in. */
-function fieldTexture(material: MaterialId, mode: 'carved' | 'painted' | 'lined'): THREE.CanvasTexture {
+function fieldTexture(material: MaterialId, mode: 'carved' | 'painted' | 'lined', points: readonly [number, number] = [0xa8241c, 0xf0e6d2], lining = 0x2a6a3c): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 168;
   const g = c.getContext('2d')!;
   const base = new THREE.Color(BOARD[material]);
   const hex = (col: THREE.Color) => `#${col.getHexString()}`;
-  const field = mode === 'lined' ? '#2a6a3c' : hex(base.clone().multiplyScalar(0.72));
+  const field = mode === 'lined' ? hex(new THREE.Color(lining)) : hex(base.clone().multiplyScalar(0.72));
   g.fillStyle = field;
   g.fillRect(0, 0, 256, 168);
   const pw = (256 - 20) / 12;
@@ -127,7 +140,7 @@ function fieldTexture(material: MaterialId, mode: 'carved' | 'painted' | 'lined'
         // Cut but bare: a lighter groove in the board's own colour.
         g.fillStyle = hex(base.clone().lerp(new THREE.Color(0xffffff), (i + (topRow ? 0 : 1)) % 2 ? 0.28 : 0.1));
       } else {
-        g.fillStyle = (i + (topRow ? 0 : 1)) % 2 ? '#a8241c' : '#f0e6d2';
+        g.fillStyle = hex(new THREE.Color(points[(i + (topRow ? 0 : 1)) % 2 ? 0 : 1]));
       }
       g.fill();
       g.strokeStyle = 'rgba(0,0,0,0.35)';
@@ -144,8 +157,20 @@ function fieldTexture(material: MaterialId, mode: 'carved' | 'painted' | 'lined'
 }
 
 /** Materials and pictures for a board material, made once and shared by all its sets. */
-const KITS = new Map<MaterialId, ReturnType<typeof makeKit>>();
-function makeKit(material: MaterialId) {
+const KITS = new Map<string, ReturnType<typeof makeKit>>();
+/** The option picked for a slot, or the standard one. */
+const pick = (spec: Spec, slot: keyof typeof STANDARD) => spec[slot] ?? STANDARD[slot];
+const two = (id: string, fallback: string) => OPTION_COLOURS[id] ?? OPTION_COLOURS[fallback];
+/** How shiny each finish leaves the board (roughness). */
+const FINISH_ROUGH: Record<string, number> = { fin_lacquer: 0.22, fin_oil: 0.6, fin_poly: 0.15, fin_cerakote: 0.75, fin_piano: 0.03 };
+function makeKit(material: MaterialId, spec: Spec) {
+  const points = two(pick(spec, 'points'), 'pt_spray');
+  const lining = two(pick(spec, 'lining'), 'ln_felt')[0];
+  const checkers = two(pick(spec, 'checkers'), 'ch_acrylic');
+  const dice = two(pick(spec, 'dice'), 'di_acrylic');
+  const hardware = two(pick(spec, 'hardware'), 'hw_brass')[0];
+  const shine = FINISH_ROUGH[pick(spec, 'finish')] ?? 0.22;
+  const metalChecker = pick(spec, 'checkers') === 'ch_alu' ? 0.8 : 0;
   const colour = new THREE.Color(BOARD[material]).lerp(new THREE.Color(0xffffff), 0.12);
   const metal = material === 'metal' ? 0.85 : 0;
   const std = (opts: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(opts);
@@ -154,14 +179,15 @@ function makeKit(material: MaterialId) {
     rawEnd: std({ color: colour.clone().lerp(new THREE.Color(0xffffff), 0.35), roughness: 0.8 }),
     body: std({ color: colour, roughness: 0.75, metalness: metal }),
     pocket: std({ color: colour.clone().multiplyScalar(0.62), roughness: 0.9, metalness: metal }),
-    gloss: std({ color: colour, roughness: 0.22, metalness: metal }),
+    gloss: std({ color: colour, roughness: shine, metalness: metal }),
     carved: std({ map: fieldTexture(material, 'carved'), roughness: 0.85 }),
-    painted: std({ map: fieldTexture(material, 'painted'), roughness: 0.7 }),
-    lacquered: std({ map: fieldTexture(material, 'painted'), roughness: 0.15 }),
-    lined: std({ map: fieldTexture(material, 'lined'), roughness: 0.95 }),
-    light: std({ color: 0xf4f0e6, roughness: 0.3 }),
-    dark: std({ color: 0x1f1d1a, roughness: 0.3 }),
-    brass: std({ color: 0xc9a23a, roughness: 0.3, metalness: 1 }),
+    painted: std({ map: fieldTexture(material, 'painted', points), roughness: 0.7 }),
+    lacquered: std({ map: fieldTexture(material, 'painted', points), roughness: Math.min(0.6, shine) }),
+    lined: std({ map: fieldTexture(material, 'lined', points, lining), roughness: 0.95 }),
+    light: std({ color: checkers[0], roughness: 0.3, metalness: metalChecker }),
+    dark: std({ color: checkers[1], roughness: 0.3, metalness: metalChecker }),
+    dieA: std({ color: dice[0], roughness: 0.2, metalness: pick(spec, 'dice') === 'di_brass' ? 0.9 : 0 }),
+    brass: std({ color: hardware, roughness: 0.3, metalness: 0.9 }),
     carton: std({ color: 0xb98a4a, roughness: 0.9 }),
     tape: std({ color: 0xe9dfc8, roughness: 0.6 }),
     label: std({ color: 0xffffff, roughness: 0.8 }),
@@ -170,9 +196,11 @@ function makeKit(material: MaterialId) {
 }
 
 /** Builds one set: its eleven forms (see SET_STAGES), all hidden, and its ring. */
-function setView(material: MaterialId): SetView {
-  let kit = KITS.get(material);
-  if (!kit) KITS.set(material, (kit = makeKit(material)));
+function setView(material: MaterialId, spec: Spec = {}): SetView {
+  const key = `${material}|${JSON.stringify(spec)}`;
+  let kit = KITS.get(key);
+  if (!kit) KITS.set(key, (kit = makeKit(material, spec)));
+  const magnetic = pick(spec, 'hardware') === 'hw_magnetic';
   const K = kit;
   const add = (g: THREE.Group, geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0, shadow = true) => {
     const m = new THREE.Mesh(geo, mat);
@@ -195,10 +223,13 @@ function setView(material: MaterialId): SetView {
     [[-0.24, -0.13, 0], [-0.24, -0.04, 0], [-0.24, 0.05, 0], [0.24, 0.13, 1], [0.24, 0.04, 1], [0.24, -0.05, 1], [-0.05, 0.14, 1], [0.08, -0.14, 0]].forEach(([x, z, dark]) =>
       add(g, GEO.checker, dark ? K.dark : K.light, x, 0.08, z, false),
     );
+    // And the dice, in the option picked for them.
+    for (const [x, z, turn] of [[0.12, 0.05, 0.4], [0.17, -0.06, 1.1]]) add(g, GEO.die, K.dieA, x, 0.092, z, false).rotation.y = turn;
   };
   const hardware = (g: THREE.Group) => {
     for (const z of [-0.14, 0.14]) add(g, GEO.hinge, K.brass, 0, 0.075, z, false).rotation.x = Math.PI / 2;
-    add(g, GEO.latch, K.brass, 0.37, 0.01, 0, false);
+    // A hidden magnetic latch shows nothing.
+    if (!magnetic) add(g, GEO.latch, K.brass, 0.37, 0.01, 0, false);
   };
 
   const forms = [
@@ -339,6 +370,12 @@ class Sfx {
   scrap(now: number) {
     if (this.ready(now)) this.tone(98, 0.22, 'sawtooth', 0.07);
   }
+  /** Something was installed: a rising run of notes, longer for a dearer thing, on a thud when it cost a fortune. */
+  install(power: number) {
+    const c = celebration(power);
+    if (c.thud) this.tone(70, 0.35, 'sine', 0.16);
+    [0, 4, 7, 12, 16, 19, 24].slice(0, c.notes).forEach((s, i) => this.tone(440 * 2 ** (s / 12), 0.22 + power * 0.2, 'triangle', 0.05 + power * 0.04, i * 0.07));
+  }
   weekDone(good: boolean) {
     (good ? [0, 7, 12] : [0, -3]).forEach((s, i) => this.tone(330 * 2 ** (s / 12), 0.3, 'sine', 0.09, i * 0.09));
   }
@@ -346,13 +383,20 @@ class Sfx {
 
 export type Issues = Record<string, 'warn' | 'bad'>;
 
+/** The part slot each station makes (the build spec's points, finish, checkers, dice, hardware, lining). */
+const SLOT_BY_STATION: Partial<Record<string, keyof typeof STANDARD>> = Object.fromEntries(SLOTS.map((sl) => [sl.station, sl.id]));
+
 interface StationView {
   group: THREE.Group;
   base: THREE.MeshStandardMaterial;
   gate: THREE.MeshStandardMaterial | null;
+  /** The machine on the bed (machines/): its moving parts and what it gives off. None in low detail. */
+  kit: Kit | null;
   pulse: number;
   flash: number;
   flashColour: number;
+  /** The gold it wears for what has been spent on it (glory3d.ts), if anything has. */
+  glory: GloryView | null;
 }
 
 class LineScene {
@@ -365,7 +409,7 @@ class LineScene {
   private path: THREE.Vector3[] = [];
   private sets: SetView[] = [];
   /** The material the sets' forms were built for, and the stage each station of the route leaves a set in. */
-  private formsFor: MaterialId | null = null;
+  private formsFor: string | null = null;
   private stageAt: number[] = [];
   private crate = new THREE.Group();
   private cratePulse = 0;
@@ -375,6 +419,24 @@ class LineScene {
   private pVel: Float32Array;
   private pLife: Float32Array;
   private pNext = 0;
+  /** What the machines give off (machines/particles.ts). */
+  private fx = new Particles();
+  /** What the plant looks like: the machines are dressed from it (machines/index.ts). */
+  private look: PlantLook = NO_LOOK;
+  private lookKey = '';
+  /** The gold on the stations, and the celebrations when something is installed. */
+  private gloryFx = new Glory();
+  /** Stations with something newly installed, and its price's glory: celebrated once they stand on the line. */
+  private installed = new Map<string, number>();
+  /** The landmarks of the giga projects, behind the line, and how far back they reach. */
+  private gigas: Kit[] = [];
+  /** The machines standing on the line, by what they were built for: kept when the line is laid out again. */
+  private kitCache = new Map<string, Kit>();
+  private gigaDepth = 0;
+  /** The rings on the floor round the stations an aid helps. */
+  private auras: { mat: THREE.MeshBasicMaterial; phase: number }[] = [];
+  /** The upgrade cards picked this run, going round the shipping crate. */
+  private cards = new THREE.Group();
   private routeKey = '';
   /** Wafer-fab steps at the head of the route (drawn as a branch), and where its wafers cross to the board's line. */
   private fab = 0;
@@ -418,6 +480,11 @@ class LineScene {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
+    // A room to reflect, so the machines' steel and brass read as metal.
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+    this.scene.environmentIntensity = 0.3;
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x6f6a61, 0.75));
     const sun = new THREE.DirectionalLight(0xfff4e0, 2.6);
     sun.position.set(-6, 14, 8);
@@ -461,7 +528,37 @@ class LineScene {
     geo.setAttribute('color', new THREE.BufferAttribute(this.pCol, 3));
     this.points = new THREE.Points(geo, new THREE.PointsMaterial({ size: 3.2 * this.renderer.getPixelRatio(), vertexColors: true, sizeAttenuation: false }));
     this.points.frustumCulled = false;
-    this.scene.add(this.points);
+    this.scene.add(this.points, this.fx.points, this.cards, this.gloryFx.group);
+  }
+
+  /** How much is drawn (detail.ts): low detail leaves the machines, the landmarks and what they give off out. */
+  private detail: Detail = 'high';
+  setDetail(detail: Detail) {
+    if (detail === this.detail) return;
+    this.detail = detail;
+    this.kitCache = new Map();
+    const route = this.route;
+    this.routeKey = '';
+    if (route.length) this.setRoute(route);
+  }
+
+  /** Dresses the machines for the plant as it stands: built again only when something that shows has changed. */
+  setLook(look: PlantLook) {
+    const key = JSON.stringify(look);
+    if (key === this.lookKey) return;
+    // What has had money spent on it since the last look: those stations celebrate. Not on the first look (the plant
+    // as it was found), and not when half the line changes at once (another product, a loaded save).
+    const was = this.look.worth ?? {};
+    const gains = Object.entries(look.worth ?? {}).filter(([id, now]) => (now ?? 0) > (was[id] ?? 0) + 0.5);
+    if (this.lookKey && gains.length <= 6) for (const [id, now] of gains) this.installed.set(id, glory((now ?? 0) - (was[id] ?? 0)));
+    const sets = JSON.stringify(look.spec) !== JSON.stringify(this.look.spec);
+    this.lookKey = key;
+    this.look = look;
+    // The sets on the belt take their colours from the build spec: made again for the next week.
+    if (sets) this.formsFor = null;
+    const route = this.route;
+    this.routeKey = '';
+    if (route.length) this.setRoute(route);
   }
 
   private sun: THREE.DirectionalLight;
@@ -548,6 +645,10 @@ class LineScene {
     this.crewPlaced = false;
     this.stationsGroup.clear();
     this.stations = [];
+    this.auras = [];
+    this.gigas = [];
+    const hosts = upgradeHosts(route);
+    const kits = new Map<string, Kit>();
     const n = route.length;
     // The wafer fab (at the head of the route) is a branch behind the line, feeding pick and place: a tree, not a line.
     let fab = 0;
@@ -592,8 +693,9 @@ class LineScene {
       // Process stations wear their area's colour; test stations are dark with a bright gate; aids are small and grey.
       const area = new THREE.Color(this.colours[st.area]);
       const colour = st.kind === 'test' ? new THREE.Color(0x2f3640) : st.kind === 'aid' ? area.clone().lerp(new THREE.Color(0x9a9a9a), 0.6) : area;
-      const size = st.kind === 'aid' ? 0.62 : 1.02;
-      const height = st.kind === 'aid' ? 0.22 : 0.34;
+      const low = this.detail === 'low';
+      // Low detail: the plain beds as they were before the machines, a size smaller.
+      const { size, height } = low ? { size: st.kind === 'aid' ? 0.62 : 1.02, height: st.kind === 'aid' ? 0.22 : 0.34 } : bedOf(st);
       const baseMat = new THREE.MeshStandardMaterial({ color: colour, roughness: 0.55 });
       const base = new THREE.Mesh(new THREE.BoxGeometry(size, height, size), baseMat);
       base.position.y = height / 2;
@@ -608,24 +710,82 @@ class LineScene {
       top.position.y = height + 0.02;
       top.receiveShadow = true;
       group.add(top);
+      // What stands on the bed: the machine, and a test station's gate. Drawn a size up, so it reads at a glance.
+      const upper = new THREE.Group();
+      upper.position.y = height + 0.04;
+      upper.scale.setScalar(low ? 1.05 : MACHINE_SCALE);
+      group.add(upper);
       let gate: THREE.MeshStandardMaterial | null = null;
       if (st.kind === 'test') {
         // A test station is a gate the set passes under; it lights up with the verdict.
         gate = new THREE.MeshStandardMaterial({ color: 0xe8eef5, emissive: 0x000000, roughness: 0.3 });
-        const post = new THREE.BoxGeometry(0.1, 1.0, 0.1);
-        for (const z of [-0.46, 0.46]) {
+        const post = new THREE.BoxGeometry(0.045, 0.96, 0.045);
+        for (const z of [-0.4, 0.4]) {
           const p = new THREE.Mesh(post, gate);
-          p.position.set(0, 0.84, z);
+          p.position.set(0, 0.48, z);
           p.castShadow = true;
-          group.add(p);
+          upper.add(p);
         }
-        const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 1.02), gate);
-        lintel.position.set(0, 1.38, 0);
+        const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.86), gate);
+        lintel.position.set(0, 1.0, 0);
         lintel.castShadow = true;
-        group.add(lintel);
+        upper.add(lintel);
+      }
+      // The machine itself, on the bed. Where the belt turns a corner here, it is turned so its back is to a free side.
+      const from = fab > 0 && i === fab ? this.trunkDoor : this.path[i];
+      const to = fab > 0 && i === fab - 1 ? null : this.path[i + 2];
+      const blocked = [from, to].filter((q): q is THREE.Vector3 => !!q).map((q) => q.clone().sub(pos[i]).setY(0).normalize());
+      const free = (x: number, z: number) => blocked.every((b) => b.x * x + b.z * z < 0.7);
+      // A machine is built once for the way the plant looks at it, and kept while that does not change (F-055).
+      const hosted = hosts[st.id] ?? [];
+      const L = this.look;
+      const kitKey = JSON.stringify([st.id, L.mk[st.id], L.material, L.spec, L.levels, L.tune[st.id], L.rival[st.id], L.parts[st.id], hosted]);
+      let kit: Kit | null = low ? null : (this.kitCache.get(kitKey) ?? null);
+      if (!kit && !low) {
+        kit = buildMachine(st, L, area.getHex(), i, hosted);
+        kit.bake();
+      }
+      if (kit) {
+        kits.set(kitKey, kit);
+        kit.root.rotation.y = free(0, -1) ? 0 : free(1, 0) ? -Math.PI / 2 : free(-1, 0) ? Math.PI / 2 : 0;
+        kit.root.updateMatrixWorld(true);
+        upper.add(kit.root);
       }
       this.stationsGroup.add(group);
-      this.stations.push({ group, base: baseMat, gate, pulse: 0, flash: 0, flashColour: GREEN });
+      const worn = this.gloryFx.dress(group, size, height, glory(this.look.worth?.[st.id] ?? 0), i);
+      this.stations.push({ group, base: baseMat, gate, kit, pulse: 0, flash: 0, flashColour: GREEN, glory: worn });
+    });
+    // Whatever was just installed celebrates where it stands (a part in the plant row: at the shipping crate).
+    for (const [id, power] of this.installed) {
+      const at = route.findIndex((st) => st.id === id);
+      if (at < 0 && id !== 'PLANT') continue;
+      this.installed.delete(id);
+      const view = at < 0 ? null : this.stations[at];
+      if (view) view.pulse = Math.min(1.6, 0.6 + power);
+      else this.cratePulse = 1;
+      this.gloryFx.celebrate(view?.glory ?? null, at < 0 ? this.crate.position : view!.group.position, power, this.calm, this.fx);
+      this.sfx.install(power);
+    }
+
+    this.kitCache = kits;
+
+    // An aid's reach: a ring in its colour on the floor round every station it helps.
+    const at = new Map(route.map((st, i) => [st.id, i]));
+    const rings = new Map<number, number>();
+    const full = this.detail === 'high';
+    route.forEach((st, i) => {
+      for (const id of full ? (st.aids?.stations ?? []) : []) {
+        const j = at.get(id);
+        if (j === undefined) continue;
+        const n = rings.get(j) ?? 0;
+        rings.set(j, n + 1);
+        const mat = new THREE.MeshBasicMaterial({ color: this.colours[st.area], transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide });
+        const ring = new THREE.Mesh(new THREE.RingGeometry(0.76 + n * 0.07, 0.8 + n * 0.07, 40), mat);
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.copy(pos[j]).setY(0.012 + n * 0.002);
+        this.stationsGroup.add(ring);
+        this.auras.push({ mat, phase: i * 0.9 });
+      }
     });
 
     const min = new THREE.Vector3(Infinity, 0, Infinity);
@@ -634,6 +794,27 @@ class LineScene {
       min.min(p);
       max.max(p);
     }
+    // The giga projects: landmarks in a row behind the line (past the lane the robots drive in).
+    const giga = full ? this.look.giga : [];
+    this.gigaDepth = giga.length ? 3.4 : 0;
+    giga.forEach((id, i) => {
+      const g = buildGiga(id, i + 50);
+      g.bake();
+      // Spread over the line's width while there is room; past that the row runs on to the right.
+      const gap = Math.max(1.5, Math.min(2.1, (max.x - min.x) / Math.max(1, giga.length - 1)));
+      g.root.position.set(min.x + i * gap, 0, min.z - 2.7);
+      max.x = Math.max(max.x, g.root.position.x);
+      this.stationsGroup.add(g.root);
+      this.gigas.push(g);
+    });
+    // The upgrade cards picked this run: their icons going round the shipping crate.
+    this.cards.clear();
+    this.cards.position.copy(exit).setY(1.25);
+    (full ? this.look.cards.slice(-16) : []).forEach((icon) => {
+      const s = new THREE.Sprite(signPaint(icon));
+      s.scale.setScalar(0.3);
+      this.cards.add(s);
+    });
     this.bounds = { min, max };
     this.centre.set((min.x + max.x) / 2, 0, (min.z + max.z) / 2);
     this.sun.target.position.copy(this.centre);
@@ -656,8 +837,8 @@ class LineScene {
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     const { min, max } = this.bounds;
     for (const x of [min.x - 1, max.x + 1]) {
-      for (const z of [min.z - 1, max.z + 2.4]) {
-        for (const y of [0, 1.9]) {
+      for (const z of [min.z - 1 - this.gigaDepth, max.z + 2.4]) {
+        for (const y of [0, this.gigaDepth ? 2.4 : 2.2]) {
           const v = new THREE.Vector3(x, y, z).applyMatrix4(inv);
           x0 = Math.min(x0, v.x);
           x1 = Math.max(x1, v.x);
@@ -678,6 +859,7 @@ class LineScene {
     this.camera.bottom = cy - halfH;
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
+    this.fx.setScale((h * this.renderer.getPixelRatio()) / (halfH * 2));
     this.layoutLabels();
   }
 
@@ -1114,7 +1296,16 @@ class LineScene {
     const view = this.stations[this.slot[k]];
     if (!st || !view) return;
     view.pulse = 1;
+    view.kit?.work();
     const here = this.path[this.at(k)];
+    // The station that makes a part gives the set the week's option: a burst in that option's colours.
+    const slot = SLOT_BY_STATION[st.id];
+    if (slot && !this.calm && this.detail === 'high') {
+      const id = this.look.spec[slot] ?? STANDARD[slot];
+      const at = here.clone().setY(0.6);
+      for (let n = 0; n < 12; n++) this.fx.spawn(OPTION_BURST[id] ?? 'glint', at, { c: OPTION_COLOURS[id] });
+      if (OPTION[id] && id !== STANDARD[slot]) this.pop(here.clone().setY(1.1), OPTION[id].icon, 'part');
+    }
     if (st.kind === 'test') {
       const caught = set.caughtAt === st.id;
       view.flash = 1;
@@ -1161,13 +1352,14 @@ class LineScene {
     this.exits = lot.sets.map((s) => (s.outcome === 'SCRAPPED' && s.caughtAt ? (index.get(s.caughtAt) ?? n - 1) : n - 1));
     this.stageAt = stagesAlong(this.built.map((st) => st.id));
     // One view per set, with a form for each stage of this week's material.
-    if (this.formsFor !== lot.material) {
+    const forms = `${lot.material}|${JSON.stringify(this.look.spec)}`;
+    if (this.formsFor !== forms) {
       for (const v of this.sets) this.scene.remove(v.group);
       this.sets = [];
-      this.formsFor = lot.material;
+      this.formsFor = forms;
     }
     while (this.sets.length < lot.sets.length) {
-      const view = setView(lot.material);
+      const view = setView(lot.material, this.look.spec);
       this.sets.push(view);
       this.scene.add(view.group);
     }
@@ -1316,6 +1508,28 @@ class LineScene {
       });
     }
 
+    // The machines: at full speed while a week is on the line, ticking over between weeks; still for reduced motion.
+    if (!this.calm) {
+      const speed = lot || state.showcase ? 1 : 0.35;
+      if (state.showcase) {
+        this.stations.forEach((s, i) => {
+          if (Math.floor((now + i * 230) / 1500) !== Math.floor((now - dt * 1000 + i * 230) / 1500)) s.kit?.work();
+        });
+      }
+      for (const s of this.stations) s.kit?.tick(dt, speed, this.fx);
+      for (const g of this.gigas) g.tick(dt, 1, this.fx);
+      this.fx.step(dt);
+      const t = now / 1000;
+      for (const a of this.auras) a.mat.opacity = 0.3 + 0.25 * Math.sin(t * 2 + a.phase);
+      const n = this.cards.children.length;
+      this.cards.children.forEach((c, i) => {
+        const ang = t * 0.7 + (i / Math.max(1, n)) * Math.PI * 2;
+        c.position.set(Math.cos(ang) * (0.9 + 0.12 * (i % 3)), Math.sin(t * 1.3 + i) * 0.12 + (i % 3) * 0.22, Math.sin(ang) * (0.9 + 0.12 * (i % 3)));
+      });
+    }
+    // The gold on what has been paid for, and any celebration under way.
+    for (const s of this.stations) if (s.glory) this.gloryFx.shine(s.glory, dt, now / 1000, this.calm, this.fx);
+    this.gloryFx.step(dt);
     // A station in trouble glows: red and pulsing when it is failing, a steady amber when it is worn.
     this.stations.forEach((s, i) => {
       const level = this.issues[this.route[i]?.id];
@@ -1427,6 +1641,13 @@ export function Stage3D(p: {
   station?: (id: string) => React.ReactNode;
   /** Who is on the line this week: operators on site, what the line needs, the crew. */
   staffing?: Staffing | null;
+  /** What the plant looks like this week: the machines' Mk, the build spec, the improvements, the giga projects... */
+  /** With `plant`: only what the plant cannot say (build spec, material, cards). Without: the whole look (the gallery). */
+  look?: Partial<PlantLook>;
+  /** The plant the machines are dressed from (plantLook.ts). */
+  plant?: Plant;
+  /** Fixes the detail and hides its switch (the machine gallery is always in high detail). */
+  detail?: Detail;
   children?: React.ReactNode;
 }) {
   const canvas = useRef<HTMLCanvasElement | null>(null);
@@ -1435,6 +1656,8 @@ export function Stage3D(p: {
   const streak = useRef<HTMLDivElement | null>(null);
   const staffLayer = useRef<HTMLDivElement | null>(null);
   const [staffShown, setStaffShown] = useState(loadStaffShown);
+  const [chosen, setChosen] = useState(loadDetail);
+  const detail = p.detail ?? chosen;
   const scene = useRef<LineScene | null>(null);
   const state = useRef(p.state);
   state.current = p.state;
@@ -1453,6 +1676,10 @@ export function Stage3D(p: {
   const cols = phoneWidth !== undefined ? phoneCols(phoneWidth) : (colStage?.cols ?? Infinity);
   const roomy = colStage !== undefined;
   const crewPanel = staffShown && (p.staffing?.crew.servicer ?? 0) > 0;
+  const lookKey = JSON.stringify(p.plant ? lookOf(p.plant, p.look) : { ...NO_LOOK, ...p.look });
+  useEffect(() => {
+    scene.current?.setLook(JSON.parse(lookKey) as PlantLook);
+  }, [lookKey]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setCard(null);
     window.addEventListener('keydown', onKey);
@@ -1470,6 +1697,8 @@ export function Stage3D(p: {
     }
     scene.current = s;
     s.setStaffLayer(staffLayer.current);
+    s.setDetail(detail);
+    s.setLook(JSON.parse(lookKey) as PlantLook);
     s.setCols(cols, roomy);
     s.sfx.muted = !soundOn();
     s.onHover = (id, x, y) => {
@@ -1511,6 +1740,9 @@ export function Stage3D(p: {
   useEffect(() => {
     if (scene.current) scene.current.sfx.muted = !sound;
   }, [sound]);
+  useEffect(() => {
+    scene.current?.setDetail(detail);
+  }, [detail]);
 
   // Who is on the line: laid out again when the staffing changes or the markers are switched on or off.
   const staffingKey = JSON.stringify(p.staffing ?? null);
@@ -1585,6 +1817,20 @@ export function Stage3D(p: {
         >
           {staffShown ? '👷 Hide staff' : '👷 Show staff'}
         </button>
+        {!p.detail && (
+          <button
+            className="s3-detail"
+            onClick={() => setChosen((d) => storeDetail(otherDetail(d)))}
+            aria-pressed={detail === 'high'}
+            title={
+              detail === 'high'
+                ? 'High detail: a working machine on every station, sparks and steam, giga projects behind the line. Click for low detail (plain stations, easier on a slow computer).'
+                : 'Low detail: plain stations, no machines or particles. Click for high detail (a working machine on every station).'
+            }
+          >
+            {detail === 'high' ? '✨ Detail: high' : '▫️ Detail: low'}
+          </button>
+        )}
         <button onClick={toggle} aria-pressed={!sound} title="Mute or unmute the game's sound (M)">
           {sound ? '🔊 Mute' : '🔇 Unmute'}
         </button>

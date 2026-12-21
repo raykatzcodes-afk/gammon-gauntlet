@@ -20,6 +20,8 @@ import { MODULE, PLANT_ROW, type ModuleId } from '../factory/modules.ts';
 import { fitBlock, fittedCount, partsOf, placesFor, slotsOf, stationOpen, weekFigures, type Supplier } from '../factory/progress.ts';
 import { StationShop } from './StationShop.tsx';
 import { whyLocked } from '../factory/shortcut.ts';
+import { glory, gloryTier, stationWorth as spentOn } from '../factory/glory.ts';
+import './Owned.css';
 import { Locked } from './Locked.tsx';
 import { PartBin, PartInspector, Pips, PlantTile, SocketsBox, type PartFilter, type PartsProps } from './Parts.tsx';
 
@@ -86,6 +88,9 @@ export function FloorPlan(p: FloorPlanProps) {
   const [part, setPart] = useState<{ id: ModuleId; uid?: string } | null>(null);
   const [partDrag, setPartDrag] = useState<{ id: ModuleId; uid?: string } | null>(null);
   const plant = pp?.owned.plant;
+  // What has been spent on each station: its tile wears gold for it, and flares when more is spent (not when the builder opens).
+  const spent = useMemo(() => (plant ? spentOn(plant) : {}), [plant]);
+  const [spentAtFirst] = useState(spent);
   const placedParts = useMemo(() => (plant ? placedOf(plant) : []), [plant]);
   const power = useMemo(() => (plant ? powerOf(plant) : null), [plant]);
   // Where the part in hand (dragged, or picked and not fitted) could go: those places light up.
@@ -282,7 +287,9 @@ export function FloorPlan(p: FloorPlanProps) {
               placed === st.id ? 'placed' : '',
               h && h.level !== 'ok' ? h.level : '',
               p.busy?.has(st.id) ? 'busy' : '',
+              on && spent[st.id] ? `g${gloryTier(spent[st.id])}` : '',
             ].join(' ');
+            const gain = (spent[st.id] ?? 0) - (spentAtFirst[st.id] ?? 0);
             return (
               <div key={st.id} className={`slot ${firstOfArea ? 'area-start' : ''}`} style={{ '--area': p.colours[st.area] } as CSSProperties} role="listitem">
                 <span className="area-tag">{firstOfArea ? (st.area === 'FAB' ? `${AREA_LABEL.FAB} → ${STATION[FAB_FEEDS].name.toLowerCase()}` : AREA_LABEL[st.area]) : '\u00a0'}</span>
@@ -304,6 +311,7 @@ export function FloorPlan(p: FloorPlanProps) {
                   aria-pressed={selected?.station.id === st.id}
                   title={on ? `${st.name}: ${st.does}` : s.state === 'stored' ? `${st.name} is in storage: drop it here to put it back` : `Empty socket for ${st.name}`}
                 >
+                  {on && gain > 0.5 && <i key={spent[st.id]} className="flare" style={{ '--p': glory(gain) } as CSSProperties} aria-hidden />}
                   <span className="tile-top">
                     <span className="step">{on ? s.step : '+'}</span>
                     {kindMark(st) && <span className="kind">{kindMark(st)}</span>}

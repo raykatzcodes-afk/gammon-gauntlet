@@ -1,0 +1,103 @@
+/* What you have (Have.tsx), the gold on what is installed, and the parts collection. Loaded with the line builder. */
+.have {
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid var(--slot-edge);
+  border-radius: 9px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.h-on {
+  border-color: #c9a227;
+  background: linear-gradient(180deg, #ffe58a, #f0b90b);
+  color: #3a2a00;
+  box-shadow: 0 0 6px #f5c54299;
+}
+.h-idle {
+  border-color: var(--warn, #e0a531);
+  color: var(--warn, #e0a531);
+}
+.h-shelf {
+  border-color: #c9a227;
+  color: #c9a227;
+}
+.h-buy {
+  color: var(--muted);
+}
+/* Gold trim on what is installed: fainter for a cheap thing, a glow for a dear one (--g1 to --g5, glory.ts). */
+.g1 { --gold: 0.3; }
+.g2 { --gold: 0.48; }
+.g3 { --gold: 0.66; }
+.g4 { --gold: 0.83; }
+.g5 { --gold: 1; }
+.tile[class*=' g'],
+.partcard.fitted {
+  border-color: rgb(233 180 30 / calc(0.35 + var(--gold, 0.3) * 0.65));
+  box-shadow: 0 0 calc(var(--gold, 0.3) * 14px) rgb(245 197 66 / calc(var(--gold, 0.3) * 0.75)), inset 0 0 calc(var(--gold, 0.3) * 10px) rgb(245 197 66 / calc(var(--gold, 0.3) * 0.3));
+}
+.partcard.owned {
+  border-style: dashed;
+  border-color: #c9a22799;
+}
+.tile .flare {
+  position: absolute;
+  inset: -3px;
+  border-radius: 8px;
+  pointer-events: none;
+  opacity: 0;
+  animation: flare calc(0.9s + var(--p, 0.3) * 1.6s) ease-out;
+}
+@keyframes flare {
+  0% { opacity: 1; box-shadow: 0 0 0 0 #ffe58a, inset 0 0 18px #ffe58a; background: #ffe58a66; }
+  35% { opacity: 1; box-shadow: 0 0 calc(10px + var(--p, 0.3) * 34px) calc(2px + var(--p, 0.3) * 10px) #f5c542, inset 0 0 12px #f5c542; background: transparent; }
+  100% { opacity: 0; box-shadow: 0 0 calc(20px + var(--p, 0.3) * 50px) calc(var(--p, 0.3) * 16px) #f5c54200; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tile .flare { animation: none; }
+}
+.collect {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 2px 0 4px;
+  font-size: 0.72rem;
+}
+.collect-bar {
+  flex: 0 0 110px;
+  height: 7px;
+  border: 1px solid #c9a227;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.collect-bar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #f0b90b, #ffe58a);
+}
+.collect .legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  align-items: center;
+  color: var(--muted);
+}
+.have-list {
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+  font-size: 0.74rem;
+}
+.have-list li {
+  padding: 2px 0;
+}
+.bc-price .again {
+  font-size: 0.6rem;
+  color: var(--muted);
+}
+.ss-parts li.on {
+  border-color: #c9a227;
+  background: rgb(245 197 66 / 0.1);
+}

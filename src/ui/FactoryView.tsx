@@ -52,7 +52,6 @@ import {
   STATION,
   UPGRADES,
   routeFor,
-  type Area,
   type DefectClass,
   type KaizenId,
   type GigaId,
@@ -84,6 +83,7 @@ import { runReviewed } from '../telemetry/detail.ts';
 import { BoardTable, loadPlayer, PlayerName } from './leaderboard.tsx';
 import { stopEvents } from './stopEvents.ts';
 import { holidayDue } from './holiday.ts';
+import { AREA_COLOR } from './theme.ts';
 import { addScore, loadSave, plantOf, storeSave, type Save, type Score } from './save.ts';
 import { cardEffects, isTradeOff, moduleEffects, moveStation } from '../factory/floor.ts';
 import { staffShort, staffSummary } from './staffText.ts';
@@ -122,10 +122,6 @@ const money = (n: number) => `${n < 0 ? '−' : ''}$${Math.abs(n).toLocaleString
 const money2 = (n: number) => `$${n.toFixed(2)}`;
 
 /** One colour per area of the plant, readable on light and dark. */
-const AREA_COLOR: Record<Area, string> = {
-  FAB: '#5b6bd6', WOOD: '#a0703c', PCBA: '#2f8a6e', SMART: '#3a7bd5', TRACK: '#7a5cc7', CASE: '#6b7480', MECHA: '#c0508a',
-  ASSY: '#b5532f', SEAL: '#2a8fa8', ENV: '#8a8f2a', FINAL: '#c98a12', PACK: '#7d6a55',
-};
 
 /** running: the line makes a week's sets; week: it stands still for the weekly report. */
 type Phase = 'between' | 'running' | 'week';
@@ -861,6 +857,10 @@ export function FactoryView({ active }: { active: boolean }) {
               {...liveBins(totals, anim)}
               // Who is on the line this week: this week's head count (flu keeps some at home) and the crew.
               staffing={{ onSite: (anim?.lot.staff ?? run.line.staff).onSite, need: (anim?.lot.staff ?? run.line.staff).need, crew: run.plant.crew ?? {}, robots: run.plant.robots ?? {} }}
+              // What the machines are dressed from: the plant (Mk, improvements, paths, rivals, parts, what was spent on each
+              // station: plantLook.ts), with the week's build spec and material and the run's cards.
+              plant={run.plant}
+              look={{ spec: run.buildSpec, material: anim?.lot.material ?? run.material, cards: run.kaizens.map((id) => KAIZEN[id].icon) }}
               action={
                 phase === 'week' && lastLot ? (
                   offer.length > 0 ? (

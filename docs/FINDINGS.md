@@ -946,3 +946,22 @@ with `docker kill` and checks that a backup takes over and no run is lost. Logs 
   stamp (`src/ui/GradeStamp.tsx`), with the run's grade class on it, and the weeks badge is not one. Before the fix it failed on its assertion
   (`expected 2 to be 1`).
 - **Seen live:** no detector (the playtest bot's summary is where it would have shown).
+
+## The machines on the 3D line, 2026-12-20
+
+### F-055: a line of machines was ten thousand things to draw
+- **Seen:** 2026-12-20, the day every station got a machine of its own (`src/ui/machines/`): the machine gallery
+  (`#machines`) with all 166 stations at Mk III, every improvement at level 5 and every giga project drew at
+  25 frames a second on an RTX 5080 (a line of 31 stations: 61). In software rendering: 5.
+- **Defect pinned:** each machine was 40 to 90 separate meshes (7,175 over the catalogue, before the beds' rollers),
+  every one a draw call of its own, twice with shadows. Most of them never move.
+- **Fix:** `Kit.bake()` (`src/ui/machines/rig.ts`) runs a machine's motions at a spread of times, and merges every
+  part that stayed still into one mesh for each kind of paint (colours in the vertices); a row of LEDs is two
+  meshes however many lamps it has; only parts 0.16 across or more throw a shadow; a machine is built once and
+  kept while the plant looks the same at it (`LineScene.kitCache`). After: 61 frames a second for the whole
+  catalogue, 47 with every extra on it.
+- **Test:** `F-055: the parts of a machine that never move are merged, so a long line is not ten thousand things to
+  draw` (`src/ui/machines/machines.test.ts`): the same triangles before and after, under 18 meshes a machine on
+  average, and every machine still runs. Checked that it fails on its assertion without the LED and bed changes
+  (`expected 25.48 to be less than 25`).
+- **Seen live:** no detector (the game log does not time frames).

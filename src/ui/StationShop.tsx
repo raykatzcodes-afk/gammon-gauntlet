@@ -7,6 +7,7 @@ import { moduleEffects, type CardEffect } from '../factory/floor.ts';
 import { GROUP_LABEL, TRAIT, fitsStation, withTrait, type ModuleId } from '../factory/modules.ts';
 import { MAX_COPIES, fitBlock, fittedCount, moduleUnlocks, needMet, nextTrait, partsOf, rivalUnlocks, slotsOf, weekFigures, type Owned, type Supplier } from '../factory/progress.ts';
 import { NeedLink } from './Parts.tsx';
+import { Have } from './Have.tsx';
 import { RIVALS_OF, treeFor, type Rival, type RivalId } from '../factory/rivals.ts';
 import { rivalAt, socketsAt, placedOf, type Plant } from '../factory/sim.ts';
 
@@ -20,7 +21,7 @@ export interface StationShopProps {
   price: (kind: 'module' | 'rival' | 'tune', id: string) => number | null;
   onBuy: (kind: 'rival' | 'tune', id: string) => void;
   onBuyPart: (id: ModuleId, at: string) => void;
-  onFit: (uid: string, at: string) => void;
+  onFit: (uid: string, at: string | null) => void;
   onChooseRival: (station: StationId, rival: RivalId | null) => void;
   onPickPart: (id: ModuleId, uid?: string) => void;
   /** Goes to the part that supplies a layer a part needs (an MES, a host...). */
@@ -78,10 +79,12 @@ export function StationShop({ sp, at }: { sp: StationShopProps; at: StationId })
         if (!fitsStation(x, st)) return null;
         const blocked = fitBlock(probe(x.id), '?', at);
         const shelf = partsOf(plant).find((p) => p.id === x.id && !p.at);
-        return { x, shelf, blocked };
+        const fitted = partsOf(plant).find((p) => p.id === x.id && p.at === at);
+        return { x, shelf, blocked, fitted };
       })
       .filter((r): r is NonNullable<typeof r> => r !== null)
-      .sort((a, b) => (sp.price('module', a.x.id) ?? 1e9) - (sp.price('module', b.x.id) ?? 1e9));
+      // What is fitted here first, then what is on the shelf, then the rest by price.
+      .sort((a, b) => Number(!!b.fitted) - Number(!!a.fitted) || Number(!!b.shelf) - Number(!!a.shelf) || (sp.price('module', a.x.id) ?? 1e9) - (sp.price('module', b.x.id) ?? 1e9));
   })();
 
   return (
@@ -98,11 +101,14 @@ export function StationShop({ sp, at }: { sp: StationShopProps; at: StationId })
               </span>
               <span className="muted small">What the line came with.</span>
               {cur ? (
-                <button type="button" className="mini" onClick={() => sp.onChooseRival(at, null)}>
-                  Use it
-                </button>
+                <>
+                  <Have state="shelf">Owned · not in use</Have>
+                  <button type="button" className="mini" onClick={() => sp.onChooseRival(at, null)}>
+                    Use it
+                  </button>
+                </>
               ) : (
-                <span className="tag">standing</span>
+                <Have state="on">✓ In use</Have>
               )}
             </li>
             {rivals.map((x) => {
@@ -121,11 +127,14 @@ export function StationShop({ sp, at }: { sp: StationShopProps; at: StationId })
                       <Chips fx={moduleEffects(x)} />
                       {cur?.id !== x.id && <Delta before={plant} after={after} />}
                       {cur?.id === x.id ? (
-                        <span className="tag">standing</span>
+                        <Have state="on">✓ In use</Have>
                       ) : mine ? (
-                        <button type="button" className="mini" onClick={() => sp.onChooseRival(at, x.id)}>
-                          Use it
-                        </button>
+                        <>
+                          <Have state="shelf">Owned · not in use</Have>
+                          <button type="button" className="mini" onClick={() => sp.onChooseRival(at, x.id)}>
+                            Use it
+                          </button>
+                        </>
                       ) : (
                         <button type="button" className="mini" disabled={price === null || price > sp.bank} onClick={() => sp.onBuy('rival', x.id)}>
                           Buy {price === null ? '' : money(price)}
@@ -165,7 +174,7 @@ export function StationShop({ sp, at }: { sp: StationShopProps; at: StationId })
                       <span className="small muted">{path.text}</span>
                       <Chips fx={moduleEffects(path.fx)} />
                       {mine ? (
-                        <span className="tag">chosen</span>
+                        <Have state="on">✓ Installed</Have>
                       ) : reached ? (
                         <>
                           <Delta before={plant} after={after} />
@@ -193,30 +202,40 @@ export function StationShop({ sp, at }: { sp: StationShopProps; at: StationId })
           </h4>
           {parts.length === 0 && <p className="muted small">No part open for this station yet: more unlock as runs finish and products are tooled.</p>}
           <ul>
-            {parts.slice(0, 12).map(({ x, shelf, blocked }) => {
-              const trait = shelf?.trait ?? nextTrait(o, x.id);
+            {parts.slice(0, 12).map(({ x, shelf, blocked, fitted }) => {
+              const trait = fitted?.trait ?? shelf?.trait ?? nextTrait(o, x.id);
               const price = sp.price('module', x.id);
               const copies = partsOf(plant).filter((p) => p.id === x.id).length;
               const after: Plant = { ...plant, slots: 99, parts: [...partsOf(plant).filter((p) => p.uid !== shelf?.uid), { uid: '?', id: x.id, trait, at }] };
               return (
-                <li key={x.id}>
-                  <button type="button" className="linkish ss-name" onClick={() => sp.onPickPart(x.id, shelf?.uid)}>
+                <li key={x.id} className={fitted ? 'on' : ''}>
+                  <button type="button" className="linkish ss-name" onClick={() => sp.onPickPart(x.id, fitted?.uid ?? shelf?.uid)}>
                     {x.icon} {x.name}
                   </button>
                   {trait !== 'standard' && <span className={`trait t-${trait}`} title={TRAIT[trait].text}>{TRAIT[trait].icon} {TRAIT[trait].name}</span>}
                   <Chips fx={moduleEffects(withTrait(x, trait)).slice(0, 3)} />
-                  {!blocked && <Delta before={plant} after={after} />}
+                  {!fitted && !blocked && <Delta before={plant} after={after} />}
                   {x.needs && needMet(plant, x) === false && (
                     <span className="need-row small">
                       Needs {GROUP_LABEL[x.needs]} in the plant row: <NeedLink o={o} group={x.needs} onGo={sp.onNeed} price={(id) => sp.price('module', id)} />
                     </span>
                   )}
-                  {blocked ? (
+                  {fitted ? (
+                    <>
+                      <Have state="on">✓ Fitted here</Have>
+                      <button type="button" className="mini" onClick={() => sp.onFit(fitted.uid, null)} title="Back on the shelf (free to fit again)">
+                        Take off
+                      </button>
+                    </>
+                  ) : blocked ? (
                     <span className="muted small">{blocked}</span>
                   ) : shelf ? (
-                    <button type="button" className="mini" onClick={() => sp.onFit(shelf.uid, at)}>
-                      Fit from shelf
-                    </button>
+                    <>
+                      <Have state="shelf">Owned · on shelf</Have>
+                      <button type="button" className="mini" onClick={() => sp.onFit(shelf.uid, at)}>
+                        Fit it here
+                      </button>
+                    </>
                   ) : (
                     <button
                       type="button"
